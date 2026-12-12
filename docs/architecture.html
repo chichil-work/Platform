@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform — архитектура</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --surface: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #2f5bd3; --accent-soft: #e8eefc;
+    --client: #e9f4ec; --client-line: #7fb48e;
+    --shared: #fdf3e1; --shared-line: #d9a64a;
+    --server: #eaf0fb; --server-line: #7b98d6;
+    --db: #f0ebf8; --db-line: #9b82c9;
+    --ok: #2e7d4f; --ok-soft: #e3f3e8; --warn: #9a6a00; --warn-soft: #fbf0d6;
+    --bad: #b23a3a; --bad-soft: #fbe5e5; --idle: #6b6b66; --idle-soft: #eeeeea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --surface: #1f1f1d; --text: #ecebe6; --muted: #a09f98; --line: #34332f;
+      --accent: #8aa8ff; --accent-soft: #232c45;
+      --client: #1b2a20; --client-line: #4f8a62;
+      --shared: #2e2618; --shared-line: #a8823a;
+      --server: #1b2335; --server-line: #5672b0;
+      --db: #261f33; --db-line: #7a64a6;
+      --ok: #6cc391; --ok-soft: #1d3326; --warn: #e2b44f; --warn-soft: #362c14;
+      --bad: #ef8a8a; --bad-soft: #3a1f1f; --idle: #a09f98; --idle-soft: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  .layout { display: grid; grid-template-columns: 240px 1fr; max-width: 1240px; margin: 0 auto; }
+  nav {
+    position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+    padding: 32px 20px; border-right: 1px solid var(--line);
+  }
+  nav .brand { font-weight: 700; font-size: 17px; margin-bottom: 4px; }
+  nav .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
+  nav a { display: block; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 6px; font-size: 14px; }
+  nav a:hover { color: var(--text); background: var(--accent-soft); }
+  main { padding: 40px 48px 80px; min-width: 0; }
+  header.hero { margin-bottom: 36px; }
+  header.hero h1 { font-size: 32px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  header.hero p { color: var(--muted); margin: 0; max-width: 760px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
+  section { margin-top: 48px; }
+  h2 { font-size: 22px; margin: 0 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p, li { max-width: 820px; }
+  code { font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 0.9em; background: var(--idle-soft); padding: 1px 5px; border-radius: 4px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .invariant { border-left: 4px solid var(--accent); }
+  .invariant b { display: block; margin-bottom: 2px; }
+  .invariant span { color: var(--muted); font-size: 14px; }
+  .callout { border-radius: 10px; padding: 14px 18px; margin: 16px 0; border: 1px solid; }
+  .callout.warn { background: var(--warn-soft); border-color: var(--warn); }
+  .callout.info { background: var(--accent-soft); border-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--bg); }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+  .b-idle { color: var(--idle); background: var(--idle-soft); }
+  .b-work { color: var(--warn); background: var(--warn-soft); }
+  .b-done { color: var(--ok); background: var(--ok-soft); }
+  .b-acc  { color: var(--ok); background: var(--ok-soft); }
+  .b-prop { color: var(--warn); background: var(--warn-soft); }
+  .b-bad  { color: var(--bad); background: var(--bad-soft); }
+
+  /* Диаграмма архитектуры */
+  .arch { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .tier { border: 1.5px solid; border-radius: 12px; padding: 14px 16px 16px; }
+  .tier > .tier-title { font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 10px; }
+  .tier.client { background: var(--client); border-color: var(--client-line); }
+  .tier.server { background: var(--server); border-color: var(--server-line); }
+  .tier.db { background: var(--db); border-color: var(--db-line); align-self: center; min-width: 260px; text-align: center; }
+  .boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+  .box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 13px; line-height: 1.4; }
+  .box b { display: block; font-size: 13px; }
+  .box span { color: var(--muted); font-size: 12px; }
+  .box.shared { background: var(--shared); border-color: var(--shared-line); }
+  .link { display: flex; flex-direction: column; align-items: center; padding: 6px 0; color: var(--muted); font-size: 12px; text-align: center; }
+  .link .line { width: 2px; height: 14px; background: var(--muted); opacity: 0.5; }
+  .link .msg { padding: 2px 10px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; border: 1px solid; }
+
+  /* Шаги потока */
+  .flow { counter-reset: step; list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
+  .flow li { counter-increment: step; position: relative; padding: 12px 16px 12px 52px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; max-width: none; }
+  .flow li::before { content: counter(step); position: absolute; left: 14px; top: 12px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); color: #fff; font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+  .flow li .who { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+
+  /* Этапы */
+  .stages { display: grid; gap: 10px; }
+  .stage { display: grid; grid-template-columns: 52px 1fr auto; gap: 14px; align-items: start; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  .stage .num { font-size: 22px; font-weight: 700; color: var(--accent); line-height: 1.2; }
+  .stage h3 { margin: 0 0 4px; }
+  .stage p { margin: 0 0 4px; font-size: 14px; }
+  .stage .result { color: var(--muted); font-size: 13px; }
+  .stage.later { opacity: 0.7; border-style: dashed; }
+
+  footer { margin-top: 56px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--line); }
+    main { padding: 28px 20px 60px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+
+<nav>
+  <div class="brand">Platform</div>
+  <div class="sub">Документация архитектуры</div>
+  <a href="#goal">Суть проекта</a>
+  <a href="#invariants">Неизменные правила</a>
+  <a href="#architecture">Архитектура</a>
+  <a href="#record">Модель Record</a>
+  <a href="#sync">Сеть и синхронизация</a>
+  <a href="#protocol">Протокол</a>
+  <a href="#modules">Модули и расширения</a>
+  <a href="#migrations">Обновление и миграции</a>
+  <a href="#security">Безопасность</a>
+  <a href="#legacy">Наследие и ошибки</a>
+  <a href="#conventions">Соглашения о коде</a>
+  <a href="#process">Процесс работы</a>
+  <a href="#roadmap">Этапы</a>
+  <a href="#stage-0">↳ Этап 0: подзадачи</a>
+  <a href="#demo">Демо-конфигурация</a>
+  <a href="#decisions">Журнал решений</a>
+  <a href="#questions">Открытые вопросы</a>
+  <a href="#changelog">История изменений</a>
+</nav>
+
+<main>
+
+<!-- BEGIN:hero -->
+<header class="hero">
+  <h1>Платформа автоматизации бизнес-процессов</h1>
+  <p>Мультиплатформенная система с толстым нативным клиентом. Данные хранятся в PostgreSQL, но работать с базой напрямую может только сервер приложений.</p>
+  <div class="meta">
+    <span class="chip">Текущий этап: 0 — Фундамент</span>
+    <span class="chip">Статус: этап 0 декомпозирован, ждёт фидбэка</span>
+    <span class="chip">Обновлено: 2026-12-12</span>
+  </div>
+</header>
+<!-- END:hero -->
+
+<!-- BEGIN:goal -->
+<section id="goal">
+  <h2>Суть проекта</h2>
+  <p>Платформа, на которой собираются прикладные решения: учёт, склад, торговля и другие бизнес-процессы. Решение (<b>конфигурация</b>) описывает свои записи (Record) и логику. Платформа даёт хранение, сеть, синхронизацию, права, обновление и интерфейс.</p>
+  <div class="grid2">
+    <div class="card"><b>Толстый клиент</b><br><span style="color:var(--muted);font-size:14px">Бизнес-логика выполняется в нативном приложении. По сети уходят только сохранённые изменения.</span></div>
+    <div class="card"><b>Минимум трафика</b><br><span style="color:var(--muted);font-size:14px">Локальный кэш, синхронизация по версиям, отправка только изменённых полей.</span></div>
+    <div class="card"><b>Расширяемость</b><br><span style="color:var(--muted);font-size:14px">Конфигурацию можно дорабатывать и расширять модулями, не меняя платформу.</span></div>
+    <div class="card"><b>Закрытая база</b><br><span style="color:var(--muted);font-size:14px">PostgreSQL доступен только серверу приложений, обычно на той же машине.</span></div>
+  </div>
+</section>
+<!-- END:goal -->
+
+<!-- BEGIN:invariants -->
+<section id="invariants">
+  <h2>Неизменные правила</h2>
+  <p>Эти требования задал владелец проекта. Любое решение в проекте должно им соответствовать.</p>
+  <div class="grid2">
+    <div class="card invariant"><b>Record = класс = таблица</b><span>Классы Record в серверной части и таблицы в БД соответствуют друг другу один к одному.</span></div>
+    <div class="card invariant"><b>Изменили Record — изменилась таблица</b><span>При обновлении конфигурации структура таблиц в БД обновляется вслед за классами.</span></div>
+    <div class="card invariant"><b>Логика на клиенте</b><span>Код работает в нативном приложении, на сервер отправляются только изменённые и утверждённые данные.</span></div>
+    <div class="card invariant"><b>Только сервер ходит в БД</b><span>Клиенты и веб-страницы никогда не подключаются к PostgreSQL напрямую.</span></div>
+    <div class="card invariant"><b>Кастомизация и расширения</b><span>Проект можно настраивать и расширять под конкретного заказчика.</span></div>
+    <div class="card invariant"><b>Web — позже</b><span>В веб-версии код будет выполняться на сервере. Это отдельный большой этап после нативного клиента.</span></div>
+  </div>
+</section>
+<!-- END:invariants -->
+
+<!-- BEGIN:architecture -->
+<section id="architecture">
+  <h2>Архитектура</h2>
+  <div class="arch">
+    <div class="tier client">
+      <div class="tier-title">Клиент · Qt / C++</div>
+      <div class="boxes">
+        <div class="box"><b>UI</b><span>Формы Record: список, элемент, табличные части</span></div>
+        <div class="box shared"><b>Модули конфигурации</b><span>Record-классы и бизнес-логика (.dll / .so)</span></div>
+        <div class="box shared"><b>Ядро Record</b><span>Общая библиотека, без зависимости от БД</span></div>
+        <div class="box"><b>Unit of Work</b><span>Набор изменений → один коммит</span></div>
+        <div class="box"><b>Локальный кэш</b><span>SQLite, синхронизация по версиям</span></div>
+        <div class="box"><b>Загрузчик модулей</b><span>Автообновление под версию сервера</span></div>
+      </div>
+    </div>
+    <div class="link"><div class="line"></div><div class="msg">TCP + TLS · Handshake · Fetch (дельты) · Commit (изменения) · Notify</div><div class="line"></div></div>
+    <div class="tier server">
+      <div class="tier-title">Сервер приложений · C++</div>
+      <div class="boxes">
+        <div class="box"><b>Транспорт и сессии</b><span>Boost.Asio, TLS, аутентификация</span></div>
+        <div class="box"><b>Права</b><span>На Record и операции, ограничения строк</span></div>
+        <div class="box"><b>Commit-сервис</b><span>Валидация → проверка версий → транзакция</span></div>
+        <div class="box"><b>Sync-сервис</b><span>Журнал изменений, рассылка Notify</span></div>
+        <div class="box shared"><b>Модули конфигурации</b><span>Те же, что у клиента: повторная проверка</span></div>
+        <div class="box shared"><b>Ядро Record</b><span>Та же общая библиотека</span></div>
+        <div class="box"><b>Движок миграций</b><span>Версии схемы, явные шаги миграции</span></div>
+        <div class="box"><b>Репозиторий модулей</b><span>Сборки по версиям и ОС</span></div>
+        <div class="box"><b>Адаптер БД</b><span>Пул libpqxx, только параметризованный SQL</span></div>
+      </div>
+    </div>
+    <div class="link"><div class="line"></div><div class="msg">localhost / unix-socket</div><div class="line"></div></div>
+    <div class="tier db">
+      <div class="tier-title">PostgreSQL</div>
+      <span style="font-size:13px;color:var(--muted)">Доступен только серверу приложений</span>
+    </div>
+  </div>
+  <div class="legend">
+    <span><i style="background:var(--client);border-color:var(--client-line)"></i>Клиент</span>
+    <span><i style="background:var(--server);border-color:var(--server-line)"></i>Сервер</span>
+    <span><i style="background:var(--shared);border-color:var(--shared-line)"></i>Общий код: один и тот же на клиенте и сервере</span>
+  </div>
+  <div class="callout info"><b>Главная идея.</b> Один и тот же код Record и модулей конфигурации собирается и в клиент, и в сервер. Клиент выполняет логику, а сервер теми же классами перепроверяет то, что ему прислали.</div>
+</section>
+<!-- END:architecture -->
+
+<!-- BEGIN:record -->
+<section id="record">
+  <h2>Модель Record</h2>
+  <p><b>Record</b> — описание сущности: справочника, документа, записи регистра. Поля объявляются один раз в классе, как сейчас в <code>initStatic()</code>. Из этого описания выводятся:</p>
+  <ul>
+    <li>на сервере — схема таблицы и миграции;</li>
+    <li>на клиенте и сервере — сериализация и формат changeset;</li>
+    <li>на клиенте — базовые формы.</li>
+  </ul>
+  <h3>Ядро без базы данных</h3>
+  <p>В общей библиотеке нет <code>pqxx</code>. Сохранение и загрузка идут через интерфейс хранилища, у которого две реализации:</p>
+  <table>
+    <tr><th>Сторона</th><th>Реализация хранилища</th></tr>
+    <tr><td>Клиент</td><td>Читает из локального кэша и Fetch, сохраняет через Commit на сервер</td></tr>
+    <tr><td>Сервер</td><td>Читает и пишет в PostgreSQL через адаптер БД</td></tr>
+  </table>
+  <h3>Обязательные части каждой записи</h3>
+  <ul>
+    <li><code>id</code> — генерируется на клиенте до сохранения (см. открытый вопрос о UUID v7 и диапазонах).</li>
+    <li><code>version</code> — растёт при каждом сохранении, нужна для кэша и оптимистичных блокировок.</li>
+    <li>Отслеживание изменённых полей и строк табличных частей: из них собирается changeset.</li>
+    <li>Пометка удаления вместо физического удаления.</li>
+  </ul>
+</section>
+<!-- END:record -->
+
+<!-- BEGIN:sync -->
+<section id="sync">
+  <h2>Сеть и синхронизация</h2>
+  <ol class="flow">
+    <li><div class="who">Клиент</div>Открывает запись. Если она есть в кэше, спрашивает сервер: «у меня версия N».</li>
+    <li><div class="who">Сервер</div>Отвечает «актуально» или присылает новую версию. Права проверяются при каждом запросе.</li>
+    <li><div class="who">Клиент</div>Пользователь редактирует, логика модуля выполняется локально. Сеть не используется.</li>
+    <li><div class="who">Клиент</div>При сохранении отправляет Commit: тип, id, базовую версию, изменённые поля, изменения строк. Связанные записи (документ и его движения) уходят одним коммитом.</li>
+    <li><div class="who">Сервер</div>Проверяет права, типы, ссылки и инварианты модулей. Сравнивает базовую версию с текущей: если не совпадает — конфликт.</li>
+    <li><div class="who">Сервер</div>Применяет изменения в одной транзакции, увеличивает версии, пишет журнал изменений.</li>
+    <li><div class="who">Сервер</div>Рассылает подписанным клиентам короткий Notify: «запись X теперь версии M». Их кэши помечают запись устаревшей.</li>
+  </ol>
+  <div class="callout warn"><b>Сервер перепроверяет всё.</b> Клиент можно модифицировать или подменить, поэтому сервер обязан проверять каждый коммит, а не доверять клиентской логике.</div>
+</section>
+<!-- END:sync -->
+
+<!-- BEGIN:protocol -->
+<section id="protocol">
+  <h2>Протокол</h2>
+  <p>Клиент отправляет команды на уровне объектов. SQL по сети не передаётся никогда.</p>
+  <table>
+    <tr><th>Сообщение</th><th>Направление</th><th>Назначение</th></tr>
+    <tr><td><code>Handshake</code></td><td>клиент → сервер</td><td>Платформа, ОС, версия конфигурации. Ответ: «OK» или «обнови модули»</td></tr>
+    <tr><td><code>Auth</code></td><td>клиент → сервер</td><td>Вход пользователя, создание сессии</td></tr>
+    <tr><td><code>Fetch</code></td><td>клиент → сервер</td><td>Записи по id или структурированному фильтру, с известными клиенту версиями. Ответ: только новые данные</td></tr>
+    <tr><td><code>Subscribe</code></td><td>клиент → сервер</td><td>Подписка на изменения типов Record</td></tr>
+    <tr><td><code>Commit</code></td><td>клиент → сервер</td><td>Набор changeset. Ответ: новые версии, конфликт или отказ с причиной</td></tr>
+    <tr><td><code>Notify</code></td><td>сервер → клиент</td><td>Какие записи изменились и до какой версии</td></tr>
+    <tr><td><code>GetModule</code></td><td>клиент → сервер</td><td>Скачать модуль конфигурации нужной версии под свою ОС</td></tr>
+  </table>
+</section>
+<!-- END:protocol -->
+
+<!-- BEGIN:modules -->
+<section id="modules">
+  <h2>Модули и расширения</h2>
+  <ul>
+    <li><b>Конфигурация</b> — основной модуль решения: Record-классы, логика, формы.</li>
+    <li><b>Расширения</b> — дополнительные модули поверх конфигурации: новые Record, новые поля в существующих Record, обработчики событий, свои формы.</li>
+    <li>Одни и те же модули загружаются и на клиенте, и на сервере.</li>
+    <li>Модули собираются под каждую ОС в CI и хранятся в репозитории модулей на сервере.</li>
+  </ul>
+  <h3>Ограничения C++-плагинов</h3>
+  <ul>
+    <li>Точка входа — C-функция (<code>extern "C"</code>), чтобы не зависеть от искажения имён.</li>
+    <li>Платформа и модули собираются одним компилятором и одной стандартной библиотекой.</li>
+    <li>Если сборка под каждую ОС станет обузой, логику можно частично перенести в Lua (см. открытые вопросы).</li>
+  </ul>
+</section>
+<!-- END:modules -->
+
+<!-- BEGIN:migrations -->
+<section id="migrations">
+  <h2>Обновление и миграции</h2>
+  <h3>Порядок обновления конфигурации</h3>
+  <ol class="flow">
+    <li><div class="who">Разработчик</div>Загружает модули новой версии в репозиторий сервера.</li>
+    <li><div class="who">Сервер</div>Перестаёт принимать коммиты и выполняет миграцию БД в одной транзакции. При ошибке всё откатывается.</li>
+    <li><div class="who">Клиент</div>При подключении сообщает свою версию. Если она устарела, скачивает модули и только потом начинает работу.</li>
+  </ol>
+  <h3>Правила миграций</h3>
+  <ul>
+    <li>В БД хранится таблица версий схемы.</li>
+    <li>Автоматически применяются только безопасные изменения: новые таблицы и колонки, расширение типа.</li>
+    <li>Переименование, смена типа и удаление — только явными шагами миграции в модуле, с преобразованием данных.</li>
+    <li>Колонки не удаляются сразу: сначала помечаются устаревшими, удаляются в следующей версии.</li>
+    <li>Поля идентифицируются стабильным ключом, а не только именем: тогда переименование не теряет данные.</li>
+  </ul>
+</section>
+<!-- END:migrations -->
+
+<!-- BEGIN:security -->
+<section id="security">
+  <h2>Безопасность</h2>
+  <ul>
+    <li>PostgreSQL слушает только <code>localhost</code>, <code>pg_hba.conf</code> пускает только пользователя сервера.</li>
+    <li>Пароли и строки подключения — в конфигурационном файле или переменных окружения, не в коде.</li>
+    <li>Весь SQL — параметризованный, имена таблиц и полей берутся только из метаданных.</li>
+    <li>Канал клиент–сервер шифруется TLS.</li>
+    <li>Права проверяются на каждом Fetch и Commit, действия пишутся в журнал аудита.</li>
+  </ul>
+</section>
+<!-- END:security -->
+
+<!-- BEGIN:legacy -->
+<section id="legacy">
+  <h2>Наследие и найденные ошибки</h2>
+  <p>Код из соседних каталогов берётся за основу, но эти проблемы в новый проект переносить нельзя.</p>
+  <table>
+    <tr><th>Где</th><th>Проблема</th><th>Что делать</th></tr>
+    <tr><td><code>Cross/LinkDB/include/Record.hpp</code>, <code>Open(code)</code></td><td>SQL собирается конкатенацией строк — SQL-инъекция</td><td>Только параметризованные запросы</td></tr>
+    <tr><td><code>Cross/LinkDB/include/InfoBase.hpp</code></td><td>Пароль к БД зашит в коде</td><td>Вынести в конфигурацию сервера</td></tr>
+    <tr><td><code>Record::Create</code></td><td>id = <code>++count</code> от <code>MAX(id)</code>: у двух клиентов совпадут id</td><td>UUID v7 или диапазоны id от сервера</td></tr>
+    <tr><td><code>InfoBase::generateDropQueries</code></td><td>Переименование поля превращается в удаление колонки с данными</td><td>Явные миграции, без автоудаления</td></tr>
+    <tr><td><code>Record</code> / <code>BaseObject</code></td><td>Ядро Record жёстко зависит от <code>pqxx</code></td><td>Хранилище за интерфейсом</td></tr>
+    <tr><td><code>v0.001/VIP_Horse_Client</code></td><td>Клиент отправляет фрагменты SQL (<code>SELECT/FROM/WHERE</code>)</td><td>Команды на уровне объектов</td></tr>
+  </table>
+  <h3>Что переиспользуется</h3>
+  <ul>
+    <li><code>Cross/Server</code> (Boost.Asio) — основа транспортного слоя.</li>
+    <li><code>Cross/LinkDB</code> (поля, типы, табличные части, транзакции, синхронизация схемы) — основа ядра Record и движка миграций.</li>
+    <li><code>Vendor/libpqxx</code> — адаптер PostgreSQL.</li>
+  </ul>
+</section>
+<!-- END:legacy -->
+
+<!-- BEGIN:conventions -->
+<section id="conventions">
+  <h2>Соглашения о коде</h2>
+  <p>Предложены в D-011. Исполнителям передаются через промпты, проверяются <code>.clang-format</code> и <code>.clang-tidy</code>.</p>
+  <table>
+    <tr><th>Что</th><th>Правило</th><th>Пример</th></tr>
+    <tr><td>Стандарт</td><td>C++20, без расширений компилятора</td><td></td></tr>
+    <tr><td>Классы, структуры, перечисления</td><td>PascalCase</td><td><code>RecordClass</code></td></tr>
+    <tr><td>Функции, методы, переменные</td><td>camelCase</td><td><code>loadFromStorage()</code></td></tr>
+    <tr><td>Приватные поля</td><td>camelCase с суффиксом <code>_</code></td><td><code>fields_</code></td></tr>
+    <tr><td>Константы</td><td>префикс <code>k</code> + PascalCase</td><td><code>kDefaultPort</code></td></tr>
+    <tr><td>Пространства имён</td><td>lower_case, корень <code>platform</code></td><td><code>platform::core</code></td></tr>
+    <tr><td>Макросы</td><td>UPPER_CASE с префиксом <code>PLATFORM_</code></td><td><code>PLATFORM_VERSION</code></td></tr>
+    <tr><td>Файлы</td><td>по имени класса</td><td><code>Version.hpp</code>, <code>Version.cpp</code></td></tr>
+    <tr><td>Цели CMake</td><td><code>platform_&lt;модуль&gt;</code> и алиас <code>platform::&lt;модуль&gt;</code></td><td><code>platform::core</code></td></tr>
+    <tr><td>Форматирование</td><td>4 пробела, строка до 100 символов, UTF-8, LF</td><td></td></tr>
+    <tr><td>CMake</td><td>только <code>target_*</code>, без <code>include_directories</code> и <code>file(GLOB)</code></td><td></td></tr>
+  </table>
+  <h3>Структура монорепозитория</h3>
+  <table>
+    <tr><th>Каталог</th><th>Назначение</th><th>Появляется</th></tr>
+    <tr><td><code>core/</code></td><td>Общая библиотека для клиента и сервера: публичные заголовки в <code>core/include/platform/core</code>, тесты в <code>core/tests</code>. Без БД, сети и UI</td><td>Этап 0</td></tr>
+    <tr><td><code>server/</code></td><td>Сервер приложений</td><td>Этап 0</td></tr>
+    <tr><td><code>client/</code></td><td>Толстый клиент; до этапа 6 — консольная заглушка</td><td>Этап 0</td></tr>
+    <tr><td><code>cmake/</code></td><td>Модули CMake: тесты, предупреждения, санитайзеры</td><td>Этап 0</td></tr>
+    <tr><td><code>modules/</code></td><td>Модули конфигураций, начиная с демо-конфигурации</td><td>Этап 2</td></tr>
+    <tr><td><code>docs/</code>, <code>prompts/</code></td><td>Документация и промпты; меняет только архитектор</td><td>Есть</td></tr>
+  </table>
+</section>
+<!-- END:conventions -->
+
+<!-- BEGIN:process -->
+<section id="process">
+  <h2>Процесс работы</h2>
+  <p>Задан владельцем проекта (D-013).</p>
+  <ol class="flow">
+    <li><div class="who">Архитектор</div>Декомпозирует <b>один</b> этап на подзадачи и записывает решения, которые для этого нужны, со статусом «предложено».</li>
+    <li><div class="who">Архитектор</div>Пишет на каждую подзадачу самодостаточный промпт для более слабой модели: <code>prompts/stage-N/NN-name.md</code>.</li>
+    <li><div class="who">Исполнитель</div>Выполняет подзадачи по порядку и возвращает отчёт в фиксированном формате. Не трогает <code>docs/</code> и <code>prompts/</code>, не принимает архитектурных решений.</li>
+    <li><div class="who">Владелец</div>После этапа даёт фидбэк и корректировки плана. Решения переходят в «принято» или меняются. Только после этого начинается следующий этап.</li>
+  </ol>
+  <div class="callout info">Как пользоваться промптами — в <code>prompts/README.md</code>. По желанию владельца архитектор проверяет отчёты и код исполнителей по критериям приёмки.</div>
+</section>
+<!-- END:process -->
+
+<!-- BEGIN:roadmap -->
+<section id="roadmap">
+  <h2>Этапы</h2>
+  <div class="stages">
+    <div class="stage"><div class="num">0</div><div><h3>Фундамент</h3><p>Монорепозиторий, CMake с пресетами, тесты, строгие предупреждения и санитайзеры, стиль кода. CI — после выбора хостинга репозитория. <a href="#stage-0">Подзадачи →</a></p><div class="result">Результат: всё собирается и тестируется одной командой.</div></div><span class="badge b-work">декомпозирован</span></div>
+    <div class="stage"><div class="num">1</div><div><h3>Ядро Record</h3><p>Record, Field, типы, ссылки, табличные части без зависимости от БД. Сериализация записей и changeset, отслеживание изменённых полей.</p><div class="result">Результат: один и тот же Record-класс компилируется в клиент и сервер, покрыт тестами.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">2</div><div><h3>Хранилище и миграции</h3><p>Адаптер PostgreSQL с пулом, параметризованный SQL, версии строк, журнал изменений, движок миграций со схемой версий.</p><div class="result">Результат: описал Record — таблица создана; изменил Record — схема мигрировала без потери данных.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">3</div><div><h3>Сеть и протокол</h3><p>TLS, Handshake с версией конфигурации, аутентификация, права, Fetch и Commit с валидацией и оптимистичными блокировками, Notify.</p><div class="result">Результат: два клиента правят одни данные, конфликты ловятся, права работают.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">4</div><div><h3>Ядро толстого клиента</h3><p>Транспорт, кэш SQLite, синхронизация по версиям, Unit of Work, обработка конфликтов.</p><div class="result">Результат: клиент работает в основном из кэша, по сети ходят только дельты.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">5</div><div><h3>Модули и обновление</h3><p>Модель плагинов (конфигурация и расширения), репозиторий модулей, автообновление клиента, согласованное обновление.</p><div class="result">Результат: выпустил новую версию — БД обновилась, клиенты сами подтянули модули.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">6</div><div><h3>UI-фреймворк (Qt)</h3><p>Базовые формы для любого Record, переопределение форм в модулях конфигурации.</p><div class="result">Результат: новый Record сразу получает рабочие формы.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">7</div><div><h3>Бизнес-механизмы</h3><p>Документы и проведение, регистры накопления и сведений, серверные инварианты, отчёты, фоновые задания.</p><div class="result">Результат: рабочий контур — поступление, расход, остатки.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">8</div><div><h3>Эксплуатация</h3><p>Бэкапы, мониторинг, установщики, нагрузочное тестирование, документация.</p><div class="result">Результат: можно ставить заказчику.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage later"><div class="num">W</div><div><h3>Web</h3><p>Выполнение того же кода модулей на сервере, веб-клиент.</p><div class="result">Отдельный большой этап после нативного клиента.</div></div><span class="badge b-idle">позже</span></div>
+  </div>
+</section>
+<!-- END:roadmap -->
+
+<!-- BEGIN:stage-0 -->
+<section id="stage-0">
+  <h2>Этап 0 · Подзадачи</h2>
+  <p>Выполняются строго по порядку: все три меняют корневой <code>CMakeLists.txt</code> и <code>CMakePresets.json</code>. Qt, Boost, libpqxx на этом этапе не подключаются (D-012). Среда сборки — Linux (D-008).</p>
+  <table>
+    <tr><th>№</th><th>Подзадача</th><th>Результат</th><th>Решения</th><th>Промпт</th><th>Статус</th></tr>
+    <tr><td>0.1</td><td>Каркас монорепозитория и корневой CMake</td><td><code>core</code>, <code>platform_server</code>, <code>platform_client</code> печатают версию; пресеты <code>debug</code>/<code>release</code></td><td>D-008, D-011</td><td><a href="../prompts/stage-0/01-repo-skeleton.md">01-repo-skeleton.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>0.2</td><td>Тестовая инфраструктура</td><td>GoogleTest + CTest, функция <code>platform_add_test</code>, первые тесты <code>core</code></td><td>D-009, D-010</td><td><a href="../prompts/stage-0/02-tests.md">02-tests.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>0.3</td><td>Предупреждения, санитайзеры, стиль</td><td>Пресет <code>asan</code> с <code>-Werror</code>, <code>.clang-format</code>, <code>.clang-tidy</code>, <code>.editorconfig</code></td><td>D-011</td><td><a href="../prompts/stage-0/03-quality.md">03-quality.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>0.4</td><td>CI: сборка и тесты на каждый коммит</td><td>Пайплайн debug + asan</td><td>—</td><td>не написан</td><td><span class="badge b-bad">заблокирована</span></td></tr>
+  </table>
+  <div class="callout warn"><b>0.4 заблокирована:</b> неизвестно, где будет храниться репозиторий (сейчас <code>Platform</code> лежит внутри общего учебного репозитория). Промпт будет написан после ответа на открытый вопрос о хостинге.</div>
+</section>
+<!-- END:stage-0 -->
+
+<!-- BEGIN:demo -->
+<section id="demo">
+  <h2>Демо-конфигурация</h2>
+  <p>Начиная с этапа 2, каждый этап проверяется на маленьком прикладном решении:</p>
+  <ul>
+    <li>справочники: единицы измерения, номенклатура, склады;</li>
+    <li>документы: поступление, расход;</li>
+    <li>регистр накопления: остатки товаров.</li>
+  </ul>
+  <div class="callout warn"><b>Обязательный сценарий.</b> Выпустить новую версию конфигурации с переименованным полем и проверить, что данные сохранились, а клиенты обновились сами.</div>
+</section>
+<!-- END:demo -->
+
+<!-- BEGIN:decisions -->
+<section id="decisions">
+  <h2>Журнал решений</h2>
+  <table>
+    <tr><th>№</th><th>Дата</th><th>Решение</th><th>Почему</th><th>Статус</th></tr>
+    <tr><td>D-001</td><td>2026-12-12</td><td>Толстый нативный клиент вместо тонкого. Web откладывается.</td><td>Нужна минимальная нагрузка на сеть. Первый вариант архитектуры с тонким клиентом и формами с сервера отклонён.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-002</td><td>2026-12-12</td><td>Record = класс = таблица. Изменение Record обновляет таблицу.</td><td>Требование владельца проекта.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-003</td><td>2026-12-12</td><td>PostgreSQL доступен только серверу приложений, на той же машине.</td><td>Безопасность и единая точка контроля данных.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-004</td><td>2026-12-12</td><td>Общая библиотека ядра Record и модули конфигурации собираются и в клиент, и в сервер.</td><td>Логика на клиенте, а сервер перепроверяет теми же классами.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-005</td><td>2026-12-12</td><td>Синхронизация по версиям записей, changeset, оптимистичные блокировки, Notify.</td><td>Минимум трафика и корректная работа нескольких клиентов.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-006</td><td>2026-12-12</td><td>Без автоудаления колонок: только явные миграции, сначала пометка устаревшей.</td><td>Текущий <code>syncDatabase</code> теряет данные при переименовании.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-007</td><td>2026-12-12</td><td>Локальный кэш клиента на SQLite.</td><td>Встраиваемая, кроссплатформенная, без отдельного сервиса.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-008</td><td>2026-12-12</td><td>C++20, CMake ≥ 3.22 с <code>CMakePresets.json</code>. Основная среда сборки на этапе 0 — Linux, Windows (MSVC) добавляется позже.</td><td>Старые проекты уже на C++20 и собраны на Linux. 3.22 есть в Ubuntu 22.04 и новее.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-009</td><td>2026-12-12</td><td>Зависимости подключаются только через <code>find_package</code>. Сейчас их даёт Linux-пакетный менеджер, для Windows позже — vcpkg. <code>FetchContent</code> — только запасной вариант для GoogleTest. Судьба вендорного <code>Vendor/libpqxx</code> решается на этапе 2.</td><td>CMake не привязан к источнику пакетов: переход на vcpkg не потребует правок.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-010</td><td>2026-12-12</td><td>Тесты — GoogleTest и CTest.</td><td>Стандарт де-факто, есть gmock, хорошо работает с CTest.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-011</td><td>2026-12-12</td><td>Структура монорепозитория и соглашения о коде (см. «Соглашения о коде»).</td><td>Единый стиль для всех исполнителей, проверяемый автоматически.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-012</td><td>2026-12-12</td><td>Qt не подключается до этапа 6; выбор между Widgets и QML переносится туда же. До этого клиент — консольная заглушка.</td><td>Этапам 0–5 UI не нужен, а Qt сильно утяжеляет сборку.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-013</td><td>2026-12-12</td><td>Процесс: этапы декомпозируются по одному, код пишут модели-исполнители по промптам, после каждого этапа — фидбэк владельца. Документацию и промпты меняет только архитектор.</td><td>Решение владельца.</td><td><span class="badge b-acc">принято</span></td></tr>
+  </table>
+</section>
+<!-- END:decisions -->
+
+<!-- BEGIN:questions -->
+<section id="questions">
+  <h2>Открытые вопросы</h2>
+  <table>
+    <tr><th>Вопрос</th><th>Варианты</th><th>Нужно решить к</th></tr>
+    <tr><td>Где хранится репозиторий и где будет CI</td><td>GitHub · GitLab · свой сервер · пока без CI. Отдельный репозиторий или каталог в учебном</td><td>Этап 0 (подзадача 0.4)</td></tr>
+    <tr><td>Где работают исполнители</td><td>Linux-хост (какой дистрибутив) · другая машина. В Windows-ВМ сборочных инструментов нет</td><td>Этап 0</td></tr>
+    <tr><td>Формат сериализации протокола и changeset</td><td>Protobuf · FlatBuffers · свой бинарный протокол из v0.001</td><td>Этап 1</td></tr>
+    <tr><td>Генерация id на клиенте</td><td>UUID v7 · диапазоны id, которые выдаёт сервер</td><td>Этап 1</td></tr>
+    <tr><td>Язык бизнес-логики модулей</td><td>C++-плагины · Lua · смешанный вариант</td><td>Этап 5</td></tr>
+    <tr><td>UI-фреймворк</td><td>Qt Widgets · Qt Quick (QML); лицензия LGPL</td><td>Этап 6</td></tr>
+    <tr><td>ABI плагинов</td><td>C-интерфейс · единый компилятор и стандартная библиотека для всего</td><td>Этап 5</td></tr>
+    <tr><td>Офлайн-режим клиента</td><td>Нужен или нет; архитектура с кэшем его допускает</td><td>Этап 4</td></tr>
+    <tr><td>Способ аутентификации</td><td>Логин и пароль платформы · доменная (Kerberos/LDAP)</td><td>Этап 3</td></tr>
+  </table>
+</section>
+<!-- END:questions -->
+
+<!-- BEGIN:changelog -->
+<section id="changelog">
+  <h2>История изменений</h2>
+  <table>
+    <tr><th>Дата</th><th>Изменение</th></tr>
+    <tr><td>2026-12-12</td><td>Создан документ: архитектура толстого клиента, этапы 0–8 и Web, журнал решений, открытые вопросы.</td></tr>
+    <tr><td>2026-12-12</td><td>Добавлены процесс работы (D-013), соглашения о коде, подзадачи этапа 0 и промпты к ним, решения D-008–D-012. Выбор сериализации перенесён на этап 1, UI-фреймворка — на этап 6.</td></tr>
+    <tr><td>2026-12-12</td><td>Промпты 0.2 и 0.3: заголовки GoogleTest подключаются как системные, чтобы строгие предупреждения не срабатывали в сторонних заголовках; в тексте ошибки названы пакеты <code>libgtest-dev libgmock-dev</code>.</td></tr>
+  </table>
+</section>
+<!-- END:changelog -->
+
+<footer>Документ ведётся на протяжении всего проекта. Источник: <code>Platform/docs/architecture.html</code></footer>
+</main>
+</div>
+</body>
+</html>
