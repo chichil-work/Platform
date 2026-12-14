@@ -88,7 +88,7 @@
 
 ## Не трогать
 
-`CLAUDE.md`, `docs/`, `prompts/`, файлы `server/` и `client/`, а также всё за пределами каталога `Platform`.
+`CLAUDE.md`, `docs/`, `prompts/`, `.vscode/`, файлы `server/` и `client/`, а также всё за пределами каталога `Platform`.
 
 ## Критерии приёмки
 
