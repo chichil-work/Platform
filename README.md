@@ -56,6 +56,8 @@ find core server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 
 find core server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
+При каждом push GitHub Actions собирает пресеты `debug` и `asan`, запускает тесты и проверяет формат (`.github/workflows/ci.yml`).
+
 ## Опции CMake
 
 | Опция | По умолчанию | Что делает |
