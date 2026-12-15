@@ -3,3 +3,5 @@ add_executable(platform_server
 )
 
 target_link_libraries(platform_server PRIVATE platform::core)
+platform_set_warnings(platform_server)
+platform_enable_sanitizers(platform_server)

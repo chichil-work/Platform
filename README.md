@@ -35,11 +35,34 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
+## Проверка качества
+
+Пресет `asan` собирает проект с ASan и UBSan и считает предупреждения ошибками:
+
+```bash
+cmake --preset asan && cmake --build --preset asan && ctest --preset asan
+```
+
+Форматирование и проверка стиля (нужны `clang-format` и `clang-tidy`):
+
+```bash
+# отформатировать
+find core server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+
+# только проверить
+find core server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+
+# статический анализ, после сборки debug
+find core server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
+```
+
 ## Опции CMake
 
 | Опция | По умолчанию | Что делает |
 |---|---|---|
 | `PLATFORM_BUILD_TESTS` | `ON` | Собирать тесты |
 | `PLATFORM_FETCH_DEPENDENCIES` | `ON` | Скачивать GoogleTest, если его нет в системе |
+| `PLATFORM_WARNINGS_AS_ERRORS` | `OFF` | Считать предупреждения ошибками |
+| `PLATFORM_ENABLE_SANITIZERS` | `OFF` | Включить ASan и UBSan (GCC и Clang) |
 
 Опция передаётся при конфигурации и запоминается в каталоге сборки: `cmake --preset debug -DPLATFORM_BUILD_TESTS=OFF`.

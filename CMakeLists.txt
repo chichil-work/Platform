@@ -28,6 +28,9 @@ option(PLATFORM_FETCH_DEPENDENCIES "Скачивать зависимости, �
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
+include(PlatformWarnings)
+include(PlatformSanitizers)
+
 if(PLATFORM_BUILD_TESTS)
     enable_testing()
     include(PlatformTesting)

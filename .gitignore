@@ -33,3 +33,7 @@ packages/
 .vscode/
 #CMake build output
 build/
+CMakeUserPresets.json
+compile_commands.json
+#clangd index
+.cache/
