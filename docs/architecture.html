@@ -149,7 +149,7 @@
   <div class="meta">
     <span class="chip">Текущий этап: 0 — Фундамент</span>
     <span class="chip">Целевая ОС: Linux</span>
-    <span class="chip">Статус: этап 0 в работе, готова подзадача 0.1</span>
+    <span class="chip">Статус: этап 0 в работе, готовы подзадачи 0.1 и 0.2</span>
     <span class="chip">Обновлено: 2026-12-15</span>
   </div>
 </header>
@@ -434,7 +434,7 @@
   <table>
     <tr><th>№</th><th>Подзадача</th><th>Результат</th><th>Решения</th><th>Промпт</th><th>Статус</th></tr>
     <tr><td>0.1</td><td>Каркас монорепозитория и корневой CMake</td><td><code>core</code>, <code>platform_server</code>, <code>platform_client</code> печатают версию; пресеты <code>debug</code>/<code>release</code></td><td>D-008, D-011</td><td><a href="../prompts/stage-0/01-repo-skeleton.md">01-repo-skeleton.md</a></td><td><span class="badge b-done">готова</span></td></tr>
-    <tr><td>0.2</td><td>Тестовая инфраструктура</td><td>GoogleTest + CTest, функция <code>platform_add_test</code>, первые тесты <code>core</code></td><td>D-009, D-010</td><td><a href="../prompts/stage-0/02-tests.md">02-tests.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>0.2</td><td>Тестовая инфраструктура</td><td>GoogleTest + CTest, функция <code>platform_add_test</code>, первые тесты <code>core</code></td><td>D-009, D-010</td><td><a href="../prompts/stage-0/02-tests.md">02-tests.md</a></td><td><span class="badge b-done">готова</span></td></tr>
     <tr><td>0.3</td><td>Предупреждения, санитайзеры, стиль</td><td>Пресет <code>asan</code> с <code>-Werror</code>, <code>.clang-format</code>, <code>.clang-tidy</code>, <code>.editorconfig</code></td><td>D-011</td><td><a href="../prompts/stage-0/03-quality.md">03-quality.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
     <tr><td>0.4</td><td>CI: сборка и тесты на каждый коммит</td><td>Пайплайн debug + asan</td><td>—</td><td>не написан</td><td><span class="badge b-bad">заблокирована</span></td></tr>
   </table>
@@ -508,6 +508,8 @@
     <tr><td>2026-12-14</td><td>Процесс уточнён: архитектор не собирает и не запускает код, а даёт владельцу инструкции с командами.</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-014: сервер и клиент сначала делаются для Linux. Добавлен отложенный этап «Windows», уточнён открытый вопрос о среде сборки (WSL или Linux-машина).</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-015: среда сборки — отдельная Linux-машина.</td></tr>
+    <tr><td>2026-12-15</td><td>Подзадача 0.2 готова: владелец проверил тесты в debug и release, падение теста при ошибке и сборку без тестов.</td></tr>
+    <tr><td>2026-12-15</td><td>Подзадача 0.2: по просьбе владельца код написал архитектор. Сборка и тесты ещё не проверены.</td></tr>
     <tr><td>2026-12-15</td><td>Подзадача 0.1 готова: владелец собрал и проверил каркас. Среда сборки: Ubuntu 24.04.5, CMake 3.28.3, GCC 13.3.0, GoogleTest 1.16.0 из системных пакетов, проект в <code>/Platform</code>.</td></tr>
     <tr><td>2026-12-15</td><td>Принято D-016: <code>.vscode/</code> не хранится в репозитории.</td></tr>
     <tr><td>2026-12-15</td><td>Подзадача 0.1: по просьбе владельца код каркаса написал архитектор. Сборка ещё не проверена.</td></tr>
