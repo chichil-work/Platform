@@ -69,7 +69,7 @@
 
   `HeaderFilterRegex` — только заголовки проекта (`core/|server/|client/`).
 - `.editorconfig`: `charset = utf-8`, `end_of_line = lf`, `insert_final_newline = true`, `indent_style = space`, `indent_size = 4`; для `*.json`, `*.yml`, `*.yaml` — `indent_size = 2`.
-- `.gitignore`: `build/`, `.cache/`, `CMakeUserPresets.json`, `compile_commands.json`.
+- `.gitignore` уже существует: не перезаписывай его и не удаляй строки, только допиши недостающие из списка `build/`, `.cache/`, `CMakeUserPresets.json`, `compile_commands.json`.
 
 ### Код
 

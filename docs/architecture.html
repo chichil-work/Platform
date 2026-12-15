@@ -149,8 +149,8 @@
   <div class="meta">
     <span class="chip">Текущий этап: 0 — Фундамент</span>
     <span class="chip">Целевая ОС: Linux</span>
-    <span class="chip">Статус: этап 0 декомпозирован, ждёт фидбэка</span>
-    <span class="chip">Обновлено: 2026-12-14</span>
+    <span class="chip">Статус: этап 0 в работе, готова подзадача 0.1</span>
+    <span class="chip">Обновлено: 2026-12-15</span>
   </div>
 </header>
 <!-- END:hero -->
@@ -388,7 +388,7 @@
     <tr><td><code>cmake/</code></td><td>Модули CMake: тесты, предупреждения, санитайзеры</td><td>Этап 0</td></tr>
     <tr><td><code>modules/</code></td><td>Модули конфигураций, начиная с демо-конфигурации</td><td>Этап 2</td></tr>
     <tr><td><code>docs/</code>, <code>prompts/</code></td><td>Документация и промпты; меняет только архитектор</td><td>Есть</td></tr>
-    <tr><td><code>.vscode/</code></td><td>Задачи сборки и тестов по пресетам, отладка через gdb, clangd, рекомендуемые расширения; меняет только архитектор</td><td>Есть</td></tr>
+    <tr><td><code>.vscode/</code></td><td>Задачи сборки и тестов по пресетам, отладка через gdb, clangd, рекомендуемые расширения. Локальные настройки для Linux, в git не хранятся (D-016)</td><td>Есть</td></tr>
   </table>
 </section>
 <!-- END:conventions -->
@@ -412,7 +412,7 @@
 <section id="roadmap">
   <h2>Этапы</h2>
   <div class="stages">
-    <div class="stage"><div class="num">0</div><div><h3>Фундамент</h3><p>Монорепозиторий, CMake с пресетами, тесты, строгие предупреждения и санитайзеры, стиль кода. CI — после выбора хостинга репозитория. <a href="#stage-0">Подзадачи →</a></p><div class="result">Результат: всё собирается и тестируется одной командой.</div></div><span class="badge b-work">декомпозирован</span></div>
+    <div class="stage"><div class="num">0</div><div><h3>Фундамент</h3><p>Монорепозиторий, CMake с пресетами, тесты, строгие предупреждения и санитайзеры, стиль кода. CI — после выбора хостинга репозитория. <a href="#stage-0">Подзадачи →</a></p><div class="result">Результат: всё собирается и тестируется одной командой.</div></div><span class="badge b-work">в работе</span></div>
     <div class="stage"><div class="num">1</div><div><h3>Ядро Record</h3><p>Record, Field, типы, ссылки, табличные части без зависимости от БД. Сериализация записей и changeset, отслеживание изменённых полей.</p><div class="result">Результат: один и тот же Record-класс компилируется в клиент и сервер, покрыт тестами.</div></div><span class="badge b-idle">не начат</span></div>
     <div class="stage"><div class="num">2</div><div><h3>Хранилище и миграции</h3><p>Адаптер PostgreSQL с пулом, параметризованный SQL, версии строк, журнал изменений, движок миграций со схемой версий.</p><div class="result">Результат: описал Record — таблица создана; изменил Record — схема мигрировала без потери данных.</div></div><span class="badge b-idle">не начат</span></div>
     <div class="stage"><div class="num">3</div><div><h3>Сеть и протокол</h3><p>TLS, Handshake с версией конфигурации, аутентификация, права, Fetch и Commit с валидацией и оптимистичными блокировками, Notify.</p><div class="result">Результат: два клиента правят одни данные, конфликты ловятся, права работают.</div></div><span class="badge b-idle">не начат</span></div>
@@ -433,7 +433,7 @@
   <p>Выполняются строго по порядку: все три меняют корневой <code>CMakeLists.txt</code> и <code>CMakePresets.json</code>. Qt, Boost, libpqxx на этом этапе не подключаются (D-012). Среда сборки — Linux (D-008).</p>
   <table>
     <tr><th>№</th><th>Подзадача</th><th>Результат</th><th>Решения</th><th>Промпт</th><th>Статус</th></tr>
-    <tr><td>0.1</td><td>Каркас монорепозитория и корневой CMake</td><td><code>core</code>, <code>platform_server</code>, <code>platform_client</code> печатают версию; пресеты <code>debug</code>/<code>release</code></td><td>D-008, D-011</td><td><a href="../prompts/stage-0/01-repo-skeleton.md">01-repo-skeleton.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>0.1</td><td>Каркас монорепозитория и корневой CMake</td><td><code>core</code>, <code>platform_server</code>, <code>platform_client</code> печатают версию; пресеты <code>debug</code>/<code>release</code></td><td>D-008, D-011</td><td><a href="../prompts/stage-0/01-repo-skeleton.md">01-repo-skeleton.md</a></td><td><span class="badge b-done">готова</span></td></tr>
     <tr><td>0.2</td><td>Тестовая инфраструктура</td><td>GoogleTest + CTest, функция <code>platform_add_test</code>, первые тесты <code>core</code></td><td>D-009, D-010</td><td><a href="../prompts/stage-0/02-tests.md">02-tests.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
     <tr><td>0.3</td><td>Предупреждения, санитайзеры, стиль</td><td>Пресет <code>asan</code> с <code>-Werror</code>, <code>.clang-format</code>, <code>.clang-tidy</code>, <code>.editorconfig</code></td><td>D-011</td><td><a href="../prompts/stage-0/03-quality.md">03-quality.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
     <tr><td>0.4</td><td>CI: сборка и тесты на каждый коммит</td><td>Пайплайн debug + asan</td><td>—</td><td>не написан</td><td><span class="badge b-bad">заблокирована</span></td></tr>
@@ -475,6 +475,7 @@
     <tr><td>D-013</td><td>2026-12-12</td><td>Процесс: этапы декомпозируются по одному, код пишут модели-исполнители по промптам, после каждого этапа — фидбэк владельца. Документацию и промпты меняет только архитектор.</td><td>Решение владельца.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-014</td><td>2026-12-14</td><td>Первая целевая ОС и для сервера, и для клиента — Linux. Windows-сборка клиента — отдельный этап после основных.</td><td>Решение владельца. Сужает этапы 0–8 до одной ОС и одного компилятора.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-015</td><td>2026-12-14</td><td>Исполнители собирают и тестируют проект на отдельной Linux-машине. WSL не используется. Сборку и проверки выполняет владелец по инструкциям архитектора.</td><td>Решение владельца.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-016</td><td>2026-12-15</td><td>Настройки редактора (<code>.vscode/</code>) не хранятся в репозитории. Сборка и тесты описаны только в CMake и <code>CMakePresets.json</code> и не зависят от редактора.</td><td>Решение владельца: проект задуман кроссплатформенным, VS Code уместен не везде.</td><td><span class="badge b-acc">принято</span></td></tr>
   </table>
 </section>
 <!-- END:decisions -->
@@ -485,7 +486,6 @@
   <table>
     <tr><th>Вопрос</th><th>Варианты</th><th>Нужно решить к</th></tr>
     <tr><td>Где хранится репозиторий и где будет CI</td><td>GitHub · GitLab · свой сервер · пока без CI. Отдельный репозиторий или каталог в учебном</td><td>Этап 0 (подзадача 0.4)</td></tr>
-    <tr><td>Дистрибутив и версии инструментов на Linux-машине; видит ли она этот же каталог проекта</td><td>Узнаём из вывода проверочных команд</td><td>Этап 0</td></tr>
     <tr><td>Формат сериализации протокола и changeset</td><td>Protobuf · FlatBuffers · свой бинарный протокол из v0.001</td><td>Этап 1</td></tr>
     <tr><td>Генерация id на клиенте</td><td>UUID v7 · диапазоны id, которые выдаёт сервер</td><td>Этап 1</td></tr>
     <tr><td>Язык бизнес-логики модулей</td><td>C++-плагины · Lua · смешанный вариант</td><td>Этап 5</td></tr>
@@ -508,6 +508,9 @@
     <tr><td>2026-12-14</td><td>Процесс уточнён: архитектор не собирает и не запускает код, а даёт владельцу инструкции с командами.</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-014: сервер и клиент сначала делаются для Linux. Добавлен отложенный этап «Windows», уточнён открытый вопрос о среде сборки (WSL или Linux-машина).</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-015: среда сборки — отдельная Linux-машина.</td></tr>
+    <tr><td>2026-12-15</td><td>Подзадача 0.1 готова: владелец собрал и проверил каркас. Среда сборки: Ubuntu 24.04.5, CMake 3.28.3, GCC 13.3.0, GoogleTest 1.16.0 из системных пакетов, проект в <code>/Platform</code>.</td></tr>
+    <tr><td>2026-12-15</td><td>Принято D-016: <code>.vscode/</code> не хранится в репозитории.</td></tr>
+    <tr><td>2026-12-15</td><td>Подзадача 0.1: по просьбе владельца код каркаса написал архитектор. Сборка ещё не проверена.</td></tr>
     <tr><td>2026-12-14</td><td>Добавлены настройки VS Code (<code>.vscode/</code>): задачи сборки и тестов, отладка, clangd. В промптах этапа 0 каталог <code>.vscode/</code> добавлен в список «не трогать».</td></tr>
   </table>
 </section>
