@@ -132,7 +132,7 @@ TEST_F(InfobaseTest, ForgottenStepClosesInfobaseUntilItIsAdded) {
     EXPECT_THROW(forgotten.create(name_ + "b"), StorageError);
     EXPECT_FALSE(server()->databaseExists("infobase_" + name_ + "b"));
 
-    // Шаг из черновика исправляет базу.
+    // Шаг из заготовки исправляет базу.
     MigrationStep step{2, "add_weight", {}};
     step.operations.emplace_back(AddColumn{
         "trade_product", platform::storage::fieldColumn({"weight", FieldType::decimal(10, 3)})});

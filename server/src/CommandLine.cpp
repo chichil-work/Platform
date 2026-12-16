@@ -17,7 +17,7 @@ constexpr const char* kHelp =
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
     "      --allow-data-loss                   разрешить удаление данных, о котором\n"
     "                                          предупредил сервер\n"
-    "  platform_server draft-migration         для разработчика модулей: черновик шага миграции\n"
+    "  platform_server draft-migration         для разработчика модулей: заготовка шага миграции\n"
     "  platform_server help                    показать эту справку\n";
 
 void printLosses(const InfobaseStatus& status, std::ostream& output) {
@@ -55,7 +55,7 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
         for (const std::string& difference : status.differences) {
             output << "    " << difference << '\n';
         }
-        output << "  Нужен новый шаг миграции. Подготовить черновик:\n"
+        output << "  Нужен новый шаг миграции. Получить его заготовку:\n"
                << "    platform_server draft-migration\n";
         return;
     case InfobaseState::Failed:
