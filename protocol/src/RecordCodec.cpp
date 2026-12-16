@@ -18,6 +18,10 @@ std::string toBytes(const kernel::Uuid& id) {
     return std::string(bytes.begin(), bytes.end());
 }
 
+std::int64_t toMicroseconds(const kernel::DateTime& value) noexcept {
+    return value.timePoint().time_since_epoch().count();
+}
+
 // Записывает в сообщение вариант kernel::Value.
 struct ValueWriter {
     v1::Value& message;
@@ -36,7 +40,7 @@ struct ValueWriter {
             static_cast<std::int32_t>(value.sysDays().time_since_epoch().count()));
     }
     void operator()(const kernel::DateTime& value) const {
-        message.set_date_time_value(value.timePoint().time_since_epoch().count());
+        message.set_date_time_value(toMicroseconds(value));
     }
     void operator()(const kernel::Uuid& value) const { message.set_uuid_value(toBytes(value)); }
 };
@@ -103,6 +107,10 @@ kernel::Date readDate(std::int32_t daysFromEpoch) {
     return kernel::Date(days);
 }
 
+kernel::DateTime readDateTime(std::int64_t microseconds) {
+    return kernel::DateTime(kernel::DateTime::TimePoint{std::chrono::microseconds{microseconds}});
+}
+
 kernel::Value readValue(const v1::Value& message) {
     switch (message.kind_case()) {
     case v1::Value::kNullValue:
@@ -118,8 +126,7 @@ kernel::Value readValue(const v1::Value& message) {
     case v1::Value::kDateValue:
         return readDate(message.date_value());
     case v1::Value::kDateTimeValue:
-        return kernel::DateTime(
-            kernel::DateTime::TimePoint{std::chrono::microseconds{message.date_time_value()}});
+        return readDateTime(message.date_time_value());
     case v1::Value::kUuidValue:
         return readUuid(message.uuid_value());
     case v1::Value::KIND_NOT_SET:
@@ -157,6 +164,12 @@ kernel::RecordSnapshot readSnapshot(const v1::RecordSnapshot& message) {
     snapshot.id = readUuid(message.id());
     snapshot.version = message.version();
     snapshot.deleted = message.deleted();
+    if (message.has_audit()) {
+        const v1::AuditInfo& audit = message.audit();
+        snapshot.audit =
+            kernel::AuditInfo{readUuid(audit.created_by()), readDateTime(audit.created_at()),
+                              readUuid(audit.updated_by()), readDateTime(audit.updated_at())};
+    }
     snapshot.fields = readFields(message);
     for (const v1::TablePartSnapshot& partMessage : message.table_parts()) {
         kernel::TablePartSnapshot part{partMessage.part()};
@@ -219,6 +232,13 @@ std::string encode(const kernel::RecordSnapshot& snapshot) {
     message.set_id(toBytes(snapshot.id));
     message.set_version(snapshot.version);
     message.set_deleted(snapshot.deleted);
+    if (snapshot.audit) {
+        v1::AuditInfo& audit = *message.mutable_audit();
+        audit.set_created_by(toBytes(snapshot.audit->createdBy));
+        audit.set_created_at(toMicroseconds(snapshot.audit->createdAt));
+        audit.set_updated_by(toBytes(snapshot.audit->updatedBy));
+        audit.set_updated_at(toMicroseconds(snapshot.audit->updatedAt));
+    }
     writeFields(message, snapshot.fields);
     for (const kernel::TablePartSnapshot& part : snapshot.tableParts) {
         v1::TablePartSnapshot& partMessage = *message.add_table_parts();

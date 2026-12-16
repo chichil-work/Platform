@@ -1,8 +1,11 @@
 #pragma once
 
+#include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/FieldKey.hpp>
+#include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -28,6 +31,16 @@ struct Receipt {
         static constexpr FieldKey<Decimal> kQuantity{"quantity"};
     };
 };
+
+// Сведения об авторе для сохранённой записи.
+inline AuditInfo testAudit() {
+    return {kAdministratorUserId, DateTime{}, kRegularUserId, DateTime{}};
+}
+
+// Запись сохранил Администратор.
+inline SaveStamp stamp(std::int64_t version) {
+    return {version, kAdministratorUserId, DateTime{}};
+}
 
 inline Schema makeTestSchema() {
     SchemaBuilder builder;

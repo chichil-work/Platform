@@ -64,7 +64,8 @@ TEST(FieldSet, UnknownFieldIsNotFound) {
 TEST(FieldSet, RejectsDuplicateInvalidAndReservedNames) {
     FieldSet fields = productFields();
     const std::vector<std::string> rejected = {
-        "title", "", "Title", "id", "version", "deleted", "record_id", "line_number",
+        "title",      "",           "Title",      "id",         "version",   "deleted",
+        "created_by", "created_at", "updated_by", "updated_at", "record_id", "line_number",
     };
     for (const std::string& name : rejected) {
         EXPECT_THROW(fields.add({name, FieldType::integer()}), KernelError) << name;

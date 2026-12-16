@@ -50,8 +50,12 @@ Record Record::fromSnapshot(std::shared_ptr<const RecordDescriptor> descriptor,
         throw KernelError("Record \"" + name + "\": неверная версия " +
                           std::to_string(snapshot.version));
     }
+    if (!snapshot.audit || snapshot.audit->createdBy.isNil() || snapshot.audit->updatedBy.isNil()) {
+        throw KernelError("Record \"" + name + "\": не указан автор записи");
+    }
 
     record.version_ = snapshot.version;
+    record.audit_ = snapshot.audit;
     record.originalDeleted_ = snapshot.deleted;
     record.deleted_ = snapshot.deleted;
     record.values_ = FieldValues(fieldSetOf(record.descriptor_), snapshot.fields);
@@ -82,6 +86,10 @@ std::int64_t Record::version() const noexcept {
 
 bool Record::isNew() const noexcept {
     return version_ == 0;
+}
+
+const std::optional<AuditInfo>& Record::audit() const noexcept {
+    return audit_;
 }
 
 bool Record::isDeleted() const noexcept {
@@ -146,6 +154,7 @@ RecordSnapshot Record::toSnapshot() const {
     snapshot.id = id_;
     snapshot.version = version_;
     snapshot.deleted = deleted_;
+    snapshot.audit = audit_;
     snapshot.fields = values_.filledFields();
     for (const TablePart& part : tableParts_) {
         if (part.size() == 0) {
@@ -211,18 +220,27 @@ void Record::applyChanges(const ChangeSet& changes) {
     *this = std::move(updated);
 }
 
-void Record::acceptChanges(std::int64_t newVersion) {
-    if (newVersion <= version_) {
-        throw KernelError("Record \"" + descriptor_->name + "\": новая версия " +
-                          std::to_string(newVersion) + " не больше текущей " +
-                          std::to_string(version_));
+void Record::acceptChanges(const SaveStamp& stamp) {
+    const std::string title = "Record \"" + descriptor_->name + "\": ";
+    if (stamp.version <= version_) {
+        throw KernelError(title + "новая версия " + std::to_string(stamp.version) +
+                          " не больше текущей " + std::to_string(version_));
+    }
+    if (stamp.user.isNil()) {
+        throw KernelError(title + "не указан пользователь, сохранивший запись");
     }
     values_.acceptChanges();
     for (TablePart& part : tableParts_) {
         part.acceptChanges();
     }
     originalDeleted_ = deleted_;
-    version_ = newVersion;
+    version_ = stamp.version;
+    if (!audit_) {
+        audit_ = AuditInfo{stamp.user, stamp.time, stamp.user, stamp.time};
+    } else {
+        audit_->updatedBy = stamp.user;
+        audit_->updatedAt = stamp.time;
+    }
 }
 
 std::size_t Record::requireTablePart(std::string_view name) const {

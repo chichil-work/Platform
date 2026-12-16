@@ -11,6 +11,7 @@
 using namespace platform::kernel;
 using platform::kernel::test::makeTestSchema;
 using platform::kernel::test::Receipt;
+using platform::kernel::test::testAudit;
 
 namespace {
 
@@ -20,6 +21,7 @@ Record loadedReceipt() {
     snapshot.record = Receipt::kRecordName;
     snapshot.id = Uuid::generateV7();
     snapshot.version = 1;
+    snapshot.audit = testAudit();
     TablePartSnapshot lines{"lines"};
     for (int quantity = 1; quantity <= 3; ++quantity) {
         lines.rows.push_back({Uuid::generateV7(), {{"quantity", Decimal(quantity)}}});

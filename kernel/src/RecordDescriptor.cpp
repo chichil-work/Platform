@@ -12,8 +12,9 @@ namespace {
 constexpr std::size_t kMaxNameLength = 63;
 
 // Служебные колонки, которые платформа добавляет в таблицы сама.
-constexpr std::array<std::string_view, 5> kReservedNames = {
-    "id", "version", "deleted", "record_id", "line_number",
+constexpr std::array<std::string_view, 9> kReservedNames = {
+    "id",         "version",    "deleted",   "created_by",  "created_at",
+    "updated_by", "updated_at", "record_id", "line_number",
 };
 
 constexpr bool isLowerLetter(char symbol) noexcept {

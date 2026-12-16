@@ -14,6 +14,8 @@ using namespace platform::kernel;
 using platform::kernel::test::makeTestSchema;
 using platform::kernel::test::Product;
 using platform::kernel::test::Receipt;
+using platform::kernel::test::stamp;
+using platform::kernel::test::testAudit;
 
 namespace {
 
@@ -22,6 +24,7 @@ Record loadedProduct() {
     snapshot.record = Product::kRecordName;
     snapshot.id = Uuid::generateV7();
     snapshot.version = 1;
+    snapshot.audit = testAudit();
     snapshot.fields = {{"title", std::string("Болт")}, {"price", Decimal(1050, 2)}};
     return Record::fromSnapshot(makeTestSchema().get(Product::kRecordName), snapshot);
 }
@@ -32,6 +35,7 @@ Record loadedReceipt() {
     snapshot.record = Receipt::kRecordName;
     snapshot.id = Uuid::generateV7();
     snapshot.version = 1;
+    snapshot.audit = testAudit();
     snapshot.fields = {{"date", Date{}}};
     TablePartSnapshot lines{"lines"};
     for (int quantity = 1; quantity <= 3; ++quantity) {
@@ -83,7 +87,7 @@ TEST(ChangeSet, DeletionAndRestoreSendOnlyTheMark) {
     EXPECT_EQ(deletion.deleted, std::optional<bool>(true));
     EXPECT_TRUE(deletion.fields.empty());
 
-    product.acceptChanges(2);
+    product.acceptChanges(stamp(2));
     product.setDeleted(false);
     const ChangeSet restore = product.collectChanges();
     EXPECT_EQ(restore.deleted, std::optional<bool>(false));
@@ -199,7 +203,7 @@ TEST(ChangeSet, SecondClientGetsVersionConflict) {
     second.set(Product::kPrice, Decimal(1));
 
     server.applyChanges(first.collectChanges());
-    server.acceptChanges(2);
+    server.acceptChanges(stamp(2));
     const RecordSnapshot saved = server.toSnapshot();
     try {
         server.applyChanges(second.collectChanges());
@@ -288,17 +292,17 @@ TEST(ChangeSet, AcceptMakesCurrentStateOriginal) {
     receipt.tablePart("lines").removeRow(rowIds(receipt)[0]);
     receipt.tablePart("lines").addRow();
 
-    EXPECT_THROW(receipt.acceptChanges(0), KernelError);
-    EXPECT_THROW(receipt.acceptChanges(1), KernelError);
+    EXPECT_THROW(receipt.acceptChanges(stamp(0)), KernelError);
+    EXPECT_THROW(receipt.acceptChanges(stamp(1)), KernelError);
     EXPECT_TRUE(receipt.isModified());
 
-    receipt.acceptChanges(2);
+    receipt.acceptChanges(stamp(2));
     EXPECT_EQ(receipt.version(), 2);
     EXPECT_FALSE(receipt.isModified());
     EXPECT_TRUE(receipt.collectChanges().tableParts.empty());
 
     Record created = Record::create(makeTestSchema().get(Product::kRecordName));
-    created.acceptChanges(1);
+    created.acceptChanges(stamp(1));
     EXPECT_FALSE(created.isNew());
     EXPECT_FALSE(created.isModified());
 }

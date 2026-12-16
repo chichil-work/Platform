@@ -14,6 +14,7 @@ using namespace platform::kernel;
 using platform::kernel::test::makeTestSchema;
 using platform::kernel::test::Product;
 using platform::kernel::test::Receipt;
+using platform::kernel::test::testAudit;
 
 namespace {
 
@@ -29,6 +30,7 @@ RecordSnapshot productSnapshot() {
     snapshot.record = Product::kRecordName;
     snapshot.id = Uuid::generateV7();
     snapshot.version = 3;
+    snapshot.audit = testAudit();
     snapshot.fields = {{"title", std::string("Болт")}, {"price", Decimal(1050, 2)}};
     return snapshot;
 }
@@ -38,6 +40,7 @@ RecordSnapshot receiptSnapshot() {
     snapshot.record = Receipt::kRecordName;
     snapshot.id = Uuid::generateV7();
     snapshot.version = 1;
+    snapshot.audit = testAudit();
     snapshot.deleted = true;
     snapshot.fields = {{"date", Date{}}};
     snapshot.tableParts = {{"lines",
@@ -183,6 +186,9 @@ TEST(Record, FromSnapshotRejectsMismatch) {
         {"другой Record", [](RecordSnapshot& s) { s.record = "trade_product"; }},
         {"нулевой id", [](RecordSnapshot& s) { s.id = Uuid{}; }},
         {"версия 0", [](RecordSnapshot& s) { s.version = 0; }},
+        {"нет автора", [](RecordSnapshot& s) { s.audit.reset(); }},
+        {"нулевой создатель", [](RecordSnapshot& s) { s.audit->createdBy = Uuid{}; }},
+        {"нулевой изменивший", [](RecordSnapshot& s) { s.audit->updatedBy = Uuid{}; }},
         {"неизвестное поле", [](RecordSnapshot& s) { s.fields[0].field = "weight"; }},
         {"неверное значение", [](RecordSnapshot& s) { s.fields[0].value = true; }},
         {"повтор поля", [](RecordSnapshot& s) { s.fields.push_back(FieldValue(s.fields[0])); }},
@@ -217,4 +223,29 @@ TEST(Record, CopyIsIndependent) {
     EXPECT_TRUE(copy.isModified());
     EXPECT_FALSE(original.isModified());
     EXPECT_EQ(original.toSnapshot(), before);
+}
+
+TEST(Record, AuditFollowsSaves) {
+    const DateTime created = DateTime::parse("2026-12-16T10:00:00Z").value();
+    const DateTime updated = DateTime::parse("2026-12-17T11:30:00Z").value();
+    Record product = Record::create(makeTestSchema().get(Product::kRecordName));
+    EXPECT_FALSE(product.audit().has_value());
+    EXPECT_FALSE(product.toSnapshot().audit.has_value());
+
+    product.acceptChanges({1, kAdministratorUserId, created});
+    EXPECT_EQ(product.audit(),
+              (AuditInfo{kAdministratorUserId, created, kAdministratorUserId, created}));
+
+    product.acceptChanges({2, kRegularUserId, updated});
+    EXPECT_EQ(product.audit(), (AuditInfo{kAdministratorUserId, created, kRegularUserId, updated}));
+    EXPECT_EQ(product.toSnapshot().audit, product.audit());
+}
+
+TEST(Record, SaveRequiresUser) {
+    Record product = loadedProduct();
+    product.set(Product::kTitle, "Гайка");
+    const RecordSnapshot before = product.toSnapshot();
+    EXPECT_THROW(product.acceptChanges({4, Uuid{}, DateTime{}}), KernelError);
+    EXPECT_EQ(product.toSnapshot(), before);
+    EXPECT_TRUE(product.isModified());
 }

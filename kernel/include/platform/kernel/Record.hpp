@@ -39,6 +39,8 @@ public:
     // 0 - ещё не сохранена.
     std::int64_t version() const noexcept;
     bool isNew() const noexcept;
+    // Пусто у записи, которую ещё не сохраняли.
+    const std::optional<AuditInfo>& audit() const noexcept;
 
     // Пометка удаления.
     bool isDeleted() const noexcept;
@@ -74,8 +76,8 @@ public:
     // Ссылки на табличные части и строки, полученные раньше, становятся недействительными.
     void applyChanges(const ChangeSet& changes);
     // После сохранения: текущее состояние становится исходным.
-    // KernelError, если newVersion не больше version().
-    void acceptChanges(std::int64_t newVersion);
+    // KernelError, если версия не больше version() или не указан пользователь.
+    void acceptChanges(const SaveStamp& stamp);
 
 private:
     Record(std::shared_ptr<const RecordDescriptor> descriptor, const Uuid& id);
@@ -88,6 +90,7 @@ private:
     std::int64_t version_ = 0;
     bool originalDeleted_ = false;
     bool deleted_ = false;
+    std::optional<AuditInfo> audit_;
     FieldValues values_;
     // В порядке описания.
     std::vector<TablePart> tableParts_;

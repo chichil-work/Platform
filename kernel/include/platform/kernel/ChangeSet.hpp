@@ -46,6 +46,13 @@ struct ChangeSet {
     friend bool operator==(const ChangeSet&, const ChangeSet&) = default;
 };
 
+// Отметка сохранения: какую версию, кто и когда записал. Выдаёт сервер.
+struct SaveStamp {
+    std::int64_t version = 0;
+    Uuid user;
+    DateTime time;
+};
+
 // Запись успел изменить кто-то другой.
 class VersionConflict : public KernelError {
 public:

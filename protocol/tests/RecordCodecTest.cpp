@@ -1,3 +1,4 @@
+#include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/protocol/RecordCodec.hpp>
@@ -25,11 +26,21 @@ namespace proto = platform::protocol::v1;
 
 namespace {
 
+AuditInfo testAudit() {
+    return {kAdministratorUserId, DateTime::parse("2026-12-16T10:00:00Z").value(), kRegularUserId,
+            DateTime::parse("2026-12-17T11:30:00.000001Z").value()};
+}
+
+SaveStamp stamp(std::int64_t version) {
+    return {version, kAdministratorUserId, DateTime::now()};
+}
+
 RecordSnapshot fullSnapshot() {
     RecordSnapshot snapshot;
     snapshot.record = "trade_product";
     snapshot.id = Uuid::generateV7();
     snapshot.version = 7;
+    snapshot.audit = testAudit();
     snapshot.deleted = true;
     snapshot.fields = {
         {"empty", Value{}},
@@ -127,16 +138,18 @@ TEST(RecordCodec, ClientChangesReachServer) {
     const ChangeSet creation = decodeChangeSet(encode(client.collectChanges()));
     Record server = Record::create(descriptor, creation.id);
     server.applyChanges(creation);
-    server.acceptChanges(1);
-    client.acceptChanges(1);
+    const SaveStamp saved1 = stamp(1);
+    server.acceptChanges(saved1);
+    client.acceptChanges(saved1);
 
     // Изменение.
     client.set("note", std::string("Срочно"));
     client.tablePart("lines").removeRow(client.tablePart("lines").rows()[0].id());
     client.tablePart("lines").addRow().set("quantity", Decimal(7));
     server.applyChanges(decodeChangeSet(encode(client.collectChanges())));
-    server.acceptChanges(2);
-    client.acceptChanges(2);
+    const SaveStamp saved2 = stamp(2);
+    server.acceptChanges(saved2);
+    client.acceptChanges(saved2);
     EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
 
     // Другой клиент загружает запись.
@@ -235,6 +248,24 @@ TEST(RecordCodec, RejectsInvalidMessages) {
     }
 }
 
+TEST(RecordCodec, HandlesAudit) {
+    RecordSnapshot snapshot = fullSnapshot();
+    snapshot.audit.reset();
+    EXPECT_FALSE(decodeRecordSnapshot(encode(snapshot)).audit.has_value());
+
+    proto::RecordSnapshot valid;
+    ASSERT_TRUE(valid.ParseFromString(encode(fullSnapshot())));
+    proto::RecordSnapshot message = valid;
+    message.mutable_audit()->set_created_by("abc");
+    EXPECT_THROW(decodeRecordSnapshot(message.SerializeAsString()), ProtocolError);
+    message = valid;
+    message.mutable_audit()->clear_updated_by();
+    EXPECT_THROW(decodeRecordSnapshot(message.SerializeAsString()), ProtocolError);
+    message = valid;
+    message.mutable_audit()->set_updated_at(std::numeric_limits<std::int64_t>::max());
+    EXPECT_THROW(decodeRecordSnapshot(message.SerializeAsString()), ProtocolError);
+}
+
 TEST(RecordCodec, OneChangedFieldIsSmallerThanSnapshot) {
     std::vector<FieldDescriptor> fields;
     for (int i = 0; i < 20; ++i) {
@@ -249,7 +280,7 @@ TEST(RecordCodec, OneChangedFieldIsSmallerThanSnapshot) {
     for (const FieldDescriptor& field : fields) {
         record.set(field.name, std::string("Значение поля"));
     }
-    record.acceptChanges(1);
+    record.acceptChanges(stamp(1));
     record.set("field_5", std::string("Новое значение"));
 
     const std::size_t changesSize = encode(record.collectChanges()).size();
