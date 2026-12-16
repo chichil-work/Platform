@@ -1,0 +1,71 @@
+#pragma once
+
+#include <platform/storage/ApplyMigrations.hpp>
+#include <platform/storage/DatabaseServer.hpp>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace platform::server {
+
+// Информационная база: отдельная база данных со своими пользователями и данными.
+struct Infobase {
+    std::string name;
+    storage::DatabaseEngine engine = storage::DatabaseEngine::PostgreSql;
+    // Имя базы в СУБД.
+    std::string database;
+};
+
+enum class InfobaseState {
+    // Таблицы в порядке, с базой можно работать.
+    Ready,
+    // Реорганизация удалит данные и ждёт подтверждения. База не изменена.
+    NeedsConfirmation,
+    // Реорганизация не удалась. База не изменена.
+    Failed
+};
+
+struct InfobaseStatus {
+    Infobase infobase;
+    InfobaseState state = InfobaseState::Failed;
+    // Выполненные шаги, а при NeedsConfirmation - те, что предстоит выполнить.
+    storage::MigrationReport report = {};
+    // Только при Failed.
+    std::string error = {};
+};
+
+// Удалять ли данные, если этого требует реорганизация.
+enum class DataLossPolicy { Ask, Allow };
+
+// Создаёт информационные базы, ведёт их список и реорганизует таблицы.
+// Список хранится в служебной базе, она создаётся при первом обращении.
+// Любая неудача - storage::StorageError.
+class InfobaseManager {
+public:
+    // migrations - шаги всех модулей, зависимости раньше зависящих от них.
+    InfobaseManager(std::unique_ptr<storage::DatabaseServer> server,
+                    std::vector<storage::ModuleMigrations> migrations,
+                    std::string catalogDatabase = "platform_catalog");
+
+    // По алфавиту.
+    std::vector<Infobase> list();
+
+    // Новая база с готовыми таблицами. Если что-то не удалось, от неё ничего не остаётся.
+    void create(const std::string& name);
+
+    // Реорганизует таблицы. Ошибка самой реорганизации - это состояние Failed, а не исключение.
+    InfobaseStatus update(const std::string& name, DataLossPolicy policy);
+    // Все базы. Неудача одной не мешает остальным.
+    std::vector<InfobaseStatus> updateAll();
+
+private:
+    std::unique_ptr<storage::Connection> openCatalog();
+    InfobaseStatus updateTables(const Infobase& infobase, DataLossPolicy policy);
+
+    std::unique_ptr<storage::DatabaseServer> server_;
+    std::vector<storage::ModuleMigrations> migrations_;
+    std::string catalogDatabase_;
+};
+
+} // namespace platform::server

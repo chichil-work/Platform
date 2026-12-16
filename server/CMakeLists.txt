@@ -1,7 +1,25 @@
+# Функции сервера отдельно от main: их вызывают команды, тесты, а позже и менеджер сервера.
+add_library(platform_server_core STATIC
+    src/CommandLine.cpp
+    src/CommandLine.hpp
+    src/InfobaseManager.cpp
+    src/InfobaseManager.hpp
+)
+add_library(platform::server_core ALIAS platform_server_core)
+
+target_include_directories(platform_server_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(platform_server_core PUBLIC platform::kernel platform::storage)
+platform_set_warnings(platform_server_core)
+platform_enable_sanitizers(platform_server_core)
+
 add_executable(platform_server
     src/main.cpp
 )
 
-target_link_libraries(platform_server PRIVATE platform::kernel platform::storage)
+target_link_libraries(platform_server PRIVATE platform::server_core)
 platform_set_warnings(platform_server)
 platform_enable_sanitizers(platform_server)
+
+if(PLATFORM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

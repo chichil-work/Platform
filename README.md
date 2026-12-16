@@ -37,9 +37,12 @@ sudo -u postgres createuser --createdb "$USER"
 ## Запуск
 
 ```bash
+./build/debug/bin/platform_server create-infobase demo   # один раз
 ./build/debug/bin/platform_server
 ./build/debug/bin/platform_client
 ```
+
+Все команды сервера: `platform_server help`.
 
 ## Тесты
 

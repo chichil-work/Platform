@@ -96,6 +96,7 @@
   <a href="#setup">Подготовка машины</a>
   <a href="#build">Сборка и тесты</a>
   <a href="#run">Запуск сервера</a>
+  <a href="#infobases">Информационные базы</a>
   <a href="#commit">Перед коммитом</a>
   <a href="#browse-db">Посмотреть таблицы и записи</a>
   <a href="#troubles">Если что-то не так</a>
@@ -146,17 +147,47 @@
 <section id="run">
   <h2>Запуск сервера</h2>
   <pre>./build/release/bin/platform_server</pre>
-  <p>Сейчас сервер печатает свою версию и версию PostgreSQL и завершается. По умолчанию он подключается к PostgreSQL на этой же машине. Другой адрес:</p>
+  <p>Сервер печатает свою версию и версию PostgreSQL, реорганизует таблицы во всех <a href="#infobases">информационных базах</a>, показывает их состояние и завершается: сети в нём пока нет. По умолчанию он подключается к PostgreSQL на этой же машине. Другой адрес:</p>
   <pre>PLATFORM_POSTGRES="host=db.local user=platform" ./build/release/bin/platform_server</pre>
   <p>Пароль храните в <code>~/.pgpass</code>, а не в команде: она остаётся в истории терминала.</p>
 </section>
 <!-- END:run -->
 
+<!-- BEGIN:infobases -->
+<section id="infobases">
+  <h2>Информационные базы без GUI</h2>
+  <p>Все команды выполняются на машине сервера. Создавать базы в PostgreSQL вручную не нужно.</p>
+  <h3>Создать базу и посмотреть список</h3>
+  <p>Имя — строчные латинские буквы, цифры и одиночные подчёркивания, не больше 54 символов.</p>
+  <pre>./build/release/bin/platform_server create-infobase demo
+./build/release/bin/platform_server list-infobases</pre>
+  <h3>Реорганизация таблиц</h3>
+  <p>Выполняется сама при каждом запуске сервера. Для одной базы её можно запустить отдельно:</p>
+  <pre>./build/release/bin/platform_server update-infobase demo</pre>
+  <p>Если реорганизация удалит данные, сервер ничего не меняет, держит базу закрытой и показывает, что пропадёт: шаг, таблицу, колонку и количество значений. Сделайте копию и подтвердите:</p>
+  <pre>pg_dump -d infobase_demo -F c -f demo.dump
+./build/release/bin/platform_server update-infobase demo --allow-data-loss</pre>
+  <h3>Где это лежит</h3>
+  <p>Информационная база <code>demo</code> хранится в базе PostgreSQL <code>infobase_demo</code>, список всех баз — в <code>platform_catalog</code>:</p>
+  <pre>psql -d platform_catalog -c 'SELECT * FROM catalog_infobase'
+psql -d infobase_demo -c '\dt'
+psql -d infobase_demo -c 'SELECT * FROM platform__migration'</pre>
+  <p>Пока в новой базе есть только пустой журнал миграций <code>platform__migration</code>: таблицы пользователей и модуля <code>trade</code> появятся в подзадаче 2.6.</p>
+  <h3>Начать заново</h3>
+  <p>Команды удаления пока нет. Пока баз с нужными данными нет, можно удалить базу и весь список. <b>Восстановить их будет нельзя</b>, а остальные информационные базы сервер перестанет видеть.</p>
+  <pre>dropdb infobase_demo
+dropdb platform_catalog</pre>
+  <p>Все команды сервера:</p>
+  <pre>./build/release/bin/platform_server help</pre>
+</section>
+<!-- END:infobases -->
+
 <!-- BEGIN:commit -->
 <section id="commit">
   <h2>Перед коммитом</h2>
-  <p>Отформатировать код и посмотреть, что изменилось:</p>
+  <p>Отформатировать код, проверить формат так же, как CI, и посмотреть, что изменилось. Вторая команда не должна ничего вывести:</p>
   <pre>find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 git status --short</pre>
   <p>В <code>git status</code>: <code>M</code> — файл изменён, <code>??</code> — новый файл, git его ещё не отслеживает.</p>
   <p>Закоммитить и отправить:</p>
