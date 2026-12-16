@@ -22,25 +22,20 @@ jobs:
       fail-fast: false
       matrix:
         preset: [debug, asan]
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
     steps:
       - uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev libpqxx-dev pkg-config
+          sudo apt-get install -y --no-install-recommends libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev libpqxx-dev pkg-config postgresql
+
+      # Из пакетов Ubuntu, а не образом: Docker Hub ограничивает скачивания с общих адресов GitHub.
+      - name: Start PostgreSQL
+        run: |
+          sudo systemctl start postgresql
+          timeout 30 sh -c 'until pg_isready; do sleep 1; done'
+          sudo -u postgres createuser --createdb "$(whoami)"
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DPLATFORM_WARNINGS_AS_ERRORS=ON -DPLATFORM_FETCH_DEPENDENCIES=OFF
@@ -50,7 +45,7 @@ jobs:
 
       - name: Test
         env:
-          PLATFORM_TEST_POSTGRES: host=localhost user=postgres password=postgres
+          PLATFORM_TEST_POSTGRES: host=/var/run/postgresql
         run: ctest --preset ${{ matrix.preset }} --no-tests=error
 
   format:

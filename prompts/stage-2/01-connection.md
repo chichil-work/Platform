@@ -67,7 +67,7 @@ public:
 
 ### Остальные файлы
 
-CI: сервис PostgreSQL 16, пакеты `libpqxx-dev pkg-config`, переменная `PLATFORM_TEST_POSTGRES`. Каталог `storage` — в команды `find` (CI, README) и в `HeaderFilterRegex`.
+CI: пакеты `libpqxx-dev pkg-config postgresql`, запуск PostgreSQL и учётная запись с правом `CREATEDB` (без Docker: Docker Hub ограничивает скачивания), переменная `PLATFORM_TEST_POSTGRES`. Каталог `storage` — в команды `find` (CI, README) и в `HeaderFilterRegex`.
 
 ## Тесты
 
