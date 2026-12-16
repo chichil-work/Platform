@@ -1,0 +1,220 @@
+#include "TestSchema.hpp"
+#include <platform/kernel/Error.hpp>
+#include <platform/kernel/Record.hpp>
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace platform::kernel;
+using platform::kernel::test::makeTestSchema;
+using platform::kernel::test::Product;
+using platform::kernel::test::Receipt;
+
+namespace {
+
+template <typename T>
+concept ValidKeyType = requires { typename FieldKey<T>; };
+
+static_assert(ValidKeyType<std::int64_t>);
+static_assert(!ValidKeyType<int>);
+static_assert(!ValidKeyType<double>);
+
+RecordSnapshot productSnapshot() {
+    RecordSnapshot snapshot;
+    snapshot.record = Product::kRecordName;
+    snapshot.id = Uuid::generateV7();
+    snapshot.version = 3;
+    snapshot.fields = {{"title", std::string("Болт")}, {"price", Decimal(1050, 2)}};
+    return snapshot;
+}
+
+RecordSnapshot receiptSnapshot() {
+    RecordSnapshot snapshot;
+    snapshot.record = Receipt::kRecordName;
+    snapshot.id = Uuid::generateV7();
+    snapshot.version = 1;
+    snapshot.deleted = true;
+    snapshot.fields = {{"date", Date{}}};
+    snapshot.tableParts = {{"lines",
+                            {{Uuid::generateV7(), {{"quantity", Decimal(5)}}},
+                             {Uuid::generateV7(), {{"quantity", Decimal(7)}}}}}};
+    return snapshot;
+}
+
+Record loadedProduct() {
+    return Record::fromSnapshot(makeTestSchema().get(Product::kRecordName), productSnapshot());
+}
+
+} // namespace
+
+TEST(Record, NewRecordIsEmpty) {
+    const Record product = Record::create(makeTestSchema().get(Product::kRecordName));
+    EXPECT_FALSE(product.id().isNil());
+    EXPECT_EQ(product.version(), 0);
+    EXPECT_TRUE(product.isNew());
+    EXPECT_TRUE(product.isModified());
+    EXPECT_FALSE(product.isDeleted());
+    EXPECT_EQ(product.descriptor().name, "trade_product");
+    for (const auto& field : product.descriptor().fields.all()) {
+        EXPECT_TRUE(isNull(product.get(field.name))) << field.name;
+    }
+}
+
+TEST(Record, CreateUsesGivenId) {
+    const auto descriptor = makeTestSchema().get(Product::kRecordName);
+    const Uuid id = Uuid::generateV7();
+    EXPECT_EQ(Record::create(descriptor, id).id(), id);
+    EXPECT_THROW(Record::create(descriptor, Uuid{}), KernelError);
+    EXPECT_THROW(Record::create(nullptr), KernelError);
+}
+
+TEST(Record, ReadsAndWritesByNameAndKey) {
+    Record product = Record::create(makeTestSchema().get(Product::kRecordName));
+    EXPECT_EQ(product.get(Product::kTitle), std::nullopt);
+
+    product.set(Product::kTitle, "Болт");
+    product.set("price", Decimal(1050, 2));
+    product.set(Product::kAcmeDiscount, Decimal(5));
+    EXPECT_EQ(product.get("title"), Value(std::string("Болт")));
+    EXPECT_EQ(product.get(Product::kPrice), Decimal(1050, 2));
+    EXPECT_EQ(product.get("acme_discount"), Value(Decimal(5)));
+
+    product.set(Product::kPrice, std::nullopt);
+    EXPECT_TRUE(isNull(product.get("price")));
+}
+
+TEST(Record, RejectedValueChangesNothing) {
+    Record product = loadedProduct();
+    const RecordSnapshot before = product.toSnapshot();
+    constexpr FieldKey<Uuid> kWrongTitle{"title"};
+    constexpr FieldKey<std::string> kUnknown{"weight"};
+
+    EXPECT_THROW(product.set("weight", Decimal(1)), KernelError);
+    EXPECT_THROW(product.set(kUnknown, "1"), KernelError);
+    EXPECT_THROW(product.get("weight"), KernelError);
+    EXPECT_THROW(product.get(kUnknown), KernelError);
+    EXPECT_THROW(product.set("title", true), KernelError);
+    EXPECT_THROW(product.set(Product::kTitle, std::string(101, 'a')), KernelError);
+    EXPECT_THROW(product.set(Product::kPrice, Decimal(1, 3)), KernelError);
+    EXPECT_THROW(product.set(kWrongTitle, Uuid::generateV7()), KernelError);
+    // Даже очистить поле ключом не того типа нельзя.
+    EXPECT_THROW(product.set(kWrongTitle, std::nullopt), KernelError);
+    EXPECT_THROW(product.get(kWrongTitle), KernelError);
+
+    EXPECT_EQ(product.toSnapshot(), before);
+    EXPECT_FALSE(product.isModified());
+}
+
+TEST(Record, RestoredValueIsNotAModification) {
+    Record product = loadedProduct();
+    EXPECT_FALSE(product.isModified());
+
+    product.set(Product::kTitle, "Гайка");
+    EXPECT_TRUE(product.isModified());
+    product.set(Product::kTitle, "Болт");
+    EXPECT_FALSE(product.isModified());
+
+    product.set(Product::kPrice, std::nullopt);
+    EXPECT_TRUE(product.isModified());
+    product.set(Product::kPrice, Decimal(105, 1));
+    EXPECT_FALSE(product.isModified());
+}
+
+TEST(Record, DeletionMarkIsAModification) {
+    Record product = loadedProduct();
+    product.setDeleted(true);
+    EXPECT_TRUE(product.isDeleted());
+    EXPECT_TRUE(product.isModified());
+    product.setDeleted(false);
+    EXPECT_FALSE(product.isModified());
+}
+
+TEST(Record, ValidateFindsEmptyRequiredFields) {
+    Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
+    TablePart& lines = receipt.tablePart(Receipt::kLines);
+    Row& first = lines.addRow();
+    first.set(Receipt::Line::kProduct, Uuid::generateV7());
+    first.set(Receipt::Line::kQuantity, Decimal(1));
+    lines.addRow().set(Receipt::Line::kProduct, Uuid::generateV7());
+
+    const auto errors = receipt.validate();
+    ASSERT_EQ(errors.size(), 2U);
+    EXPECT_EQ(errors[0].path, "date");
+    EXPECT_FALSE(errors[0].message.empty());
+    EXPECT_EQ(errors[1].path, "lines[2].quantity");
+
+    receipt.set(Receipt::kDate, Date{});
+    lines.removeRow(lines.rows()[1].id());
+    EXPECT_TRUE(receipt.validate().empty());
+}
+
+TEST(Record, SnapshotRoundTrip) {
+    const Schema schema = makeTestSchema();
+    for (const RecordSnapshot& snapshot : {productSnapshot(), receiptSnapshot()}) {
+        const Record record = Record::fromSnapshot(schema.get(snapshot.record), snapshot);
+        EXPECT_EQ(record.toSnapshot(), snapshot);
+        EXPECT_EQ(record.version(), snapshot.version);
+        EXPECT_EQ(record.isDeleted(), snapshot.deleted);
+        EXPECT_FALSE(record.isNew());
+        EXPECT_FALSE(record.isModified());
+    }
+}
+
+TEST(Record, SnapshotKeepsOnlyFilledFieldsAndParts) {
+    const Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
+    const RecordSnapshot snapshot = receipt.toSnapshot();
+    EXPECT_EQ(snapshot.version, 0);
+    EXPECT_TRUE(snapshot.fields.empty());
+    EXPECT_TRUE(snapshot.tableParts.empty());
+}
+
+TEST(Record, FromSnapshotRejectsMismatch) {
+    const auto descriptor = makeTestSchema().get(Receipt::kRecordName);
+    struct Case {
+        const char* name;
+        std::function<void(RecordSnapshot&)> spoil;
+    };
+    const std::vector<Case> cases = {
+        {"другой Record", [](RecordSnapshot& s) { s.record = "trade_product"; }},
+        {"нулевой id", [](RecordSnapshot& s) { s.id = Uuid{}; }},
+        {"версия 0", [](RecordSnapshot& s) { s.version = 0; }},
+        {"неизвестное поле", [](RecordSnapshot& s) { s.fields[0].field = "weight"; }},
+        {"неверное значение", [](RecordSnapshot& s) { s.fields[0].value = true; }},
+        {"повтор поля", [](RecordSnapshot& s) { s.fields.push_back(FieldValue(s.fields[0])); }},
+        {"неизвестная часть", [](RecordSnapshot& s) { s.tableParts[0].part = "services"; }},
+        {"повтор части",
+         [](RecordSnapshot& s) { s.tableParts.push_back(TablePartSnapshot(s.tableParts[0])); }},
+        {"нулевой id строки", [](RecordSnapshot& s) { s.tableParts[0].rows[0].id = Uuid{}; }},
+        {"повтор id строки",
+         [](RecordSnapshot& s) { s.tableParts[0].rows[1].id = s.tableParts[0].rows[0].id; }},
+        {"неизвестное поле строки",
+         [](RecordSnapshot& s) { s.tableParts[0].rows[0].fields[0].field = "weight"; }},
+        {"неверное значение строки",
+         [](RecordSnapshot& s) { s.tableParts[0].rows[0].fields[0].value = true; }},
+    };
+    for (const Case& item : cases) {
+        RecordSnapshot snapshot = receiptSnapshot();
+        item.spoil(snapshot);
+        EXPECT_THROW(Record::fromSnapshot(descriptor, snapshot), KernelError) << item.name;
+    }
+}
+
+TEST(Record, CopyIsIndependent) {
+    Record original =
+        Record::fromSnapshot(makeTestSchema().get(Receipt::kRecordName), receiptSnapshot());
+    const RecordSnapshot before = original.toSnapshot();
+
+    Record copy = original;
+    copy.setDeleted(false);
+    copy.set(Receipt::kDate, std::nullopt);
+    copy.tablePart(Receipt::kLines).addRow();
+
+    EXPECT_TRUE(copy.isModified());
+    EXPECT_FALSE(original.isModified());
+    EXPECT_EQ(original.toSnapshot(), before);
+}

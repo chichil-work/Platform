@@ -1,0 +1,84 @@
+#pragma once
+
+#include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/kernel/RecordSnapshot.hpp>
+#include <platform/kernel/TablePart.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace platform::kernel {
+
+struct ValidationError {
+    // "title" или "lines[2].quantity", строки нумеруются с 1.
+    std::string path;
+    std::string message;
+};
+
+// Запись в памяти: значения полей, строки табличных частей и сведения о том, что изменилось.
+class Record {
+public:
+    // Новая запись, id - Uuid v7.
+    static Record create(std::shared_ptr<const RecordDescriptor> descriptor);
+    // KernelError на нулевой id.
+    static Record create(std::shared_ptr<const RecordDescriptor> descriptor, const Uuid& id);
+    // Сохранённая запись. KernelError, если снимок не соответствует описанию.
+    static Record fromSnapshot(std::shared_ptr<const RecordDescriptor> descriptor,
+                               const RecordSnapshot& snapshot);
+
+    const RecordDescriptor& descriptor() const noexcept;
+    const Uuid& id() const noexcept;
+    // 0 - ещё не сохранена.
+    std::int64_t version() const noexcept;
+    bool isNew() const noexcept;
+
+    // Пометка удаления.
+    bool isDeleted() const noexcept;
+    void setDeleted(bool deleted);
+
+    // Доступ к полям - как у FieldValues.
+    const Value& get(std::string_view name) const;
+    void set(std::string_view name, Value value);
+
+    template <FieldCppType T> std::optional<T> get(FieldKey<T> key) const {
+        return values_.get(key);
+    }
+    template <FieldCppType T>
+    void set(FieldKey<T> key, std::type_identity_t<std::optional<T>> value) {
+        values_.set(key, std::move(value));
+    }
+
+    // KernelError, если табличной части нет.
+    TablePart& tablePart(std::string_view name);
+    const TablePart& tablePart(std::string_view name) const;
+
+    // Новая запись изменена всегда.
+    bool isModified() const noexcept;
+    // Пустые обязательные поля записи и строк.
+    std::vector<ValidationError> validate() const;
+    // Текущее состояние.
+    RecordSnapshot toSnapshot() const;
+
+private:
+    Record(std::shared_ptr<const RecordDescriptor> descriptor, const Uuid& id);
+
+    std::size_t requireTablePart(std::string_view name) const;
+
+    std::shared_ptr<const RecordDescriptor> descriptor_;
+    Uuid id_;
+    std::int64_t version_ = 0;
+    bool originalDeleted_ = false;
+    bool deleted_ = false;
+    FieldValues values_;
+    // В порядке описания.
+    std::vector<TablePart> tableParts_;
+};
+
+} // namespace platform::kernel

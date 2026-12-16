@@ -3,10 +3,15 @@ add_library(platform_kernel STATIC
     include/platform/kernel/DateTime.hpp
     include/platform/kernel/Decimal.hpp
     include/platform/kernel/Error.hpp
+    include/platform/kernel/FieldKey.hpp
     include/platform/kernel/FieldType.hpp
+    include/platform/kernel/FieldValues.hpp
+    include/platform/kernel/Record.hpp
     include/platform/kernel/RecordDescriptor.hpp
+    include/platform/kernel/RecordSnapshot.hpp
     include/platform/kernel/Schema.hpp
     include/platform/kernel/SchemaBuilder.hpp
+    include/platform/kernel/TablePart.hpp
     include/platform/kernel/Uuid.hpp
     include/platform/kernel/Value.hpp
     include/platform/kernel/Version.hpp
@@ -15,9 +20,12 @@ add_library(platform_kernel STATIC
     src/DateTimeText.hpp
     src/Decimal.cpp
     src/FieldType.cpp
+    src/FieldValues.cpp
+    src/Record.cpp
     src/RecordDescriptor.cpp
     src/Schema.cpp
     src/SchemaBuilder.cpp
+    src/TablePart.cpp
     src/Uuid.cpp
     src/Version.cpp
 )
