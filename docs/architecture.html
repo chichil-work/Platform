@@ -150,7 +150,7 @@
   <div class="meta">
     <span class="chip">Текущий этап: 1 — Kernel</span>
     <span class="chip">Целевая ОС: Linux</span>
-    <span class="chip">Статус: этап 1 в работе, готовы подзадачи 1.1–1.5</span>
+    <span class="chip">Статус: этап 1 в работе, готовы подзадачи 1.1–1.6</span>
     <span class="chip">Обновлено: 2026-12-16</span>
   </div>
 </header>
@@ -480,8 +480,8 @@
     <tr><td>1.3</td><td>Значения и описание Record</td><td><code>Value</code>, <code>FieldType</code>, <code>RecordDescriptor</code></td><td>D-002</td><td><a href="../prompts/stage-1/03-descriptors.md">03-descriptors.md</a></td><td><span class="badge b-done">готова</span></td></tr>
     <tr><td>1.4</td><td>Схема из модулей</td><td><code>SchemaBuilder</code>: модуль заказчика добавляет поля в чужой Record</td><td>D-020</td><td><a href="../prompts/stage-1/04-schema.md">04-schema.md</a></td><td><span class="badge b-done">готова</span></td></tr>
     <tr><td>1.5</td><td>Запись и отслеживание изменений</td><td><code>Record</code>, <code>TablePart</code>, типизированный доступ к полям</td><td>D-004</td><td><a href="../prompts/stage-1/05-record.md">05-record.md</a></td><td><span class="badge b-done">готова</span></td></tr>
-    <tr><td>1.6</td><td>ChangeSet</td><td>Сбор и применение изменений, конфликт версий</td><td>D-005</td><td><a href="../prompts/stage-1/06-changeset.md">06-changeset.md</a></td><td><span class="badge b-work">код написан, ждёт проверки сборкой</span></td></tr>
-    <tr><td>1.7</td><td>Сериализация в Protobuf</td><td>Отдельная библиотека <code>protocol/</code></td><td>D-022</td><td><a href="../prompts/stage-1/07-protocol.md">07-protocol.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>1.6</td><td>ChangeSet</td><td>Сбор и применение изменений, конфликт версий</td><td>D-005</td><td><a href="../prompts/stage-1/06-changeset.md">06-changeset.md</a></td><td><span class="badge b-done">готова</span></td></tr>
+    <tr><td>1.7</td><td>Сериализация в Protobuf</td><td>Отдельная библиотека <code>protocol/</code></td><td>D-022</td><td><a href="../prompts/stage-1/07-protocol.md">07-protocol.md</a></td><td><span class="badge b-work">код написан, ждёт проверки сборкой</span></td></tr>
   </table>
   <h3>Правила имён для модулей</h3>
   <ul>
@@ -566,6 +566,7 @@
     <tr><td>2026-12-14</td><td>Процесс уточнён: архитектор не собирает и не запускает код, а даёт владельцу инструкции с командами.</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-014: сервер и клиент сначала делаются для Linux. Добавлен отложенный этап «Windows», уточнён открытый вопрос о среде сборки (WSL или Linux-машина).</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-015: среда сборки — отдельная Linux-машина.</td></tr>
+    <tr><td>2026-12-16</td><td>Подзадача 1.6 готова, проверена владельцем. Подзадача 1.7: код написал архитектор, сборка ещё не проверена.</td></tr>
     <tr><td>2026-12-16</td><td>Принято D-025. Подзадача 1.5 готова, проверена владельцем. Подзадача 1.6: код написал архитектор, сборка ещё не проверена.</td></tr>
     <tr><td>2026-12-16</td><td>Принято D-024: удаление через пометку, физическое — сборщиком мусора (этап 8). Предложено D-025: правила сборщика.</td></tr>
     <tr><td>2026-12-16</td><td>Подзадача 1.4 готова, проверена владельцем. Подзадача 1.5: код написал архитектор, сборка ещё не проверена.</td></tr>

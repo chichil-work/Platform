@@ -7,6 +7,7 @@
 - Linux
 - CMake ≥ 3.22
 - GCC ≥ 11 или Clang ≥ 14
+- Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)
 - Для тестов без доступа в интернет: пакеты `libgtest-dev libgmock-dev` (Debian/Ubuntu)
 
 ## Сборка
@@ -47,13 +48,13 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 
 ```bash
 # отформатировать
-find kernel server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel protocol server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
 
 # только проверить
-find kernel server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+find kernel protocol server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
 # статический анализ, после сборки debug
-find kernel server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
+find kernel protocol server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
 При каждом push GitHub Actions собирает пресеты `debug` и `asan`, запускает тесты и проверяет формат (`.github/workflows/ci.yml`).

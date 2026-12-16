@@ -1,0 +1,272 @@
+#include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/records.pb.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <utility>
+#include <variant>
+
+namespace platform::protocol {
+
+namespace {
+
+// --- Kernel -> Protobuf ---
+
+std::string toBytes(const kernel::Uuid& id) {
+    const kernel::Uuid::Bytes& bytes = id.bytes();
+    return std::string(bytes.begin(), bytes.end());
+}
+
+// Записывает в сообщение вариант kernel::Value.
+struct ValueWriter {
+    v1::Value& message;
+
+    void operator()(std::monostate) const { message.mutable_null_value(); }
+    void operator()(bool value) const { message.set_bool_value(value); }
+    void operator()(std::int64_t value) const { message.set_integer_value(value); }
+    void operator()(const kernel::Decimal& value) const {
+        v1::DecimalValue& decimal = *message.mutable_decimal_value();
+        decimal.set_coefficient(value.coefficient());
+        decimal.set_scale(static_cast<std::uint32_t>(value.scale()));
+    }
+    void operator()(const std::string& value) const { message.set_string_value(value); }
+    void operator()(const kernel::Date& value) const {
+        message.set_date_value(
+            static_cast<std::int32_t>(value.sysDays().time_since_epoch().count()));
+    }
+    void operator()(const kernel::DateTime& value) const {
+        message.set_date_time_value(value.timePoint().time_since_epoch().count());
+    }
+    void operator()(const kernel::Uuid& value) const { message.set_uuid_value(toBytes(value)); }
+};
+
+// Сообщение - любое, у которого есть repeated FieldValue fields.
+template <typename Message>
+void writeFields(Message& message, const std::vector<kernel::FieldValue>& fields) {
+    for (const kernel::FieldValue& field : fields) {
+        v1::FieldValue& item = *message.add_fields();
+        item.set_field(field.field);
+        std::visit(ValueWriter{*item.mutable_value()}, field.value);
+    }
+}
+
+v1::RowChangeKind toProto(kernel::RowChangeKind kind) noexcept {
+    switch (kind) {
+    case kernel::RowChangeKind::Added:
+        return v1::ROW_CHANGE_KIND_ADDED;
+    case kernel::RowChangeKind::Modified:
+        return v1::ROW_CHANGE_KIND_MODIFIED;
+    case kernel::RowChangeKind::Removed:
+        return v1::ROW_CHANGE_KIND_REMOVED;
+    }
+    return v1::ROW_CHANGE_KIND_UNSPECIFIED;
+}
+
+template <typename Message> std::string serialize(const Message& message) {
+    const std::size_t size = message.ByteSizeLong();
+    if (size > kMaxMessageBytes) {
+        throw ProtocolError("Сообщение слишком большое: " + std::to_string(size) + " байт");
+    }
+    return message.SerializeAsString();
+}
+
+// --- Protobuf -> Kernel ---
+
+kernel::Uuid readUuid(const std::string& bytes) {
+    kernel::Uuid::Bytes result{};
+    if (bytes.size() != result.size()) {
+        throw ProtocolError("UUID должен быть из 16 байт, получено " +
+                            std::to_string(bytes.size()));
+    }
+    std::transform(bytes.begin(), bytes.end(), result.begin(),
+                   [](char symbol) { return static_cast<std::uint8_t>(symbol); });
+    return kernel::Uuid(result);
+}
+
+kernel::Decimal readDecimal(const v1::DecimalValue& message) {
+    if (message.scale() > static_cast<std::uint32_t>(kernel::Decimal::kMaxDigits)) {
+        throw ProtocolError("Неверный масштаб числа: " + std::to_string(message.scale()));
+    }
+    return kernel::Decimal(message.coefficient(), static_cast<int>(message.scale()));
+}
+
+kernel::Date readDate(std::int32_t daysFromEpoch) {
+    constexpr std::chrono::sys_days kFirst{std::chrono::year{1} / std::chrono::January / 1};
+    constexpr std::chrono::sys_days kLast{std::chrono::year{9999} / std::chrono::December / 31};
+    const std::chrono::sys_days days{std::chrono::days{daysFromEpoch}};
+    // Проверка до перевода в год-месяц-день: огромный год там молча превратился бы в допустимый.
+    if (days < kFirst || days > kLast) {
+        throw ProtocolError("Дата вне 0001-9999: " + std::to_string(daysFromEpoch) +
+                            " дней от 1970-01-01");
+    }
+    return kernel::Date(days);
+}
+
+kernel::Value readValue(const v1::Value& message) {
+    switch (message.kind_case()) {
+    case v1::Value::kNullValue:
+        return std::monostate{};
+    case v1::Value::kBoolValue:
+        return message.bool_value();
+    case v1::Value::kIntegerValue:
+        return std::int64_t{message.integer_value()};
+    case v1::Value::kDecimalValue:
+        return readDecimal(message.decimal_value());
+    case v1::Value::kStringValue:
+        return message.string_value();
+    case v1::Value::kDateValue:
+        return readDate(message.date_value());
+    case v1::Value::kDateTimeValue:
+        return kernel::DateTime(
+            kernel::DateTime::TimePoint{std::chrono::microseconds{message.date_time_value()}});
+    case v1::Value::kUuidValue:
+        return readUuid(message.uuid_value());
+    case v1::Value::KIND_NOT_SET:
+        break;
+    }
+    throw ProtocolError("Значение не задано или неизвестного вида");
+}
+
+template <typename Message> std::vector<kernel::FieldValue> readFields(const Message& message) {
+    std::vector<kernel::FieldValue> fields;
+    fields.reserve(static_cast<std::size_t>(message.fields_size()));
+    for (const v1::FieldValue& item : message.fields()) {
+        fields.push_back({item.field(), readValue(item.value())});
+    }
+    return fields;
+}
+
+kernel::RowChangeKind readKind(v1::RowChangeKind kind) {
+    switch (kind) {
+    case v1::ROW_CHANGE_KIND_ADDED:
+        return kernel::RowChangeKind::Added;
+    case v1::ROW_CHANGE_KIND_MODIFIED:
+        return kernel::RowChangeKind::Modified;
+    case v1::ROW_CHANGE_KIND_REMOVED:
+        return kernel::RowChangeKind::Removed;
+    default:
+        throw ProtocolError("Неизвестный вид изменения строки: " +
+                            std::to_string(static_cast<int>(kind)));
+    }
+}
+
+kernel::RecordSnapshot readSnapshot(const v1::RecordSnapshot& message) {
+    kernel::RecordSnapshot snapshot;
+    snapshot.record = message.record();
+    snapshot.id = readUuid(message.id());
+    snapshot.version = message.version();
+    snapshot.deleted = message.deleted();
+    snapshot.fields = readFields(message);
+    for (const v1::TablePartSnapshot& partMessage : message.table_parts()) {
+        kernel::TablePartSnapshot part{partMessage.part()};
+        for (const v1::RowSnapshot& row : partMessage.rows()) {
+            part.rows.push_back({readUuid(row.id()), readFields(row)});
+        }
+        snapshot.tableParts.push_back(std::move(part));
+    }
+    return snapshot;
+}
+
+kernel::ChangeSet readChangeSet(const v1::ChangeSet& message) {
+    kernel::ChangeSet changes;
+    changes.record = message.record();
+    changes.id = readUuid(message.id());
+    changes.baseVersion = message.base_version();
+    if (message.has_deleted()) {
+        changes.deleted = message.deleted();
+    }
+    changes.fields = readFields(message);
+    for (const v1::TablePartChange& partMessage : message.table_parts()) {
+        kernel::TablePartChange part{partMessage.part()};
+        for (const v1::RowChange& row : partMessage.rows()) {
+            part.rows.push_back({readKind(row.kind()), readUuid(row.row_id()), readFields(row)});
+        }
+        if (partMessage.has_order()) {
+            std::vector<kernel::Uuid> order;
+            for (const std::string& id : partMessage.order().row_ids()) {
+                order.push_back(readUuid(id));
+            }
+            part.order = std::move(order);
+        }
+        changes.tableParts.push_back(std::move(part));
+    }
+    return changes;
+}
+
+// Разбирает байты и переводит сообщение в тип Kernel. Наружу выходит только ProtocolError.
+template <typename Message, typename Result>
+Result decode(std::string_view bytes, Result (*read)(const Message&)) {
+    if (bytes.size() > kMaxMessageBytes) {
+        throw ProtocolError("Сообщение слишком большое: " + std::to_string(bytes.size()) + " байт");
+    }
+    Message message;
+    if (!message.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))) {
+        throw ProtocolError("Сообщение повреждено");
+    }
+    try {
+        return read(message);
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
+} // namespace
+
+std::string encode(const kernel::RecordSnapshot& snapshot) {
+    v1::RecordSnapshot message;
+    message.set_record(snapshot.record);
+    message.set_id(toBytes(snapshot.id));
+    message.set_version(snapshot.version);
+    message.set_deleted(snapshot.deleted);
+    writeFields(message, snapshot.fields);
+    for (const kernel::TablePartSnapshot& part : snapshot.tableParts) {
+        v1::TablePartSnapshot& partMessage = *message.add_table_parts();
+        partMessage.set_part(part.part);
+        for (const kernel::RowSnapshot& row : part.rows) {
+            v1::RowSnapshot& rowMessage = *partMessage.add_rows();
+            rowMessage.set_id(toBytes(row.id));
+            writeFields(rowMessage, row.fields);
+        }
+    }
+    return serialize(message);
+}
+
+std::string encode(const kernel::ChangeSet& changes) {
+    v1::ChangeSet message;
+    message.set_record(changes.record);
+    message.set_id(toBytes(changes.id));
+    message.set_base_version(changes.baseVersion);
+    if (changes.deleted) {
+        message.set_deleted(*changes.deleted);
+    }
+    writeFields(message, changes.fields);
+    for (const kernel::TablePartChange& part : changes.tableParts) {
+        v1::TablePartChange& partMessage = *message.add_table_parts();
+        partMessage.set_part(part.part);
+        for (const kernel::RowChange& row : part.rows) {
+            v1::RowChange& rowMessage = *partMessage.add_rows();
+            rowMessage.set_kind(toProto(row.kind));
+            rowMessage.set_row_id(toBytes(row.rowId));
+            writeFields(rowMessage, row.fields);
+        }
+        if (part.order) {
+            // Создаёт вложенное сообщение и для пустого порядка.
+            v1::RowOrder& order = *partMessage.mutable_order();
+            for (const kernel::Uuid& id : *part.order) {
+                order.add_row_ids(toBytes(id));
+            }
+        }
+    }
+    return serialize(message);
+}
+
+kernel::RecordSnapshot decodeRecordSnapshot(std::string_view bytes) {
+    return decode(bytes, readSnapshot);
+}
+
+kernel::ChangeSet decodeChangeSet(std::string_view bytes) {
+    return decode(bytes, readChangeSet);
+}
+
+} // namespace platform::protocol

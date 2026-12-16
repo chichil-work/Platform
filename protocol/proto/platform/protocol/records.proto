@@ -1,0 +1,96 @@
+// Номера полей никогда не меняются и не используются повторно: по ним старые и новые версии
+// клиента и сервера понимают друг друга. Номер удалённого поля заносится в reserved.
+
+syntax = "proto3";
+
+package platform.protocol.v1;
+
+message Null {}
+
+// coefficient / 10^scale
+message DecimalValue {
+  sint64 coefficient = 1;
+  uint32 scale = 2;
+}
+
+message Value {
+  oneof kind {
+    Null null_value = 1;
+    bool bool_value = 2;
+    sint64 integer_value = 3;
+    DecimalValue decimal_value = 4;
+    string string_value = 5;
+    // Дней от 1970-01-01.
+    sint32 date_value = 6;
+    // Микросекунд от 1970-01-01T00:00:00Z.
+    sint64 date_time_value = 7;
+    // 16 байт.
+    bytes uuid_value = 8;
+  }
+}
+
+message FieldValue {
+  string field = 1;
+  Value value = 2;
+}
+
+// Полное состояние записи.
+
+message RowSnapshot {
+  // UUID, 16 байт.
+  bytes id = 1;
+  repeated FieldValue fields = 2;
+}
+
+message TablePartSnapshot {
+  string part = 1;
+  repeated RowSnapshot rows = 2;
+}
+
+message RecordSnapshot {
+  string record = 1;
+  // UUID, 16 байт.
+  bytes id = 2;
+  int64 version = 3;
+  bool deleted = 4;
+  repeated FieldValue fields = 5;
+  repeated TablePartSnapshot table_parts = 6;
+}
+
+// Изменения записи.
+
+enum RowChangeKind {
+  ROW_CHANGE_KIND_UNSPECIFIED = 0;
+  ROW_CHANGE_KIND_ADDED = 1;
+  ROW_CHANGE_KIND_MODIFIED = 2;
+  ROW_CHANGE_KIND_REMOVED = 3;
+}
+
+message RowChange {
+  RowChangeKind kind = 1;
+  // UUID, 16 байт.
+  bytes row_id = 2;
+  repeated FieldValue fields = 3;
+}
+
+// Отдельное сообщение отличает "порядок не менялся" от "строк не осталось".
+message RowOrder {
+  // UUID, по 16 байт.
+  repeated bytes row_ids = 1;
+}
+
+message TablePartChange {
+  string part = 1;
+  repeated RowChange rows = 2;
+  RowOrder order = 3;
+}
+
+message ChangeSet {
+  string record = 1;
+  // UUID, 16 байт.
+  bytes id = 2;
+  int64 base_version = 3;
+  optional bool deleted = 4;
+  repeated FieldValue fields = 5;
+  repeated TablePartChange table_parts = 6;
+}
