@@ -22,7 +22,7 @@
 ### `FieldKey.hpp`
 
 ```cpp
-// T — один из вариантов Value: bool, std::int64_t, Decimal, std::string, DateTime, Uuid.
+// T — один из вариантов Value: bool, std::int64_t, Decimal, std::string, Date, DateTime, Uuid.
 // Другой T не должен компилироваться (концепт или static_assert).
 template <typename T>
 struct FieldKey {

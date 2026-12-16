@@ -17,7 +17,7 @@
 
 ## Зависимости
 
-Подзадачи 01 и 02 выполнены: есть `KernelError`, `Uuid`, `Decimal`, `DateTime`.
+Подзадачи 01 и 02 выполнены: есть `KernelError`, `Uuid`, `Decimal`, `Date`, `DateTime`.
 
 ## Что сделать
 
@@ -25,7 +25,7 @@
 
 ```cpp
 // std::monostate — пустое значение (NULL). Ссылка на другую запись — это её Uuid.
-using Value = std::variant<std::monostate, bool, std::int64_t, Decimal, std::string, DateTime, Uuid>;
+using Value = std::variant<std::monostate, bool, std::int64_t, Decimal, std::string, Date, DateTime, Uuid>;
 
 bool isNull(const Value& value) noexcept;
 ```
@@ -33,7 +33,7 @@ bool isNull(const Value& value) noexcept;
 ### `FieldType.hpp`, `FieldType.cpp`
 
 ```cpp
-enum class FieldKind { Boolean, Integer, Decimal, String, Text, DateTime, Reference };
+enum class FieldKind { Boolean, Integer, Decimal, String, Text, Date, DateTime, Reference };
 
 class FieldType {
 public:
@@ -42,7 +42,8 @@ public:
     static FieldType decimal(int precision, int scale);      // 1 <= precision <= 18, 0 <= scale <= precision
     static FieldType string(std::size_t maxLength);          // 1 <= maxLength <= 10000, в символах
     static FieldType text();                                 // без ограничения длины
-    static FieldType dateTime();
+    static FieldType date();                                 // дата без времени
+    static FieldType dateTime();                             // момент времени в UTC
     static FieldType reference(std::string targetRecord);    // имя Record, на который ссылаемся
 
     FieldKind kind() const noexcept;

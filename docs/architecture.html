@@ -476,7 +476,7 @@
   <table>
     <tr><th>№</th><th>Подзадача</th><th>Результат</th><th>Решения</th><th>Промпт</th><th>Статус</th></tr>
     <tr><td>1.1</td><td>Ошибки Kernel и Uuid v7</td><td><code>KernelError</code>, <code>Uuid</code></td><td>D-021</td><td><a href="../prompts/stage-1/01-uuid.md">01-uuid.md</a></td><td><span class="badge b-done">готова</span></td></tr>
-    <tr><td>1.2</td><td>Decimal и DateTime</td><td>Точные деньги и время в UTC</td><td>—</td><td><a href="../prompts/stage-1/02-decimal-datetime.md">02-decimal-datetime.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>1.2</td><td>Decimal, Date и DateTime</td><td>Точные деньги, дата без времени, время в UTC</td><td>D-023</td><td><a href="../prompts/stage-1/02-decimal-datetime.md">02-decimal-datetime.md</a></td><td><span class="badge b-work">код написан, ждёт проверки сборкой</span></td></tr>
     <tr><td>1.3</td><td>Значения и описание Record</td><td><code>Value</code>, <code>FieldType</code>, <code>RecordDescriptor</code></td><td>D-002</td><td><a href="../prompts/stage-1/03-descriptors.md">03-descriptors.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
     <tr><td>1.4</td><td>Схема из модулей</td><td><code>SchemaBuilder</code>: модуль заказчика добавляет поля в чужой Record</td><td>D-020</td><td><a href="../prompts/stage-1/04-schema.md">04-schema.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
     <tr><td>1.5</td><td>Запись и отслеживание изменений</td><td><code>Record</code>, <code>TablePart</code>, типизированный доступ к полям</td><td>D-004</td><td><a href="../prompts/stage-1/05-record.md">05-record.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
@@ -534,6 +534,7 @@
     <tr><td>D-020</td><td>2026-12-16</td><td>Три слоя: платформа, базовая конфигурация, модуль заказчика. Доработки живут только в модуле заказчика, база не копируется. Kernel собирает полное описание Record во время работы из всех установленных модулей.</td><td>Требование владельца: решения постоянно дорабатываются под заказчиков. Отдельная копия базы на заказчика сделала бы общие обновления слишком дорогими.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-021</td><td>2026-12-16</td><td>id записей и строк — UUID v7, создаётся на клиенте.</td><td>Не нужен запрос к серверу, id разных клиентов не совпадают и упорядочены по времени, что хорошо для индексов.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-022</td><td>2026-12-16</td><td>Формат передачи — Protobuf с универсальными сообщениями «поле → значение». Живёт в отдельной библиотеке <code>protocol/</code>, Kernel от него не зависит.</td><td>Компактно, совместимость версий из коробки. Новый Record не требует правки схемы протокола.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-023</td><td>2026-12-16</td><td>Отдельный тип Date (дата без времени) наряду с DateTime (момент в UTC). В PostgreSQL — <code>DATE</code> и <code>TIMESTAMPTZ</code>.</td><td>Дата документа или срок годности не должны смещаться при смене часового пояса.</td><td><span class="badge b-acc">принято</span></td></tr>
   </table>
 </section>
 <!-- END:decisions -->
@@ -563,6 +564,8 @@
     <tr><td>2026-12-14</td><td>Процесс уточнён: архитектор не собирает и не запускает код, а даёт владельцу инструкции с командами.</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-014: сервер и клиент сначала делаются для Linux. Добавлен отложенный этап «Windows», уточнён открытый вопрос о среде сборки (WSL или Linux-машина).</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-015: среда сборки — отдельная Linux-машина.</td></tr>
+    <tr><td>2026-12-16</td><td>Владелец проверил Decimal и DateTime. Принято D-023: добавлен тип Date, его сборка ещё не проверена.</td></tr>
+    <tr><td>2026-12-16</td><td>Подзадача 1.2: код написал архитектор, сборка ещё не проверена.</td></tr>
     <tr><td>2026-12-16</td><td>Подзадача 1.1 готова: владелец проверил сборку и тесты в asan и release.</td></tr>
     <tr><td>2026-12-16</td><td>Принято D-005. Подзадача 1.1: код написал архитектор, сборка ещё не проверена.</td></tr>
     <tr><td>2026-12-16</td><td>Приняты D-004, D-019–D-022. Этап 1 (Kernel) разбит на семь подзадач с промптами, добавлены правила имён для модулей.</td></tr>

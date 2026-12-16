@@ -1,6 +1,9 @@
 platform_add_test(
     NAME platform_kernel_tests
     SOURCES
+        DateTest.cpp
+        DateTimeTest.cpp
+        DecimalTest.cpp
         UuidTest.cpp
         VersionTest.cpp
     LIBS platform::kernel

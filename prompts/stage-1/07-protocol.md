@@ -44,7 +44,7 @@ protocol/
 
 `syntax = "proto3"`, пакет `platform.protocol.v1`. Сообщения повторяют структуры Kernel: `FieldValue`, `RowSnapshot`, `TablePartSnapshot`, `RecordSnapshot`, `RowChange`, `TablePartChange`, `ChangeSet`.
 
-- `Value` — `oneof` с вариантами: пустое, `bool`, `sint64`, `DecimalValue { sint64 coefficient; uint32 scale; }`, `string`, дата-время как `sint64` микросекунд от 1970 года, UUID как `bytes` из 16 байт.
+- `Value` — `oneof` с вариантами: пустое, `bool`, `sint64`, `DecimalValue { sint64 coefficient; uint32 scale; }`, `string`, дата как `sint32` дней от 1970-01-01, дата-время как `sint64` микросекунд от 1970 года, UUID как `bytes` из 16 байт.
 - Необязательное `deleted` — `optional bool`. Порядок строк — вложенное сообщение `RowOrder { repeated bytes row_ids; }`, чтобы отличать «порядок не менялся» от «строк не осталось».
 - В enum вида изменения строки нулевое значение — `ROW_CHANGE_KIND_UNSPECIFIED`.
 - В начале файла комментарий: номера полей никогда не меняются и не используются повторно.
@@ -78,7 +78,7 @@ kernel::ChangeSet decodeChangeSet(std::string_view bytes);
 } // namespace platform::protocol
 ```
 
-`decode...` бросает `ProtocolError`, если: сообщение больше `kMaxMessageBytes`, байты не разбираются, вариант `Value` не задан, UUID не из 16 байт, число или дата вне границ `Decimal` и `DateTime`, вид изменения строки неизвестен. Исключения `KernelError` наружу не выпускать: превращать в `ProtocolError`. `encode` бросает `ProtocolError`, если результат больше `kMaxMessageBytes`.
+`decode...` бросает `ProtocolError`, если: сообщение больше `kMaxMessageBytes`, байты не разбираются, вариант `Value` не задан, UUID не из 16 байт, число или дата вне границ `Decimal`, `Date` и `DateTime`, вид изменения строки неизвестен. Исключения `KernelError` наружу не выпускать: превращать в `ProtocolError`. `encode` бросает `ProtocolError`, если результат больше `kMaxMessageBytes`.
 
 Существование полей и соответствие типам здесь не проверяется: это делают `Record::fromSnapshot` и `Record::applyChanges`.
 
