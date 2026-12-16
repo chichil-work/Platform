@@ -1,6 +1,5 @@
 #include "MigrationStepInfo.hpp"
 #include "ValidateMigrations.hpp"
-
 #include <platform/storage/StorageError.hpp>
 
 #include <gtest/gtest.h>
@@ -42,8 +41,8 @@ MigrationStep simpleStep(int number) {
 
 TEST(MigrationValidation, AcceptsOwnTablesAndOwnColumnsInForeignTables) {
     EXPECT_NO_THROW(validateOperation(CreateTables{{recordTable("acme_route", FieldSet())}}));
-    EXPECT_NO_THROW(
-        validateOperation(CreateTables{{tablePartTable("trade_receipt", "acme_notes", FieldSet())}}));
+    EXPECT_NO_THROW(validateOperation(
+        CreateTables{{tablePartTable("trade_receipt", "acme_notes", FieldSet())}}));
     EXPECT_NO_THROW(
         validateOperation(AddColumn{"acme_route", fieldColumn({"title", FieldType::text()})}));
     EXPECT_NO_THROW(validateOperation(

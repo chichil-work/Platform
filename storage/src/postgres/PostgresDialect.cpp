@@ -1,7 +1,6 @@
 #include "PostgresDialect.hpp"
 
 #include "../Hash.hpp"
-
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/StorageError.hpp>
 
@@ -82,8 +81,8 @@ std::string createIndex(const std::string& table, const ColumnDefinition& column
 std::string addForeignKey(const std::string& table, const ColumnDefinition& column) {
     return "ALTER TABLE " + quoteName(table) + " ADD CONSTRAINT " +
            quoteName(objectName("fk", table, column.name)) + " FOREIGN KEY (" +
-           quoteName(column.name) + ") REFERENCES " + quoteName(column.reference->table) + " (\"id\")" +
-           (column.reference->cascade ? " ON DELETE CASCADE" : "") +
+           quoteName(column.name) + ") REFERENCES " + quoteName(column.reference->table) +
+           " (\"id\")" + (column.reference->cascade ? " ON DELETE CASCADE" : "") +
            " DEFERRABLE INITIALLY DEFERRED";
 }
 

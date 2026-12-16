@@ -1,5 +1,4 @@
 #include "TestDatabase.hpp"
-
 #include <platform/storage/ApplyMigrations.hpp>
 #include <platform/storage/StorageError.hpp>
 
@@ -195,9 +194,10 @@ TEST_F(DatabaseTest, RenamedReferenceFreesOldName) {
     const TemporaryDatabase database(server());
     const auto connection = database.connect();
     ModuleMigrations trade = tradeModule();
-    addStep(trade, "split_unit",
-            {RenameColumn{"trade_product", "unit", "base_unit"},
-             AddColumn{"trade_product", fieldColumn({"unit", FieldType::reference("trade_unit")})}});
+    addStep(
+        trade, "split_unit",
+        {RenameColumn{"trade_product", "unit", "base_unit"},
+         AddColumn{"trade_product", fieldColumn({"unit", FieldType::reference("trade_unit")})}});
     migrate(*connection, {platformModule(), trade});
 
     EXPECT_EQ(queryValue(*connection, "SELECT count(*) FROM pg_indexes WHERE indexname IN "
@@ -237,8 +237,8 @@ TEST_F(DatabaseTest, DroppedColumnKeepsRecordsAndIsReported) {
              DropColumn{"trade_product", "old_price"}});
     const MigrationReport report = migrateWithReport(*connection, {platformModule(), trade});
 
-    EXPECT_EQ(report.losses, (std::vector<DataLoss>{
-                                 {"trade/0002 drop_price", "trade_product", "old_price", 1}}));
+    EXPECT_EQ(report.losses,
+              (std::vector<DataLoss>{{"trade/0002 drop_price", "trade_product", "old_price", 1}}));
     EXPECT_EQ(queryValue(*connection, "SELECT title FROM trade_product WHERE id = " + kProduct),
               "Болт");
 }

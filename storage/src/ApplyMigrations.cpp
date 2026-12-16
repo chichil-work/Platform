@@ -1,7 +1,6 @@
 #include "MigrationStepInfo.hpp"
 #include "Overloaded.hpp"
 #include "ValidateMigrations.hpp"
-
 #include <platform/storage/ApplyMigrations.hpp>
 #include <platform/storage/StorageError.hpp>
 
@@ -49,8 +48,8 @@ void executeAll(Transaction& transaction, const std::vector<std::string>& statem
 // Контрольные суммы выполненных шагов по их id.
 std::map<std::string, std::string> readJournal(Transaction& transaction) {
     std::map<std::string, std::string> journal;
-    const auto rows = transaction.query(std::string("SELECT id, checksum FROM ") +
-                                        kMigrationJournalTable);
+    const auto rows =
+        transaction.query(std::string("SELECT id, checksum FROM ") + kMigrationJournalTable);
     for (const Transaction::Row& row : rows) {
         journal.emplace(row.at(0).value(), row.at(1).value());
     }
@@ -111,8 +110,7 @@ std::vector<std::string> toSql(const MigrationOperation& operation, const SqlDia
 // Имена уже проверил validateMigrations, кавычек в них нет.
 std::int64_t countValues(Transaction& transaction, const std::string& table,
                          const std::string& expression) {
-    const auto rows =
-        transaction.query("SELECT count(" + expression + ") FROM \"" + table + "\"");
+    const auto rows = transaction.query("SELECT count(" + expression + ") FROM \"" + table + "\"");
     return std::stoll(rows.at(0).at(0).value());
 }
 

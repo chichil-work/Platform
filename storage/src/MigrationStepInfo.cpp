@@ -2,7 +2,6 @@
 
 #include "Hash.hpp"
 #include "Overloaded.hpp"
-
 #include <platform/storage/StorageError.hpp>
 
 #include <cstddef>
@@ -74,8 +73,7 @@ std::string describe(const MigrationOperation& operation, DatabaseEngine engine)
                 return "add_column " + add.table + " " + describe(add.column);
             },
             [](const RenameColumn& rename) {
-                return "rename_column " + rename.table + " " + rename.column + " " +
-                       rename.newName;
+                return "rename_column " + rename.table + " " + rename.column + " " + rename.newName;
             },
             [](const ChangeColumnType& change) {
                 return "change_type " + change.table + " " + change.column + " " +

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "Pqxx.hpp"
-
 #include <platform/storage/Transaction.hpp>
 
 #include <string>

@@ -2,7 +2,6 @@
 
 #include "MigrationStepInfo.hpp"
 #include "Overloaded.hpp"
-
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/StorageError.hpp>
 
@@ -78,43 +77,42 @@ bool keepsAllValues(const ColumnType& from, const ColumnType& to) noexcept {
 
 void validateOperation(const std::string& module, const MigrationOperation& operation,
                        DatabaseEngine engine) {
-    std::visit(
-        Overloaded{
-            [&module](const CreateTables& create) {
-                for (const TableDefinition& table : create.tables) {
-                    requireOwnTable(module, table.name);
-                    for (const ColumnDefinition& column : table.columns) {
-                        requireOwnColumn(module, table.name, column.name);
-                    }
-                }
-            },
-            [&module](const DropTable& drop) { requireOwnTable(module, drop.table); },
-            [&module](const AddColumn& add) {
-                requireOwnColumn(module, add.table, add.column.name);
-            },
-            [&module](const RenameColumn& rename) {
-                requireOwnColumn(module, rename.table, rename.column);
-                requireOwnColumn(module, rename.table, rename.newName);
-            },
-            [&module](const ChangeColumnType& change) {
-                requireOwnColumn(module, change.table, change.column);
-                if (!keepsAllValues(change.from, change.to)) {
-                    throw StorageError("смена типа " +
-                                       inQuotes(change.table + "." + change.column) +
-                                       " может потерять данные");
-                }
-            },
-            [&module](const DropColumn& drop) {
-                requireOwnColumn(module, drop.table, drop.column);
-            },
-            [engine](const ExecuteSql& execute) {
-                const std::string* sql = findSql(execute, engine);
-                if (sql == nullptr || sql->empty()) {
-                    throw StorageError("нет SQL для СУБД этой базы");
-                }
-            },
-        },
-        operation);
+    std::visit(Overloaded{
+                   [&module](const CreateTables& create) {
+                       for (const TableDefinition& table : create.tables) {
+                           requireOwnTable(module, table.name);
+                           for (const ColumnDefinition& column : table.columns) {
+                               requireOwnColumn(module, table.name, column.name);
+                           }
+                       }
+                   },
+                   [&module](const DropTable& drop) { requireOwnTable(module, drop.table); },
+                   [&module](const AddColumn& add) {
+                       requireOwnColumn(module, add.table, add.column.name);
+                   },
+                   [&module](const RenameColumn& rename) {
+                       requireOwnColumn(module, rename.table, rename.column);
+                       requireOwnColumn(module, rename.table, rename.newName);
+                   },
+                   [&module](const ChangeColumnType& change) {
+                       requireOwnColumn(module, change.table, change.column);
+                       if (!keepsAllValues(change.from, change.to)) {
+                           throw StorageError("смена типа " +
+                                              inQuotes(change.table + "." + change.column) +
+                                              " может потерять данные");
+                       }
+                   },
+                   [&module](const DropColumn& drop) {
+                       requireOwnColumn(module, drop.table, drop.column);
+                   },
+                   [engine](const ExecuteSql& execute) {
+                       const std::string* sql = findSql(execute, engine);
+                       if (sql == nullptr || sql->empty()) {
+                           throw StorageError("нет SQL для СУБД этой базы");
+                       }
+                   },
+               },
+               operation);
 }
 
 // stepCounts - сколько шагов у модулей, которые идут раньше.
@@ -131,8 +129,7 @@ void validateStep(const std::string& module, const MigrationStep& step, int expe
     }
     for (const StepReference& reference : step.after) {
         const auto found = stepCounts.find(reference.module);
-        if (found == stepCounts.end() || reference.number < 1 ||
-            reference.number > found->second) {
+        if (found == stepCounts.end() || reference.number < 1 || reference.number > found->second) {
             throw StorageError("нужен шаг " + stepId(reference.module, reference.number) +
                                ", но его нет");
         }
