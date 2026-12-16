@@ -51,17 +51,23 @@ ColumnDefinition userColumn(std::string name) {
 
 void appendFields(TableDefinition& table, const kernel::FieldSet& fields) {
     for (const kernel::FieldDescriptor& field : fields.all()) {
-        ColumnDefinition column{field.name, columnTypeOf(field.type)};
-        if (field.type.kind() == kernel::FieldKind::Reference) {
-            column.reference = ColumnReference{field.type.targetRecord()};
-            column.indexed = true;
-        }
-        table.columns.push_back(std::move(column));
+        table.columns.push_back(fieldColumn(field));
     }
 }
 
-TableDefinition describeRecord(const kernel::RecordDescriptor& record) {
-    TableDefinition table{record.name};
+} // namespace
+
+ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field) {
+    ColumnDefinition column{field.name, columnTypeOf(field.type)};
+    if (field.type.kind() == kernel::FieldKind::Reference) {
+        column.reference = ColumnReference{field.type.targetRecord()};
+        column.indexed = true;
+    }
+    return column;
+}
+
+TableDefinition recordTable(const std::string& record, const kernel::FieldSet& fields) {
+    TableDefinition table{record};
     table.columns = {
         idColumn(),
         serviceColumn("version", ColumnKind::Integer),
@@ -71,24 +77,22 @@ TableDefinition describeRecord(const kernel::RecordDescriptor& record) {
         userColumn("updated_by"),
         serviceColumn("updated_at", ColumnKind::DateTime),
     };
-    appendFields(table, record.fields);
+    appendFields(table, fields);
     return table;
 }
 
-TableDefinition describeTablePart(const kernel::RecordDescriptor& record,
-                                  const kernel::TablePartDescriptor& part) {
+TableDefinition tablePartTable(const std::string& record, const std::string& part,
+                               const kernel::FieldSet& fields) {
     ColumnDefinition owner = serviceColumn("record_id", ColumnKind::Uuid);
-    owner.reference = ColumnReference{record.name, true};
+    owner.reference = ColumnReference{record, true};
     owner.indexed = true;
 
-    TableDefinition table{kernel::tablePartTableName(record.name, part.name)};
+    TableDefinition table{kernel::tablePartTableName(record, part)};
     table.columns = {idColumn(), std::move(owner),
                      serviceColumn("line_number", ColumnKind::Integer)};
-    appendFields(table, part.fields);
+    appendFields(table, fields);
     return table;
 }
-
-} // namespace
 
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
     if (!schema.find(kernel::PlatformUser::kRecordName)) {
@@ -96,9 +100,9 @@ std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
     }
     std::vector<TableDefinition> tables;
     for (const auto& record : schema.records()) {
-        tables.push_back(describeRecord(*record));
+        tables.push_back(recordTable(record->name, record->fields));
         for (const kernel::TablePartDescriptor& part : record->tableParts) {
-            tables.push_back(describeTablePart(*record, part));
+            tables.push_back(tablePartTable(record->name, part.name, part.fields));
         }
     }
     return tables;

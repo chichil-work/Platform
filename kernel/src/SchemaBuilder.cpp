@@ -10,25 +10,12 @@ namespace platform::kernel {
 
 namespace {
 
-constexpr std::size_t kMaxModuleNameLength = 16;
-
 [[noreturn]] void fail(std::string_view module, const std::string& message) {
     throw KernelError("Модуль \"" + std::string(module) + "\": " + message);
 }
 
 std::string inQuotes(std::string_view name) {
     return "\"" + std::string(name) + "\"";
-}
-
-bool isValidModuleName(std::string_view name) noexcept {
-    return isValidName(name) && name.size() <= kMaxModuleNameLength &&
-           name.find('_') == std::string_view::npos;
-}
-
-// "acme_discount" для модуля "acme". Одного префикса "acme_" мало.
-bool hasModulePrefix(std::string_view name, std::string_view module) noexcept {
-    return name.size() > module.size() + 1 && name.starts_with(module) &&
-           name[module.size()] == '_';
 }
 
 bool contains(const std::vector<std::string>& names, std::string_view name) noexcept {

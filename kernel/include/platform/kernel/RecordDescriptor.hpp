@@ -17,8 +17,14 @@ inline constexpr std::size_t kMaxNameLength = 63;
 // Двойное подчёркивание отделяет части составных имён, см. tablePartTableName.
 bool isValidName(std::string_view name) noexcept;
 
+// Имя модуля: ^[a-z][a-z0-9]{0,15}$ - без подчёркиваний.
+bool isValidModuleName(std::string_view name) noexcept;
+
 // Имя таблицы для строк табличной части: "trade_receipt__lines".
 std::string tablePartTableName(std::string_view record, std::string_view part);
+
+// Имя принадлежит модулю: "acme_discount" для "acme". Одного префикса "acme_" мало.
+bool hasModulePrefix(std::string_view name, std::string_view module) noexcept;
 
 struct FieldDescriptor {
     std::string name;

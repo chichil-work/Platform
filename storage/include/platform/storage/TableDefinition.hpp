@@ -52,6 +52,14 @@ struct TableDefinition {
     friend bool operator==(const TableDefinition&, const TableDefinition&) = default;
 };
 
+// Таблица Record: служебные колонки и поля. Состав служебных колонок менять нельзя: он входит
+// в уже выпущенные шаги миграций.
+TableDefinition recordTable(const std::string& record, const kernel::FieldSet& fields);
+// Таблица строк табличной части.
+TableDefinition tablePartTable(const std::string& record, const std::string& part,
+                               const kernel::FieldSet& fields);
+ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
+
 // Таблицы для всех Record схемы: у каждого своя, у каждой табличной части тоже.
 // StorageError, если в схеме нет модуля platform: на его пользователей ссылаются все записи.
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema);

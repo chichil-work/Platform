@@ -31,8 +31,19 @@ bool isValidName(std::string_view name) noexcept {
            name.find("__") == std::string_view::npos;
 }
 
+bool isValidModuleName(std::string_view name) noexcept {
+    constexpr std::size_t kMaxLength = 16;
+    return isValidName(name) && name.size() <= kMaxLength &&
+           name.find('_') == std::string_view::npos;
+}
+
 std::string tablePartTableName(std::string_view record, std::string_view part) {
     return std::string(record) + "__" + std::string(part);
+}
+
+bool hasModulePrefix(std::string_view name, std::string_view module) noexcept {
+    return name.size() > module.size() + 1 && name.starts_with(module) &&
+           name[module.size()] == '_';
 }
 
 FieldSet::FieldSet(std::vector<FieldDescriptor> fields) {

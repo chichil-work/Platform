@@ -1,7 +1,9 @@
 #pragma once
 
 #include <platform/storage/SqlDialect.hpp>
+#include <platform/storage/Transaction.hpp>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,8 @@ public:
     virtual std::string serverVersion() = 0;
     virtual const SqlDialect& dialect() const noexcept = 0;
 
+    // Одновременно на подключении может быть только одна транзакция.
+    virtual std::unique_ptr<Transaction> begin() = 0;
     // Выполняет команды в одной транзакции: либо все, либо ни одной.
     virtual void execute(const std::vector<std::string>& statements) = 0;
 };

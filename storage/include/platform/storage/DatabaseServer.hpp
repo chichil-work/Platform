@@ -1,14 +1,12 @@
 #pragma once
 
 #include <platform/storage/Connection.hpp>
+#include <platform/storage/DatabaseEngine.hpp>
 
 #include <memory>
 #include <string>
 
 namespace platform::storage {
-
-// Поддерживаемые СУБД.
-enum class DatabaseEngine { PostgreSql };
 
 // Сервер баз данных: создание, удаление и открытие баз. Любая неудача - StorageError.
 class DatabaseServer {

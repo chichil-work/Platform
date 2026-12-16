@@ -4,6 +4,7 @@
 #include "Pqxx.hpp"
 #include <platform/storage/Connection.hpp>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@ public:
 
     std::string serverVersion() override;
     const SqlDialect& dialect() const noexcept override;
+    std::unique_ptr<Transaction> begin() override;
     void execute(const std::vector<std::string>& statements) override;
 
     pqxx::connection& native() noexcept;

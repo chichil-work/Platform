@@ -1,6 +1,7 @@
 #include "PostgresConnection.hpp"
 
 #include "../TranslateErrors.hpp"
+#include "PostgresTransaction.hpp"
 
 namespace platform::storage::postgres {
 
@@ -23,14 +24,18 @@ const SqlDialect& PostgresConnection::dialect() const noexcept {
     return dialect_;
 }
 
-void PostgresConnection::execute(const std::vector<std::string>& statements) {
-    detail::translateErrors("Ошибка PostgreSQL", [&] {
-        pqxx::work transaction(connection_);
-        for (const std::string& statement : statements) {
-            transaction.exec(statement);
-        }
-        transaction.commit();
+std::unique_ptr<Transaction> PostgresConnection::begin() {
+    return detail::translateErrors("Не удалось начать транзакцию", [this] {
+        return std::make_unique<PostgresTransaction>(connection_);
     });
+}
+
+void PostgresConnection::execute(const std::vector<std::string>& statements) {
+    const auto transaction = begin();
+    for (const std::string& statement : statements) {
+        transaction->execute(statement);
+    }
+    transaction->commit();
 }
 
 pqxx::connection& PostgresConnection::native() noexcept {

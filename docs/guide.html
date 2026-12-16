@@ -172,7 +172,7 @@ git push or dev</pre>
   <h2>Посмотреть таблицы и записи</h2>
   <p>Тесты удаляют за собой базы. С переменной <code>PLATFORM_TEST_KEEP_DATABASES</code> база остаётся, и её можно открыть в <code>psql</code>.</p>
   <h3>1. Создать базу и оставить её</h3>
-  <p>Этот тест создаёт все таблицы тестовой схемы и по одной записи в трёх из них:</p>
+  <p>Этот тест создаёт все таблицы тестовой схемы, двух пользователей, единицу и товар:</p>
   <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
   --gtest_filter=DatabaseTest.DatabaseProtectsReferences</pre>
   <h3>2. Запомнить имя базы</h3>
@@ -195,6 +195,13 @@ psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
   JOIN platform_user a ON a.id = p.created_by'</pre>
   <p>Защита ссылок: PostgreSQL откажется удалить единицу, которая указана в товаре.</p>
   <pre>psql -d "$DB" -c 'DELETE FROM trade_unit'</pre>
+  <h3>Посмотреть результат миграций</h3>
+  <p>Этот тест создаёт базу первой версии, а потом обновляет её: <code>price</code> становится <code>base_price</code>, добавляются <code>weight</code> и <code>acme_discount</code>. После него повторите шаг 2, чтобы взять новую базу.</p>
+  <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
+  --gtest_filter=DatabaseTest.AppliesOnlyNewStepsAndKeepsData</pre>
+  <p>Журнал выполненных шагов и сам товар:</p>
+  <pre>psql -d "$DB" -c 'SELECT * FROM platform__migration'
+psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
   <h3>5. Удалить базу</h3>
   <pre>dropdb "$DB"</pre>
   <p>Удалить все оставленные тестами базы сразу:</p>

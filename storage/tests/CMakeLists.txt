@@ -1,7 +1,9 @@
 platform_add_test(
     NAME platform_storage_tests
     SOURCES
+        ApplyMigrationsTest.cpp
         DatabaseServerTest.cpp
+        MigrationValidationTest.cpp
         PostgresDialectTest.cpp
         TableDefinitionTest.cpp
     LIBS
@@ -9,5 +11,5 @@ platform_add_test(
         PkgConfig::libpqxx
 )
 
-# Тесты реализации PostgreSQL обращаются к её внутренним заголовкам.
+# Тесты обращаются и к внутренним заголовкам.
 target_include_directories(platform_storage_tests PRIVATE "${PROJECT_SOURCE_DIR}/storage/src")

@@ -1,18 +1,31 @@
 add_library(platform_storage STATIC
+    include/platform/storage/ApplyMigrations.hpp
     include/platform/storage/Connection.hpp
+    include/platform/storage/DatabaseEngine.hpp
     include/platform/storage/DatabaseServer.hpp
+    include/platform/storage/Migration.hpp
     include/platform/storage/SqlDialect.hpp
     include/platform/storage/StorageError.hpp
     include/platform/storage/TableDefinition.hpp
+    include/platform/storage/Transaction.hpp
+    src/ApplyMigrations.cpp
     src/DatabaseServer.cpp
+    src/Hash.hpp
+    src/MigrationStepInfo.cpp
+    src/MigrationStepInfo.hpp
+    src/Overloaded.hpp
     src/TableDefinition.cpp
     src/TranslateErrors.hpp
+    src/ValidateMigrations.cpp
+    src/ValidateMigrations.hpp
     src/postgres/PostgresConnection.cpp
     src/postgres/PostgresConnection.hpp
     src/postgres/PostgresDialect.cpp
     src/postgres/PostgresDialect.hpp
     src/postgres/PostgresServer.cpp
     src/postgres/PostgresServer.hpp
+    src/postgres/PostgresTransaction.cpp
+    src/postgres/PostgresTransaction.hpp
     src/postgres/Pqxx.hpp
 )
 add_library(platform::storage ALIAS platform_storage)
