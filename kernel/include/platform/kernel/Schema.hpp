@@ -1,0 +1,38 @@
+#pragma once
+
+#include <platform/kernel/RecordDescriptor.hpp>
+
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace platform::kernel {
+
+struct ModuleDescriptor {
+    // ^[a-z][a-z0-9]{0,15}$ - без подчёркиваний: по первому из них имя модуля отделяется от имени.
+    std::string name;
+    std::vector<std::string> dependencies = {};
+};
+
+// Неизменяемый набор описаний Record из всех установленных модулей. Создаётся SchemaBuilder.
+class Schema {
+public:
+    // В порядке добавления: зависимости раньше зависящих от них модулей.
+    const std::vector<ModuleDescriptor>& modules() const noexcept;
+    const std::vector<std::shared_ptr<const RecordDescriptor>>& records() const noexcept;
+
+    // nullptr, если Record нет.
+    std::shared_ptr<const RecordDescriptor> find(std::string_view name) const noexcept;
+    // KernelError, если Record нет.
+    std::shared_ptr<const RecordDescriptor> get(std::string_view name) const;
+
+private:
+    friend class SchemaBuilder;
+    Schema() = default;
+
+    std::vector<ModuleDescriptor> modules_;
+    std::vector<std::shared_ptr<const RecordDescriptor>> records_;
+};
+
+} // namespace platform::kernel

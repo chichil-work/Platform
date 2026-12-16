@@ -1,0 +1,248 @@
+#include <platform/kernel/Error.hpp>
+#include <platform/kernel/SchemaBuilder.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <utility>
+
+namespace platform::kernel {
+
+namespace {
+
+constexpr std::size_t kMaxModuleNameLength = 16;
+
+[[noreturn]] void fail(std::string_view module, const std::string& message) {
+    throw KernelError("Модуль \"" + std::string(module) + "\": " + message);
+}
+
+std::string inQuotes(std::string_view name) {
+    return "\"" + std::string(name) + "\"";
+}
+
+bool isValidModuleName(std::string_view name) noexcept {
+    return isValidName(name) && name.size() <= kMaxModuleNameLength &&
+           name.find('_') == std::string_view::npos;
+}
+
+// "acme_discount" для модуля "acme". Одного префикса "acme_" мало.
+bool hasModulePrefix(std::string_view name, std::string_view module) noexcept {
+    return name.size() > module.size() + 1 && name.starts_with(module) &&
+           name[module.size()] == '_';
+}
+
+bool contains(const std::vector<std::string>& names, std::string_view name) noexcept {
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+// Копия existing с добавленными полями модуля. place - куда добавляем, для текста ошибки.
+FieldSet withFields(const FieldSet& existing, const std::vector<FieldDescriptor>& added,
+                    std::string_view module, const std::string& place, bool isForeign) {
+    FieldSet result = existing;
+    for (FieldDescriptor field : added) {
+        if (isForeign && !hasModulePrefix(field.name, module)) {
+            fail(module, "поле " + inQuotes(field.name) + " в чужом " + inQuotes(place) +
+                             " должно начинаться с " + inQuotes(std::string(module) + "_"));
+        }
+        if (isForeign && field.required) {
+            fail(module, "поле " + inQuotes(field.name) + " в чужом " + inQuotes(place) +
+                             " не может быть обязательным: у существующих записей его нет");
+        }
+        field.module = module;
+        try {
+            result.add(std::move(field));
+        } catch (const KernelError& error) {
+            fail(module, inQuotes(place) + ": " + error.what());
+        }
+    }
+    return result;
+}
+
+// Добавляет в record новую табличную часть модуля.
+void appendTablePart(RecordDescriptor& record, const TablePartDescriptor& part,
+                     std::string_view module) {
+    const std::string place = record.name + "." + part.name;
+    if (!isValidName(part.name)) {
+        fail(module, "неверное имя табличной части " + inQuotes(place));
+    }
+    if (record.module != module && !hasModulePrefix(part.name, module)) {
+        fail(module, "табличная часть " + inQuotes(part.name) + " в чужом " +
+                         inQuotes(record.name) + " должна начинаться с " +
+                         inQuotes(std::string(module) + "_"));
+    }
+    if (record.findTablePart(part.name) != nullptr) {
+        fail(module, "табличная часть уже есть: " + inQuotes(place));
+    }
+
+    TablePartDescriptor owned{part.name,
+                              withFields(FieldSet{}, part.fields.all(), module, place, false),
+                              std::string(module)};
+    record.tableParts.push_back(std::move(owned));
+}
+
+} // namespace
+
+void SchemaBuilder::addModule(ModuleDescriptor module) {
+    if (!isValidModuleName(module.name)) {
+        fail(module.name, "неверное имя модуля");
+    }
+    if (findModule(module.name) != nullptr) {
+        fail(module.name, "модуль уже добавлен");
+    }
+
+    std::vector<std::string> allDependencies;
+    const auto addDependency = [&allDependencies](const std::string& name) {
+        if (!contains(allDependencies, name)) {
+            allDependencies.push_back(name);
+        }
+    };
+    for (const std::string& name : module.dependencies) {
+        const ModuleEntry* dependency = findModule(name);
+        if (dependency == nullptr) {
+            fail(module.name, "зависимость " + inQuotes(name) + " не добавлена раньше него");
+        }
+        addDependency(name);
+        std::for_each(dependency->allDependencies.begin(), dependency->allDependencies.end(),
+                      addDependency);
+    }
+    modules_.push_back({std::move(module), std::move(allDependencies)});
+}
+
+void SchemaBuilder::addRecord(std::string_view module, RecordDescriptor record) {
+    requireModule(module);
+    if (!isValidName(record.name)) {
+        fail(module, "неверное имя Record " + inQuotes(record.name));
+    }
+    if (!hasModulePrefix(record.name, module)) {
+        fail(module, "имя Record " + inQuotes(record.name) + " должно начинаться с " +
+                         inQuotes(std::string(module) + "_"));
+    }
+    for (const RecordDescriptor& existing : records_) {
+        if (existing.name == record.name) {
+            fail(module, "Record уже есть: " + inQuotes(record.name));
+        }
+    }
+
+    RecordDescriptor owned{
+        record.name,
+        withFields(FieldSet{}, record.fields.all(), module, record.name, false),
+        {},
+        std::string(module),
+    };
+    for (const TablePartDescriptor& part : record.tableParts) {
+        appendTablePart(owned, part, module);
+    }
+    records_.push_back(std::move(owned));
+}
+
+void SchemaBuilder::extendRecord(std::string_view module, std::string_view record,
+                                 std::vector<FieldDescriptor> fields) {
+    RecordDescriptor& target = requireRecord(module, record);
+    target.fields = withFields(target.fields, fields, module, target.name, target.module != module);
+}
+
+void SchemaBuilder::addTablePart(std::string_view module, std::string_view record,
+                                 TablePartDescriptor part) {
+    appendTablePart(requireRecord(module, record), part, module);
+}
+
+void SchemaBuilder::extendTablePart(std::string_view module, std::string_view record,
+                                    std::string_view part, std::vector<FieldDescriptor> fields) {
+    RecordDescriptor& owner = requireRecord(module, record);
+    const std::string place = owner.name + "." + std::string(part);
+    const auto target =
+        std::find_if(owner.tableParts.begin(), owner.tableParts.end(),
+                     [part](const TablePartDescriptor& item) { return item.name == part; });
+    if (target == owner.tableParts.end()) {
+        fail(module, "табличная часть не найдена: " + inQuotes(place));
+    }
+    // Часть мог добавить не владелец Record, а третий модуль.
+    if (!canUse(module, target->module)) {
+        fail(module, "нет зависимости от модуля " + inQuotes(target->module) +
+                         ", которому принадлежит " + inQuotes(place));
+    }
+    target->fields = withFields(target->fields, fields, module, place, target->module != module);
+}
+
+Schema SchemaBuilder::build() && {
+    for (const RecordDescriptor& record : records_) {
+        checkReferences(record, record.fields);
+        for (const TablePartDescriptor& part : record.tableParts) {
+            checkReferences(record, part.fields);
+        }
+    }
+
+    Schema schema;
+    schema.modules_.reserve(modules_.size());
+    for (ModuleEntry& entry : modules_) {
+        schema.modules_.push_back(std::move(entry.descriptor));
+    }
+    schema.records_.reserve(records_.size());
+    for (RecordDescriptor& record : records_) {
+        schema.records_.push_back(std::make_shared<const RecordDescriptor>(std::move(record)));
+    }
+    modules_.clear();
+    records_.clear();
+    return schema;
+}
+
+const SchemaBuilder::ModuleEntry* SchemaBuilder::findModule(std::string_view name) const noexcept {
+    for (const ModuleEntry& entry : modules_) {
+        if (entry.descriptor.name == name) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
+void SchemaBuilder::requireModule(std::string_view name) const {
+    if (findModule(name) == nullptr) {
+        fail(name, "модуль не добавлен");
+    }
+}
+
+bool SchemaBuilder::canUse(std::string_view module, std::string_view owner) const noexcept {
+    if (module == owner) {
+        return true;
+    }
+    const ModuleEntry* entry = findModule(module);
+    return entry != nullptr && contains(entry->allDependencies, owner);
+}
+
+RecordDescriptor& SchemaBuilder::requireRecord(std::string_view module, std::string_view name) {
+    requireModule(module);
+    const auto record =
+        std::find_if(records_.begin(), records_.end(),
+                     [name](const RecordDescriptor& item) { return item.name == name; });
+    if (record == records_.end()) {
+        fail(module, "Record не найден: " + inQuotes(name));
+    }
+    if (!canUse(module, record->module)) {
+        fail(module, "нет зависимости от модуля " + inQuotes(record->module) +
+                         ", которому принадлежит " + inQuotes(name));
+    }
+    return *record;
+}
+
+void SchemaBuilder::checkReferences(const RecordDescriptor& record, const FieldSet& fields) const {
+    for (const FieldDescriptor& field : fields.all()) {
+        if (field.type.kind() != FieldKind::Reference) {
+            continue;
+        }
+        const std::string& targetName = field.type.targetRecord();
+        const std::string link =
+            "поле " + inQuotes(field.name) + " в " + inQuotes(record.name) + " ссылается на ";
+        const auto target = std::find_if(
+            records_.begin(), records_.end(),
+            [&targetName](const RecordDescriptor& item) { return item.name == targetName; });
+        if (target == records_.end()) {
+            fail(field.module, link + "несуществующий Record " + inQuotes(targetName));
+        }
+        if (!canUse(field.module, target->module)) {
+            fail(field.module, link + inQuotes(targetName) + ", но зависимости от модуля " +
+                                   inQuotes(target->module) + " нет");
+        }
+    }
+}
+
+} // namespace platform::kernel

@@ -5,6 +5,8 @@ add_library(platform_kernel STATIC
     include/platform/kernel/Error.hpp
     include/platform/kernel/FieldType.hpp
     include/platform/kernel/RecordDescriptor.hpp
+    include/platform/kernel/Schema.hpp
+    include/platform/kernel/SchemaBuilder.hpp
     include/platform/kernel/Uuid.hpp
     include/platform/kernel/Value.hpp
     include/platform/kernel/Version.hpp
@@ -14,6 +16,8 @@ add_library(platform_kernel STATIC
     src/Decimal.cpp
     src/FieldType.cpp
     src/RecordDescriptor.cpp
+    src/Schema.cpp
+    src/SchemaBuilder.cpp
     src/Uuid.cpp
     src/Version.cpp
 )

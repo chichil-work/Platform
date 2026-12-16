@@ -6,6 +6,7 @@ platform_add_test(
         DecimalTest.cpp
         FieldTypeTest.cpp
         RecordDescriptorTest.cpp
+        SchemaTest.cpp
         UuidTest.cpp
         VersionTest.cpp
     LIBS platform::kernel
