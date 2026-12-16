@@ -1,4 +1,5 @@
 add_library(platform_kernel STATIC
+    include/platform/kernel/ChangeSet.hpp
     include/platform/kernel/Date.hpp
     include/platform/kernel/DateTime.hpp
     include/platform/kernel/Decimal.hpp
@@ -15,6 +16,7 @@ add_library(platform_kernel STATIC
     include/platform/kernel/Uuid.hpp
     include/platform/kernel/Value.hpp
     include/platform/kernel/Version.hpp
+    src/ChangeSet.cpp
     src/Date.cpp
     src/DateTime.cpp
     src/DateTimeText.hpp

@@ -109,7 +109,11 @@ const TablePart& Record::tablePart(std::string_view name) const {
 }
 
 bool Record::isModified() const noexcept {
-    if (isNew() || deleted_ != originalDeleted_ || values_.isModified()) {
+    return isNew() || hasOwnChanges();
+}
+
+bool Record::hasOwnChanges() const noexcept {
+    if (deleted_ != originalDeleted_ || values_.isModified()) {
         return true;
     }
     for (const TablePart& part : tableParts_) {
@@ -155,6 +159,70 @@ RecordSnapshot Record::toSnapshot() const {
         snapshot.tableParts.push_back(std::move(partSnapshot));
     }
     return snapshot;
+}
+
+ChangeSet Record::collectChanges() const {
+    ChangeSet changes;
+    changes.record = descriptor_->name;
+    changes.id = id_;
+    changes.baseVersion = version_;
+    if (deleted_ != originalDeleted_) {
+        changes.deleted = deleted_;
+    }
+    changes.fields = values_.changedFields();
+    for (const TablePart& part : tableParts_) {
+        if (std::optional<TablePartChange> change = part.collectChanges()) {
+            changes.tableParts.push_back(std::move(*change));
+        }
+    }
+    return changes;
+}
+
+void Record::applyChanges(const ChangeSet& changes) {
+    const std::string title = "Record \"" + descriptor_->name + "\": ";
+    if (changes.record != descriptor_->name) {
+        throw KernelError(title + "изменения другого Record: \"" + changes.record + "\"");
+    }
+    if (changes.id != id_) {
+        throw KernelError(title + "изменения другой записи: " + changes.id.toString());
+    }
+    if (changes.baseVersion != version_) {
+        throw VersionConflict(changes.baseVersion, version_);
+    }
+    if (hasOwnChanges()) {
+        throw KernelError(title + "в записи есть свои несохранённые изменения");
+    }
+
+    // Применяем к копии, чтобы ошибка не оставила запись изменённой наполовину.
+    Record updated = *this;
+    if (changes.deleted) {
+        updated.deleted_ = *changes.deleted;
+    }
+    updated.values_.assign(changes.fields);
+    std::vector<bool> applied(updated.tableParts_.size(), false);
+    for (const TablePartChange& change : changes.tableParts) {
+        const std::size_t index = requireTablePart(change.part);
+        if (applied[index]) {
+            throw KernelError("Табличная часть \"" + change.part + "\" повторяется");
+        }
+        applied[index] = true;
+        updated.tableParts_[index].applyChanges(change);
+    }
+    *this = std::move(updated);
+}
+
+void Record::acceptChanges(std::int64_t newVersion) {
+    if (newVersion <= version_) {
+        throw KernelError("Record \"" + descriptor_->name + "\": новая версия " +
+                          std::to_string(newVersion) + " не больше текущей " +
+                          std::to_string(version_));
+    }
+    values_.acceptChanges();
+    for (TablePart& part : tableParts_) {
+        part.acceptChanges();
+    }
+    originalDeleted_ = deleted_;
+    version_ = newVersion;
 }
 
 std::size_t Record::requireTablePart(std::string_view name) const {

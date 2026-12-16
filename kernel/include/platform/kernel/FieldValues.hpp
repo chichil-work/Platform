@@ -45,6 +45,10 @@ public:
 
     // Очищает все поля, исходные значения остаются.
     void clear() noexcept;
+    // Записывает несколько значений. Повтор поля - KernelError, часть значений может примениться.
+    void assign(const std::vector<FieldValue>& values);
+    // Текущие значения становятся исходными.
+    void acceptChanges();
 
     bool isModified() const noexcept;
     // В порядке полей. Очищенное поле входит с пустым значением.

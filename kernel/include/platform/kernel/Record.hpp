@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/TablePart.hpp>
@@ -66,9 +67,20 @@ public:
     // Текущее состояние.
     RecordSnapshot toSnapshot() const;
 
+    // Что отправить на сервер.
+    ChangeSet collectChanges() const;
+    // Применяет чужие изменения к записи, в которой нет своих. Обязательные поля не проверяет.
+    // VersionConflict, если запись уже другой версии. После ошибки запись прежняя.
+    // Ссылки на табличные части и строки, полученные раньше, становятся недействительными.
+    void applyChanges(const ChangeSet& changes);
+    // После сохранения: текущее состояние становится исходным.
+    // KernelError, если newVersion не больше version().
+    void acceptChanges(std::int64_t newVersion);
+
 private:
     Record(std::shared_ptr<const RecordDescriptor> descriptor, const Uuid& id);
 
+    bool hasOwnChanges() const noexcept;
     std::size_t requireTablePart(std::string_view name) const;
 
     std::shared_ptr<const RecordDescriptor> descriptor_;

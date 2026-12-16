@@ -1,6 +1,7 @@
 platform_add_test(
     NAME platform_kernel_tests
     SOURCES
+        ChangeSetTest.cpp
         DateTest.cpp
         DateTimeTest.cpp
         DecimalTest.cpp

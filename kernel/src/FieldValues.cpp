@@ -9,16 +9,8 @@ FieldValues::FieldValues(std::shared_ptr<const FieldSet> fields)
 FieldValues::FieldValues(std::shared_ptr<const FieldSet> fields,
                          const std::vector<FieldValue>& values)
     : FieldValues(std::move(fields)) {
-    std::vector<bool> loaded(fields_->size(), false);
-    for (const FieldValue& item : values) {
-        const std::size_t index = requireIndex(item.field);
-        if (loaded[index]) {
-            throw KernelError("Поле \"" + item.field + "\" повторяется");
-        }
-        loaded[index] = true;
-        setAt(index, item.value);
-    }
-    original_ = current_;
+    assign(values);
+    acceptChanges();
 }
 
 const Value& FieldValues::get(std::string_view name) const {
@@ -33,6 +25,22 @@ void FieldValues::clear() noexcept {
     for (Value& value : current_) {
         value = std::monostate{};
     }
+}
+
+void FieldValues::assign(const std::vector<FieldValue>& values) {
+    std::vector<bool> assigned(fields_->size(), false);
+    for (const FieldValue& item : values) {
+        const std::size_t index = requireIndex(item.field);
+        if (assigned[index]) {
+            throw KernelError("Поле \"" + item.field + "\" повторяется");
+        }
+        assigned[index] = true;
+        setAt(index, item.value);
+    }
+}
+
+void FieldValues::acceptChanges() {
+    original_ = current_;
 }
 
 bool FieldValues::isModified() const noexcept {

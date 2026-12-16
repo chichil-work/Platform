@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace platform::kernel {
@@ -106,12 +107,113 @@ void TablePart::load(const std::vector<RowSnapshot>& rows) {
     }
 }
 
+bool TablePart::hasOriginalOrder() const noexcept {
+    return std::equal(rows_.begin(), rows_.end(), originalIds_.begin(), originalIds_.end(),
+                      [](const Row& row, const Uuid& id) { return row.id() == id; });
+}
+
 bool TablePart::isModified() const noexcept {
-    const bool sameRows =
-        std::equal(rows_.begin(), rows_.end(), originalIds_.begin(), originalIds_.end(),
-                   [](const Row& row, const Uuid& id) { return row.id() == id; });
-    return !sameRows || std::any_of(rows_.begin(), rows_.end(),
-                                    [](const Row& row) { return row.values_.isModified(); });
+    return !hasOriginalOrder() || std::any_of(rows_.begin(), rows_.end(), [](const Row& row) {
+        return row.values_.isModified();
+    });
+}
+
+std::optional<TablePartChange> TablePart::collectChanges() const {
+    if (!isModified()) {
+        return std::nullopt;
+    }
+
+    std::vector<Uuid> order;
+    order.reserve(rows_.size());
+    for (const Row& row : rows_) {
+        order.push_back(row.id());
+    }
+    const std::unordered_set<Uuid> currentIds(order.begin(), order.end());
+    const std::unordered_set<Uuid> originalIds(originalIds_.begin(), originalIds_.end());
+
+    TablePartChange change{name()};
+    for (const Uuid& id : originalIds_) {
+        if (!currentIds.contains(id)) {
+            change.rows.push_back({RowChangeKind::Removed, id});
+        }
+    }
+    for (const Row& row : rows_) {
+        if (!originalIds.contains(row.id())) {
+            change.rows.push_back({RowChangeKind::Added, row.id(), row.values_.filledFields()});
+        } else if (row.values_.isModified()) {
+            change.rows.push_back({RowChangeKind::Modified, row.id(), row.values_.changedFields()});
+        }
+    }
+    if (!hasOriginalOrder()) {
+        change.order = std::move(order);
+    }
+    return change;
+}
+
+void TablePart::applyChanges(const TablePartChange& change) {
+    std::unordered_set<Uuid> changedIds;
+    bool needsOrder = false;
+    for (const RowChange& row : change.rows) {
+        if (!changedIds.insert(row.rowId).second) {
+            throw KernelError("Табличная часть \"" + name() +
+                              "\": строка повторяется в изменениях: " + row.rowId.toString());
+        }
+        switch (row.kind) {
+        case RowChangeKind::Added:
+            addRow(row.rowId).values_.assign(row.fields);
+            needsOrder = true;
+            break;
+        case RowChangeKind::Modified:
+            rows_[requireRow(row.rowId)].values_.assign(row.fields);
+            break;
+        case RowChangeKind::Removed:
+            if (!row.fields.empty()) {
+                throw KernelError("Табличная часть \"" + name() +
+                                  "\": у удалённой строки есть поля: " + row.rowId.toString());
+            }
+            removeRow(row.rowId);
+            needsOrder = true;
+            break;
+        }
+    }
+
+    if (change.order) {
+        applyOrder(*change.order);
+    } else if (needsOrder) {
+        throw KernelError("Табличная часть \"" + name() + "\": не задан порядок строк");
+    }
+}
+
+void TablePart::applyOrder(const std::vector<Uuid>& order) {
+    std::unordered_map<Uuid, std::size_t> positions;
+    for (std::size_t i = 0; i < rows_.size(); ++i) {
+        positions.emplace(rows_[i].id(), i);
+    }
+
+    std::vector<Row> ordered;
+    ordered.reserve(rows_.size());
+    for (const Uuid& id : order) {
+        const auto position = positions.find(id);
+        if (position == positions.end()) {
+            throw KernelError("Табличная часть \"" + name() +
+                              "\": в порядке строк лишний или повторный id: " + id.toString());
+        }
+        ordered.push_back(std::move(rows_[position->second]));
+        positions.erase(position);
+    }
+    if (!positions.empty()) {
+        throw KernelError("Табличная часть \"" + name() + "\": в порядке указаны не все строки");
+    }
+    rows_ = std::move(ordered);
+}
+
+void TablePart::acceptChanges() {
+    originalIds_.clear();
+    for (Row& row : rows_) {
+        row.values_.acceptChanges();
+        originalIds_.push_back(row.id());
+    }
+    removedRows_.clear();
 }
 
 std::size_t TablePart::requireRow(const Uuid& id) const {

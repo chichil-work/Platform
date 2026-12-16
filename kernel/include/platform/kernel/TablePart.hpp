@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/FieldValues.hpp>
 
 #include <cstddef>
@@ -62,7 +63,14 @@ private:
     explicit TablePart(std::shared_ptr<const TablePartDescriptor> descriptor);
 
     void load(const std::vector<RowSnapshot>& rows);
+    bool hasOriginalOrder() const noexcept;
     bool isModified() const noexcept;
+    // Пусто, если часть не изменена.
+    std::optional<TablePartChange> collectChanges() const;
+    // При ошибке часть остаётся изменённой наполовину: Record применяет изменения к своей копии.
+    void applyChanges(const TablePartChange& change);
+    void applyOrder(const std::vector<Uuid>& order);
+    void acceptChanges();
     std::size_t requireRow(const Uuid& id) const;
     std::shared_ptr<const FieldSet> fieldSet() const noexcept;
 
