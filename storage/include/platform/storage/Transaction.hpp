@@ -20,6 +20,8 @@ public:
 
     virtual void execute(const std::string& sql) = 0;
     virtual std::vector<Row> query(const std::string& sql) = 0;
+    // Значения параметров передаются отдельно от SQL, поэтому любой текст в них безопасен.
+    virtual std::vector<Row> query(const std::string& sql, const Row& parameters) = 0;
     virtual bool tableExists(const std::string& table) = 0;
     // Все таблицы базы, колонки в порядке создания.
     virtual std::vector<TableDefinition> readTables() = 0;

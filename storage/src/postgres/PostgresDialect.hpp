@@ -2,6 +2,7 @@
 
 #include <platform/storage/SqlDialect.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,6 +22,17 @@ public:
                                               const ColumnType& type) const override;
     std::vector<std::string> dropColumn(const std::string& table,
                                         const std::string& column) const override;
+    std::string insertRow(const std::string& table,
+                          const std::vector<std::string>& columns) const override;
+    std::string updateRow(const std::string& table,
+                          const std::vector<std::string>& columns) const override;
+    std::string deleteRow(const std::string& table) const override;
+    std::string selectRecord(const std::string& table, const std::vector<std::string>& columns,
+                             RowLock lock) const override;
+    std::string selectPartRows(const std::string& table,
+                               const std::vector<std::string>& columns) const override;
+    std::optional<std::string> toText(const kernel::Value& value) const override;
+    kernel::Value fromText(const std::optional<std::string>& text, ColumnKind kind) const override;
 };
 
 } // namespace platform::storage::postgres

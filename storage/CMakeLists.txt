@@ -6,6 +6,7 @@ add_library(platform_storage STATIC
     include/platform/storage/DatabaseServer.hpp
     include/platform/storage/DraftMigrations.hpp
     include/platform/storage/Migration.hpp
+    include/platform/storage/RecordStorage.hpp
     include/platform/storage/SqlDialect.hpp
     include/platform/storage/StorageError.hpp
     include/platform/storage/TableDefinition.hpp
@@ -20,6 +21,7 @@ add_library(platform_storage STATIC
     src/MigrationStepInfo.cpp
     src/MigrationStepInfo.hpp
     src/Overloaded.hpp
+    src/RecordStorage.cpp
     src/TableDefinition.cpp
     src/TranslateErrors.hpp
     src/ValidateMigrations.cpp

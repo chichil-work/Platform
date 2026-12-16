@@ -1,0 +1,261 @@
+#include "TestDatabase.hpp"
+#include "TestSchema.hpp"
+#include <platform/kernel/PlatformModule.hpp>
+#include <platform/storage/RecordStorage.hpp>
+
+#include <gtest/gtest.h>
+
+#include <cstdint>
+#include <future>
+#include <limits>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <variant>
+#include <vector>
+
+using namespace platform::storage;
+using platform::kernel::ChangeSet;
+using platform::kernel::Date;
+using platform::kernel::DateTime;
+using platform::kernel::Decimal;
+using platform::kernel::kAdministratorUserId;
+using platform::kernel::kSystemUserId;
+using platform::kernel::Record;
+using platform::kernel::Schema;
+using platform::kernel::Uuid;
+using platform::kernel::Value;
+using platform::kernel::VersionConflict;
+
+namespace {
+
+// База с таблицами тестовой схемы и двумя встроенными пользователями.
+class RecordStorageTest : public test::DatabaseTest {
+protected:
+    void SetUp() override {
+        DatabaseTest::SetUp();
+        if (IsSkipped()) {
+            return;
+        }
+        database_.emplace(server());
+        const auto connection = database_->connect();
+        connection->execute(connection->dialect().createTables(describeTables(schema_)));
+        saveUser(kSystemUserId, "Система");
+        saveUser(kAdministratorUserId, "Администратор");
+    }
+
+    Record newRecord(std::string_view name) const { return Record::create(schema_.get(name)); }
+
+    // Каждый вызов - отдельное подключение и транзакция, как у разных клиентов.
+    Record save(const ChangeSet& changes, const Uuid& user = kSystemUserId) {
+        const auto connection = database_->connect();
+        const auto transaction = connection->begin();
+        Record saved =
+            RecordStorage(*transaction, connection->dialect(), schema_).save(changes, user);
+        transaction->commit();
+        return saved;
+    }
+    Record save(const Record& record, const Uuid& user = kSystemUserId) {
+        return save(record.collectChanges(), user);
+    }
+
+    std::optional<Record> load(std::string_view name, const Uuid& id) {
+        const auto connection = database_->connect();
+        const auto transaction = connection->begin();
+        return RecordStorage(*transaction, connection->dialect(), schema_).load(name, id);
+    }
+
+    Record savedUnit(const std::string& title) {
+        Record unit = newRecord("trade_unit");
+        unit.set("title", title);
+        return save(unit);
+    }
+    Record savedProduct(const std::string& title) {
+        Record product = newRecord("trade_product");
+        product.set("title", title);
+        return save(product);
+    }
+
+private:
+    void saveUser(const Uuid& id, const std::string& name) {
+        Record user = Record::create(schema_.get("platform_user"), id);
+        user.set("name", name);
+        save(user);
+    }
+
+    const Schema schema_ = test::makeTestSchema();
+    std::optional<test::TemporaryDatabase> database_;
+};
+
+// Товары строк поступления по порядку.
+std::vector<Uuid> productsOf(const Record& receipt) {
+    std::vector<Uuid> products;
+    for (const auto& row : receipt.tablePart("lines").rows()) {
+        products.push_back(std::get<Uuid>(row.get("product")));
+    }
+    return products;
+}
+
+} // namespace
+
+TEST_F(RecordStorageTest, KeepsValuesOfAllTypes) {
+    Record product = newRecord("trade_product");
+    product.set("title", std::string("Болт 'М6' \"оцинк.\"; -- $1 \\"));
+    // Пустая строка и отсутствие значения - разное.
+    product.set("note", std::string());
+    product.set("price", Decimal(-123456789012345, 2));
+    product.set("stock", std::numeric_limits<std::int64_t>::min());
+    product.set("active", false);
+    product.set("expires", Date::parse("0001-01-01").value());
+    product.set("checked", DateTime::parse("2026-12-17T10:20:30.000001Z").value());
+    product.set("unit", savedUnit("шт").id());
+    product.set("acme_discount", Decimal::parse("5.5").value());
+
+    const Record saved = save(product);
+    const auto loaded = load("trade_product", product.id());
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->toSnapshot(), saved.toSnapshot());
+    EXPECT_EQ(loaded->toSnapshot().fields, product.toSnapshot().fields);
+    EXPECT_EQ(loaded->version(), 1);
+    EXPECT_FALSE(loaded->isModified());
+}
+
+TEST_F(RecordStorageTest, UpdatesOnlyChangesAndAudit) {
+    Record product = savedProduct("Болт");
+    const auto created = product.audit().value();
+    product.set("price", Decimal(1250, 2));
+    product = save(product, kAdministratorUserId);
+    product.set("price", Value{});
+    product.set("note", std::string("Снят с продажи"));
+    product.setDeleted(true);
+    save(product, kAdministratorUserId);
+
+    const auto loaded = load("trade_product", product.id());
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(loaded->version(), 3);
+    EXPECT_TRUE(loaded->isDeleted());
+    EXPECT_EQ(loaded->get("title"), Value(std::string("Болт")));
+    EXPECT_EQ(loaded->get("price"), Value{});
+    EXPECT_EQ(loaded->get("note"), Value(std::string("Снят с продажи")));
+    EXPECT_EQ(loaded->audit()->createdBy, kSystemUserId);
+    EXPECT_EQ(loaded->audit()->createdAt, created.createdAt);
+    EXPECT_EQ(loaded->audit()->updatedBy, kAdministratorUserId);
+}
+
+TEST_F(RecordStorageTest, SavesTablePartRowsAndOrder) {
+    const Uuid bolt = savedProduct("Болт").id();
+    const Uuid nut = savedProduct("Гайка").id();
+    const Uuid washer = savedProduct("Шайба").id();
+
+    Record receipt = newRecord("trade_receipt");
+    receipt.set("date", Date::parse("2026-12-17").value());
+    auto& lines = receipt.tablePart("lines");
+    const Uuid first = lines.addRow().id();
+    const Uuid second = lines.addRow().id();
+    const Uuid third = lines.addRow().id();
+    lines.findRow(first)->set("product", bolt);
+    lines.findRow(second)->set("product", nut);
+    lines.findRow(third)->set("product", washer);
+    receipt = save(receipt);
+    EXPECT_EQ(productsOf(load("trade_receipt", receipt.id()).value()),
+              (std::vector<Uuid>{bolt, nut, washer}));
+
+    // Удаление, изменение, перестановка и добавление за одно сохранение.
+    auto& changed = receipt.tablePart("lines");
+    changed.removeRow(first);
+    changed.findRow(second)->set("product", bolt);
+    changed.moveRow(third, 0);
+    changed.addRow().set("product", nut);
+    const Record saved = save(receipt);
+
+    const auto loaded = load("trade_receipt", receipt.id());
+    ASSERT_TRUE(loaded);
+    EXPECT_EQ(productsOf(*loaded), (std::vector<Uuid>{washer, bolt, nut}));
+    EXPECT_EQ(loaded->toSnapshot(), saved.toSnapshot());
+}
+
+TEST_F(RecordStorageTest, RejectsOutdatedChanges) {
+    Record mine = savedProduct("Болт");
+    Record other = load("trade_product", mine.id()).value();
+    other.set("title", std::string("Болт М6"));
+    save(other);
+
+    mine.set("title", std::string("Болт М8"));
+    try {
+        save(mine);
+        FAIL() << "чужие изменения затёрты";
+    } catch (const VersionConflict& conflict) {
+        EXPECT_EQ(conflict.expected(), 1);
+        EXPECT_EQ(conflict.actual(), 2);
+    }
+    EXPECT_EQ(load("trade_product", mine.id())->get("title"), Value(std::string("Болт М6")));
+}
+
+TEST_F(RecordStorageTest, OnlyOneOfSimultaneousSavesWins) {
+    const Record product = savedProduct("Болт");
+    const auto trySave = [this, product](const std::string& title) {
+        Record changed = product;
+        changed.set("title", title);
+        try {
+            save(changed);
+            return true;
+        } catch (const VersionConflict&) {
+            return false;
+        }
+    };
+    auto first = std::async(std::launch::async, trySave, "Болт М6");
+    auto second = std::async(std::launch::async, trySave, "Болт М8");
+    const bool firstSaved = first.get();
+    const bool secondSaved = second.get();
+    EXPECT_NE(firstSaved, secondSaved);
+    EXPECT_EQ(load("trade_product", product.id())->version(), 2);
+}
+
+TEST_F(RecordStorageTest, DetectsRepeatedCreationAndMissingRecord) {
+    Record unit = newRecord("trade_unit");
+    unit.set("title", std::string("шт"));
+    save(unit);
+    EXPECT_THROW(save(unit), VersionConflict);
+
+    ChangeSet changes = unit.collectChanges();
+    changes.id = Uuid::generateV7();
+    changes.baseVersion = 5;
+    try {
+        save(changes);
+        FAIL() << "сохранена запись, которой нет";
+    } catch (const VersionConflict& conflict) {
+        EXPECT_EQ(conflict.actual(), 0);
+    }
+}
+
+TEST_F(RecordStorageTest, EmptyChangesKeepVersion) {
+    Record unit = savedUnit("шт");
+    unit.set("title", std::string("шт"));
+    EXPECT_EQ(save(unit, kAdministratorUserId).version(), 1);
+    EXPECT_EQ(load("trade_unit", unit.id())->audit()->updatedBy, kSystemUserId);
+}
+
+TEST_F(RecordStorageTest, RequiresMandatoryFields) {
+    Record receipt = newRecord("trade_receipt");
+    receipt.tablePart("lines").addRow();
+    try {
+        save(receipt);
+        FAIL() << "сохранена незаполненная запись";
+    } catch (const ValidationFailed& failure) {
+        ASSERT_EQ(failure.errors().size(), 2U);
+        EXPECT_EQ(failure.errors()[0].path, "date");
+        EXPECT_EQ(failure.errors()[1].path, "lines[1].product");
+    }
+    EXPECT_FALSE(load("trade_receipt", receipt.id()));
+}
+
+TEST_F(RecordStorageTest, RejectsBrokenReferencesAndUnknownUsers) {
+    Record product = newRecord("trade_product");
+    product.set("title", std::string("Болт"));
+    EXPECT_THROW(save(product, Uuid{}), StorageError);
+    EXPECT_THROW(save(product, Uuid::generateV7()), StorageError);
+
+    product.set("unit", Uuid::generateV7());
+    EXPECT_THROW(save(product), StorageError);
+    EXPECT_FALSE(load("trade_product", product.id()));
+}

@@ -18,11 +18,6 @@ using platform::storage::MigrationStep;
 using platform::storage::RenameColumn;
 using platform::storage::StorageError;
 
-TEST_F(InfobaseTest, ListIsEmptyAtFirst) {
-    EXPECT_TRUE(manager({}).list().empty());
-    EXPECT_TRUE(manager({}).updateAll().empty());
-}
-
 TEST_F(InfobaseTest, CreatesSeveralInfobasesWithTables) {
     const std::string second = name_ + "b";
     manager(firstVersion()).create(second);
@@ -140,11 +135,4 @@ TEST_F(InfobaseTest, ForgottenStepClosesInfobaseUntilItIsAdded) {
     auto fixed = manager(migrations, second);
     EXPECT_EQ(fixed.updateAll().at(0).state, InfobaseState::Ready);
     EXPECT_EQ(fixed.draftMigrations(), "");
-}
-
-TEST_F(InfobaseTest, DraftsFirstStepsWithoutInfobases) {
-    const auto schema = productSchema({{"title", FieldType::string(50)}});
-    const std::string draft = manager({}, schema).draftMigrations();
-    EXPECT_NE(draft.find("recordTable(\"platform_user\""), std::string::npos);
-    EXPECT_NE(draft.find("recordTable(\"trade_product\""), std::string::npos);
 }

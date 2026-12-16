@@ -109,7 +109,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-16</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-17</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -140,6 +140,8 @@
   <pre>cmake --preset release &amp;&amp; cmake --build --preset release &amp;&amp; ctest --preset release</pre>
   <p>Отладочная, для работы в редакторе:</p>
   <pre>cmake --preset debug &amp;&amp; cmake --build --preset debug &amp;&amp; ctest --preset debug</pre>
+  <p>Почти всё время уходит на тесты с PostgreSQL: каждый создаёт свою базу. Чтобы прогнать тесты быстрее, запустите их по четыре сразу:</p>
+  <pre>ctest --preset asan -j 4</pre>
   <p>Если тесты хранилища помечены <code>Skipped</code>, не задана переменная <code>PLATFORM_TEST_POSTGRES</code>, см. <a href="#setup">подготовку</a>.</p>
 </section>
 <!-- END:build -->
@@ -258,6 +260,16 @@ psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
   <p>Журнал выполненных шагов и сам товар:</p>
   <pre>psql -d "$DB" -c 'SELECT * FROM platform__migration'
 psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
+  <h3>Посмотреть сохранённый документ</h3>
+  <p>Этот тест сохраняет поступление с тремя строками, а потом за одно сохранение удаляет строку, меняет другую, переставляет третью и добавляет новую. После него повторите шаг 2, чтобы взять новую базу.</p>
+  <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
+  --gtest_filter=RecordStorageTest.SavesTablePartRowsAndOrder</pre>
+  <p>У документа должна быть версия 2, в строках по порядку — Шайба, Болт, Гайка:</p>
+  <pre>psql -d "$DB" -c 'SELECT r.version, r.date, u.name AS updated_by, r.updated_at
+  FROM trade_receipt r JOIN platform_user u ON u.id = r.updated_by'
+psql -d "$DB" -c 'SELECT l.line_number, p.title
+  FROM trade_receipt__lines l JOIN trade_product p ON p.id = l.product
+  ORDER BY l.line_number'</pre>
   <h3>5. Удалить базу</h3>
   <pre>dropdb "$DB"</pre>
   <p>Удалить все оставленные тестами базы сразу:</p>

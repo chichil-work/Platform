@@ -14,6 +14,7 @@ public:
 
     void execute(const std::string& sql) override;
     std::vector<Row> query(const std::string& sql) override;
+    std::vector<Row> query(const std::string& sql, const Row& parameters) override;
     bool tableExists(const std::string& table) override;
     std::vector<TableDefinition> readTables() override;
     void lockDatabase() override;

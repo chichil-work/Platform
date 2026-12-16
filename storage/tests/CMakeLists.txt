@@ -6,6 +6,7 @@ platform_add_test(
         DatabaseServerTest.cpp
         MigrationValidationTest.cpp
         PostgresDialectTest.cpp
+        RecordStorageTest.cpp
         TableDefinitionTest.cpp
     LIBS
         platform::storage

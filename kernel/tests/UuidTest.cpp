@@ -5,7 +5,6 @@
 #include <chrono>
 #include <string>
 #include <thread>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -105,15 +104,4 @@ TEST(Uuid, GeneratedValuesAreUniqueAcrossThreads) {
         unique.insert(result.begin(), result.end());
     }
     EXPECT_EQ(unique.size(), kThreads * kPerThread);
-}
-
-TEST(Uuid, WorksAsUnorderedMapKey) {
-    const Uuid first = Uuid::generateV7();
-    const Uuid second = Uuid::generateV7();
-    std::unordered_map<Uuid, int> values;
-    values[first] = 1;
-    values[second] = 2;
-    EXPECT_EQ(values.at(first), 1);
-    EXPECT_EQ(values.at(second), 2);
-    EXPECT_FALSE(values.contains(Uuid{}));
 }

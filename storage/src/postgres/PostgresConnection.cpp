@@ -10,7 +10,8 @@ PostgresConnection::PostgresConnection(const std::string& connectionString)
           return pqxx::connection(connectionString +
                                   " client_encoding=UTF8 application_name=platform");
       })) {
-    execute({"SET TIME ZONE 'UTC'"});
+    // На этот вид дат рассчитан разбор в PostgresDialect.
+    execute({"SET TIME ZONE 'UTC'", "SET datestyle = 'ISO, YMD'"});
 }
 
 std::string PostgresConnection::serverVersion() {

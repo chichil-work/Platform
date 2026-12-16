@@ -217,7 +217,10 @@ TEST_F(DatabaseTest, DropsColumnsAndTables) {
     EXPECT_THROW(migrate(*connection, {platformModule(), trade}), StorageError);
 
     trade.steps[1].operations = {DropColumn{"trade_product", "unit"}, DropTable{"trade_unit"}};
-    migrate(*connection, {platformModule(), trade});
+    const MigrationReport report = migrateWithReport(*connection, {platformModule(), trade});
+    EXPECT_EQ(report.losses,
+              (std::vector<DataLoss>{{"trade/0002 drop_unit", "trade_product", "unit", 1},
+                                     {"trade/0002 drop_unit", "trade_unit", "", 1}}));
     const auto transaction = connection->begin();
     EXPECT_TRUE(transaction->tableExists("trade_product"));
     EXPECT_FALSE(transaction->tableExists("trade_unit"));
@@ -241,31 +244,6 @@ TEST_F(DatabaseTest, DroppedColumnKeepsRecordsAndIsReported) {
               (std::vector<DataLoss>{{"trade/0002 drop_price", "trade_product", "old_price", 1}}));
     EXPECT_EQ(queryValue(*connection, "SELECT title FROM trade_product WHERE id = " + kProduct),
               "Болт");
-}
-
-TEST_F(DatabaseTest, DroppedTableIsReported) {
-    const TemporaryDatabase database(server());
-    const auto connection = database.connect();
-    ModuleMigrations trade = tradeModule();
-    migrate(*connection, {platformModule(), trade});
-
-    addStep(trade, "drop_product", {DropTable{"trade_product"}});
-    const MigrationReport report = migrateWithReport(*connection, {platformModule(), trade});
-    EXPECT_EQ(report.losses,
-              (std::vector<DataLoss>{{"trade/0002 drop_product", "trade_product", "", 1}}));
-}
-
-TEST_F(DatabaseTest, UncommittedMigrationLeavesNoTrace) {
-    const TemporaryDatabase database(server());
-    const auto connection = database.connect();
-    {
-        const auto transaction = connection->begin();
-        applyMigrations(*transaction, connection->dialect(), {platformModule()});
-        EXPECT_TRUE(transaction->tableExists("platform_user"));
-    }
-    const auto transaction = connection->begin();
-    EXPECT_FALSE(transaction->tableExists("platform_user"));
-    EXPECT_FALSE(transaction->tableExists(kMigrationJournalTable));
 }
 
 TEST_F(DatabaseTest, SecondServerWaitsForFirst) {

@@ -71,6 +71,22 @@ ColumnType parseType(const std::string& name, int modifier) {
     return {ColumnKind::Other};
 }
 
+std::vector<Transaction::Row> toRows(const pqxx::result& result) {
+    std::vector<Transaction::Row> rows;
+    for (const auto& source : result) {
+        Transaction::Row row;
+        for (const auto& field : source) {
+            if (field.is_null()) {
+                row.emplace_back();
+            } else {
+                row.emplace_back(std::string(field.view()));
+            }
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
 bool isTrue(const std::optional<std::string>& value) {
     return value == "t";
 }
@@ -97,21 +113,21 @@ void PostgresTransaction::execute(const std::string& sql) {
 }
 
 std::vector<Transaction::Row> PostgresTransaction::query(const std::string& sql) {
+    return detail::translateErrors(kError, [&] { return toRows(work_.exec(sql)); });
+}
+
+std::vector<Transaction::Row> PostgresTransaction::query(const std::string& sql,
+                                                         const Row& parameters) {
     return detail::translateErrors(kError, [&] {
-        const pqxx::result result = work_.exec(sql);
-        std::vector<Row> rows;
-        for (const auto& source : result) {
-            Row row;
-            for (const auto& field : source) {
-                if (field.is_null()) {
-                    row.emplace_back();
-                } else {
-                    row.emplace_back(std::string(field.view()));
-                }
+        pqxx::params values;
+        for (const std::optional<std::string>& parameter : parameters) {
+            if (parameter) {
+                values.append(*parameter);
+            } else {
+                values.append();
             }
-            rows.push_back(std::move(row));
         }
-        return rows;
+        return toRows(work_.exec_params(sql, values));
     });
 }
 

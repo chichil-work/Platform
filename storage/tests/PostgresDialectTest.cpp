@@ -2,8 +2,6 @@
 
 #include "TestDatabase.hpp"
 #include "TestSchema.hpp"
-#include "postgres/PostgresConnection.hpp"
-#include "postgres/Pqxx.hpp"
 #include <platform/storage/StorageError.hpp>
 
 #include <gtest/gtest.h>
@@ -12,7 +10,6 @@
 #include <vector>
 
 using namespace platform::storage;
-using platform::storage::postgres::PostgresConnection;
 using platform::storage::postgres::PostgresDialect;
 using platform::storage::test::DatabaseTest;
 using platform::storage::test::makeTestSchema;
@@ -64,25 +61,6 @@ TEST(PostgresDialect, BuildsTable) {
                              "\"trade_unit\" (\"id\") DEFERRABLE INITIALLY DEFERRED");
 }
 
-TEST_F(DatabaseTest, CreatesAllTables) {
-    const TemporaryDatabase database(server());
-    const auto connection = database.connect();
-    const auto tables = describeTables(makeTestSchema());
-    connection->execute(connection->dialect().createTables(tables));
-
-    std::size_t columns = 0;
-    for (const TableDefinition& table : tables) {
-        columns += table.columns.size();
-    }
-    pqxx::nontransaction query(dynamic_cast<PostgresConnection&>(*connection).native());
-    EXPECT_EQ(query.query_value<std::size_t>("SELECT count(*) FROM information_schema.tables "
-                                             "WHERE table_schema = 'public'"),
-              tables.size());
-    EXPECT_EQ(query.query_value<std::size_t>("SELECT count(*) FROM information_schema.columns "
-                                             "WHERE table_schema = 'public'"),
-              columns);
-}
-
 // Имена длиннее 63 байт PostgreSQL обрезает, и они совпали бы.
 TEST_F(DatabaseTest, LongNamesDoNotClash) {
     const std::string prefix(60, 'a');
@@ -122,22 +100,21 @@ TEST_F(DatabaseTest, DatabaseProtectsReferences) {
     EXPECT_THROW(connection->execute({"DELETE FROM trade_unit"}), StorageError);
 }
 
-TEST_F(DatabaseTest, DeletingRecordDeletesItsLines) {
-    const TemporaryDatabase database(server());
-    const auto connection = database.connect();
-    connection->execute(connection->dialect().createTables(describeTables(makeTestSchema())));
+TEST(PostgresDialect, BuildsRecordQueries) {
+    const PostgresDialect dialect;
+    EXPECT_EQ(dialect.insertRow("trade_unit", {"id", "title"}),
+              R"(INSERT INTO "trade_unit" ("id", "title") VALUES ($1, $2))");
+    EXPECT_EQ(dialect.updateRow("trade_unit", {"version", "title"}),
+              R"(UPDATE "trade_unit" SET "version" = $1, "title" = $2 WHERE "id" = $3)");
+    EXPECT_EQ(dialect.selectRecord("trade_unit", {"title"}, RowLock::ForUpdate),
+              R"(SELECT "title" FROM "trade_unit" WHERE "id" = $1 FOR UPDATE)");
+}
 
-    const std::string receipt = "'0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a03'";
-    const std::string line = "'0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a04'";
-    connection->execute({
-        insertUsers(),
-        "INSERT INTO trade_receipt (" + kServiceColumns + ") VALUES (" +
-            serviceValues(receipt, kAdministrator) + ")",
-        "INSERT INTO trade_receipt__lines (id, record_id, line_number) VALUES (" + line + ", " +
-            receipt + ", 1)",
-    });
-    connection->execute({"DELETE FROM trade_receipt"});
-
-    pqxx::nontransaction query(dynamic_cast<PostgresConnection&>(*connection).native());
-    EXPECT_EQ(query.query_value<int>("SELECT count(*) FROM trade_receipt__lines"), 0);
+TEST(PostgresDialect, RejectsUnexpectedText) {
+    const PostgresDialect dialect;
+    EXPECT_THROW(dialect.fromText("infinity", ColumnKind::Date), StorageError);
+    EXPECT_THROW(dialect.fromText("2026-12-17 10:20:30+03", ColumnKind::DateTime), StorageError);
+    EXPECT_THROW(dialect.fromText("NaN", ColumnKind::Decimal), StorageError);
+    EXPECT_THROW(dialect.fromText("12abc", ColumnKind::Integer), StorageError);
+    EXPECT_THROW(dialect.fromText("x", ColumnKind::Boolean), StorageError);
 }

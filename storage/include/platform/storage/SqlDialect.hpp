@@ -1,12 +1,20 @@
 #pragma once
 
+#include <platform/kernel/Value.hpp>
 #include <platform/storage/DatabaseEngine.hpp>
 #include <platform/storage/TableDefinition.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace platform::storage {
+
+enum class RowLock {
+    None,
+    // Другие транзакции, которые хотят изменить строку, ждут конца этой.
+    ForUpdate
+};
 
 // Строит SQL для конкретной СУБД. Команды выполняются по порядку в одной транзакции.
 class SqlDialect {
@@ -32,6 +40,29 @@ public:
                                                       const ColumnType& type) const = 0;
     virtual std::vector<std::string> dropColumn(const std::string& table,
                                                 const std::string& column) const = 0;
+
+    // Запросы к записям. В комментарии - порядок параметров.
+    // Значения columns.
+    virtual std::string insertRow(const std::string& table,
+                                  const std::vector<std::string>& columns) const = 0;
+    // Значения columns, затем id строки.
+    virtual std::string updateRow(const std::string& table,
+                                  const std::vector<std::string>& columns) const = 0;
+    // id строки.
+    virtual std::string deleteRow(const std::string& table) const = 0;
+    // id записи.
+    virtual std::string selectRecord(const std::string& table,
+                                     const std::vector<std::string>& columns,
+                                     RowLock lock) const = 0;
+    // Строки табличной части по порядку. id записи-владельца.
+    virtual std::string selectPartRows(const std::string& table,
+                                       const std::vector<std::string>& columns) const = 0;
+
+    // Значение параметра запроса. nullopt - NULL.
+    virtual std::optional<std::string> toText(const kernel::Value& value) const = 0;
+    // Значение колонки из результата запроса. StorageError, если текст не подходит к типу.
+    virtual kernel::Value fromText(const std::optional<std::string>& text,
+                                   ColumnKind kind) const = 0;
 };
 
 } // namespace platform::storage

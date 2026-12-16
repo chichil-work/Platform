@@ -1,10 +1,16 @@
 #include "PostgresDialect.hpp"
 
 #include "../Hash.hpp"
+#include "../Overloaded.hpp"
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/StorageError.hpp>
 
+#include <charconv>
+#include <cstddef>
+#include <cstdint>
 #include <string_view>
+#include <system_error>
+#include <variant>
 
 namespace platform::storage::postgres {
 
@@ -88,6 +94,56 @@ std::string addForeignKey(const std::string& table, const ColumnDefinition& colu
            " DEFERRABLE INITIALLY DEFERRED";
 }
 
+// "id", "title"
+std::string nameList(const std::vector<std::string>& names) {
+    std::string list;
+    for (const std::string& name : names) {
+        list += (list.empty() ? "" : ", ") + quoteName(name);
+    }
+    return list;
+}
+
+std::string parameter(std::size_t number) {
+    return "$" + std::to_string(number);
+}
+
+// "2026-12-17 10:20:30.5+00" - так PostgreSQL показывает время в поясе UTC.
+std::optional<kernel::DateTime> parseDateTime(std::string text) {
+    constexpr std::size_t kDateLength = 10;
+    constexpr std::string_view kUtc = "+00";
+    if (text.size() <= kDateLength || !text.ends_with(kUtc)) {
+        return std::nullopt;
+    }
+    text[kDateLength] = 'T';
+    text.replace(text.size() - kUtc.size(), kUtc.size(), "Z");
+    return kernel::DateTime::parse(text);
+}
+
+std::optional<std::int64_t> parseInteger(const std::string& text) {
+    std::int64_t number = 0;
+    const char* end = text.data() + text.size();
+    const auto [parsed, error] = std::from_chars(text.data(), end, number);
+    if (error != std::errc() || parsed != end) {
+        return std::nullopt;
+    }
+    return number;
+}
+
+std::optional<bool> parseBoolean(const std::string& text) {
+    if (text == "t" || text == "f") {
+        return text == "t";
+    }
+    return std::nullopt;
+}
+
+template <typename T>
+kernel::Value requireParsed(const std::optional<T>& value, const std::string& text) {
+    if (!value) {
+        throw StorageError("Не удалось прочитать значение из базы: \"" + text + "\"");
+    }
+    return *value;
+}
+
 } // namespace
 
 DatabaseEngine PostgresDialect::engine() const noexcept {
@@ -166,6 +222,83 @@ std::vector<std::string> PostgresDialect::changeColumnType(const std::string& ta
 std::vector<std::string> PostgresDialect::dropColumn(const std::string& table,
                                                      const std::string& column) const {
     return {"ALTER TABLE " + quoteName(table) + " DROP COLUMN " + quoteName(column)};
+}
+
+std::string PostgresDialect::insertRow(const std::string& table,
+                                       const std::vector<std::string>& columns) const {
+    std::string values;
+    for (std::size_t i = 1; i <= columns.size(); ++i) {
+        values += (i == 1 ? "" : ", ") + parameter(i);
+    }
+    return "INSERT INTO " + quoteName(table) + " (" + nameList(columns) + ") VALUES (" + values +
+           ")";
+}
+
+std::string PostgresDialect::updateRow(const std::string& table,
+                                       const std::vector<std::string>& columns) const {
+    std::string assignments;
+    for (std::size_t i = 0; i < columns.size(); ++i) {
+        assignments += (i == 0 ? "" : ", ") + quoteName(columns[i]) + " = " + parameter(i + 1);
+    }
+    return "UPDATE " + quoteName(table) + " SET " + assignments +
+           " WHERE \"id\" = " + parameter(columns.size() + 1);
+}
+
+std::string PostgresDialect::deleteRow(const std::string& table) const {
+    return "DELETE FROM " + quoteName(table) + " WHERE \"id\" = $1";
+}
+
+std::string PostgresDialect::selectRecord(const std::string& table,
+                                          const std::vector<std::string>& columns,
+                                          RowLock lock) const {
+    return "SELECT " + nameList(columns) + " FROM " + quoteName(table) + " WHERE \"id\" = $1" +
+           (lock == RowLock::ForUpdate ? " FOR UPDATE" : "");
+}
+
+std::string PostgresDialect::selectPartRows(const std::string& table,
+                                            const std::vector<std::string>& columns) const {
+    return "SELECT " + nameList(columns) + " FROM " + quoteName(table) +
+           " WHERE \"record_id\" = $1 ORDER BY \"line_number\", \"id\"";
+}
+
+std::optional<std::string> PostgresDialect::toText(const kernel::Value& value) const {
+    using Text = std::optional<std::string>;
+    return std::visit(detail::Overloaded{
+                          [](std::monostate) { return Text(); },
+                          [](bool flag) { return Text(flag ? "true" : "false"); },
+                          [](std::int64_t number) { return Text(std::to_string(number)); },
+                          [](const std::string& text) { return Text(text); },
+                          // Decimal, Date, DateTime, Uuid.
+                          [](const auto& other) { return Text(other.toString()); },
+                      },
+                      value);
+}
+
+kernel::Value PostgresDialect::fromText(const std::optional<std::string>& text,
+                                        ColumnKind kind) const {
+    if (!text) {
+        return {};
+    }
+    switch (kind) {
+    case ColumnKind::Boolean:
+        return requireParsed(parseBoolean(*text), *text);
+    case ColumnKind::Integer:
+        return requireParsed(parseInteger(*text), *text);
+    case ColumnKind::Decimal:
+        return requireParsed(kernel::Decimal::parse(*text), *text);
+    case ColumnKind::String:
+    case ColumnKind::Text:
+        return *text;
+    case ColumnKind::Date:
+        return requireParsed(kernel::Date::parse(*text), *text);
+    case ColumnKind::DateTime:
+        return requireParsed(parseDateTime(*text), *text);
+    case ColumnKind::Uuid:
+        return requireParsed(kernel::Uuid::parse(*text), *text);
+    case ColumnKind::Other:
+        break;
+    }
+    throw StorageError("Неизвестный тип колонки");
 }
 
 } // namespace platform::storage::postgres
