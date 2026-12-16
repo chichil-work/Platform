@@ -3,12 +3,17 @@ add_library(platform_kernel STATIC
     include/platform/kernel/DateTime.hpp
     include/platform/kernel/Decimal.hpp
     include/platform/kernel/Error.hpp
+    include/platform/kernel/FieldType.hpp
+    include/platform/kernel/RecordDescriptor.hpp
     include/platform/kernel/Uuid.hpp
+    include/platform/kernel/Value.hpp
     include/platform/kernel/Version.hpp
     src/Date.cpp
     src/DateTime.cpp
     src/DateTimeText.hpp
     src/Decimal.cpp
+    src/FieldType.cpp
+    src/RecordDescriptor.cpp
     src/Uuid.cpp
     src/Version.cpp
 )

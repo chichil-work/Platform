@@ -4,6 +4,8 @@ platform_add_test(
         DateTest.cpp
         DateTimeTest.cpp
         DecimalTest.cpp
+        FieldTypeTest.cpp
+        RecordDescriptorTest.cpp
         UuidTest.cpp
         VersionTest.cpp
     LIBS platform::kernel

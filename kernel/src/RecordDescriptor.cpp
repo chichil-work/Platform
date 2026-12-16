@@ -1,0 +1,87 @@
+#include <platform/kernel/Error.hpp>
+#include <platform/kernel/RecordDescriptor.hpp>
+
+#include <algorithm>
+#include <array>
+#include <utility>
+
+namespace platform::kernel {
+
+namespace {
+
+constexpr std::size_t kMaxNameLength = 63;
+
+// Служебные колонки, которые платформа добавляет в таблицы сама.
+constexpr std::array<std::string_view, 5> kReservedNames = {
+    "id", "version", "deleted", "record_id", "line_number",
+};
+
+constexpr bool isLowerLetter(char symbol) noexcept {
+    return symbol >= 'a' && symbol <= 'z';
+}
+
+constexpr bool isNameSymbol(char symbol) noexcept {
+    return isLowerLetter(symbol) || (symbol >= '0' && symbol <= '9') || symbol == '_';
+}
+
+} // namespace
+
+bool isValidName(std::string_view name) noexcept {
+    return !name.empty() && name.size() <= kMaxNameLength && isLowerLetter(name.front()) &&
+           std::all_of(name.begin(), name.end(), isNameSymbol);
+}
+
+FieldSet::FieldSet(std::vector<FieldDescriptor> fields) {
+    fields_.reserve(fields.size());
+    for (FieldDescriptor& field : fields) {
+        add(std::move(field));
+    }
+}
+
+void FieldSet::add(FieldDescriptor field) {
+    if (!isValidName(field.name)) {
+        throw KernelError("Неверное имя поля: \"" + field.name + "\"");
+    }
+    if (std::find(kReservedNames.begin(), kReservedNames.end(), field.name) !=
+        kReservedNames.end()) {
+        throw KernelError("Имя поля зарезервировано платформой: \"" + field.name + "\"");
+    }
+    if (find(field.name) != nullptr) {
+        throw KernelError("Поле уже есть: \"" + field.name + "\"");
+    }
+    fields_.push_back(std::move(field));
+}
+
+const std::vector<FieldDescriptor>& FieldSet::all() const noexcept {
+    return fields_;
+}
+
+std::size_t FieldSet::size() const noexcept {
+    return fields_.size();
+}
+
+std::optional<std::size_t> FieldSet::indexOf(std::string_view name) const noexcept {
+    for (std::size_t i = 0; i < fields_.size(); ++i) {
+        if (fields_[i].name == name) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+const FieldDescriptor* FieldSet::find(std::string_view name) const noexcept {
+    const std::optional<std::size_t> index = indexOf(name);
+    return index ? &fields_[*index] : nullptr;
+}
+
+const TablePartDescriptor*
+RecordDescriptor::findTablePart(std::string_view partName) const noexcept {
+    for (const TablePartDescriptor& part : tableParts) {
+        if (part.name == partName) {
+            return &part;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace platform::kernel
