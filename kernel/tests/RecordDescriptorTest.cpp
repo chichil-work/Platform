@@ -33,8 +33,8 @@ TEST(Names, AcceptsValidNames) {
 
 TEST(Names, RejectsInvalidNames) {
     const std::vector<std::string> invalid = {
-        "",       "Title",      "название",   "2line",
-        "_title", "unit price", "unit-price", std::string(64, 'a'),
+        "",           "Title",      "название",           "2line", "_title",
+        "unit price", "unit-price", std::string(64, 'a'), "a__b",  "a_b__",
     };
     for (const std::string& name : invalid) {
         EXPECT_FALSE(isValidName(name)) << name;

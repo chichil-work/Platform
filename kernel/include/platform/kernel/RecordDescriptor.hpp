@@ -10,9 +10,15 @@
 
 namespace platform::kernel {
 
-// Имя Record, поля или табличной части: ^[a-z][a-z0-9_]{0,62}$
-// 63 байта - предел длины имени в PostgreSQL.
+// Предел длины имени в PostgreSQL, в байтах.
+inline constexpr std::size_t kMaxNameLength = 63;
+
+// Имя Record, поля или табличной части: ^[a-z][a-z0-9_]{0,62}$ без двух подчёркиваний подряд.
+// Двойное подчёркивание отделяет части составных имён, см. tablePartTableName.
 bool isValidName(std::string_view name) noexcept;
+
+// Имя таблицы для строк табличной части: "trade_receipt__lines".
+std::string tablePartTableName(std::string_view record, std::string_view part);
 
 struct FieldDescriptor {
     std::string name;

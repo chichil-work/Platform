@@ -36,10 +36,12 @@ if(PLATFORM_BUILD_TESTS)
     include(PlatformTesting)
 endif()
 
-# Здесь, а не в protocol/: найденные цели нужны всем, кто линкуется с platform::protocol.
+# Здесь, а не в подкаталогах: найденные цели нужны всем, кто линкуется с нашими библиотеками.
 find_package(Protobuf REQUIRED)
+include(PlatformPqxx)
 
 add_subdirectory(kernel)
 add_subdirectory(protocol)
+add_subdirectory(storage)
 add_subdirectory(server)
 add_subdirectory(client)

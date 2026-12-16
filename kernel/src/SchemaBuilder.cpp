@@ -65,6 +65,10 @@ void appendTablePart(RecordDescriptor& record, const TablePartDescriptor& part,
     if (!isValidName(part.name)) {
         fail(module, "неверное имя табличной части " + inQuotes(place));
     }
+    if (tablePartTableName(record.name, part.name).size() > kMaxNameLength) {
+        fail(module, "слишком длинное имя: " + inQuotes(place) +
+                         ", имена Record и части вместе не длиннее 61 символа");
+    }
     if (record.module != module && !hasModulePrefix(part.name, module)) {
         fail(module, "табличная часть " + inQuotes(part.name) + " в чужом " +
                          inQuotes(record.name) + " должна начинаться с " +

@@ -8,6 +8,7 @@
 - CMake ≥ 3.22
 - GCC ≥ 11 или Clang ≥ 14
 - Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)
+- PostgreSQL: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)
 - Для тестов без доступа в интернет: пакеты `libgtest-dev libgmock-dev` (Debian/Ubuntu)
 
 ## Сборка
@@ -20,6 +21,16 @@ cmake --build --preset debug
 ```
 
 Для оптимизированной сборки замените `debug` на `release`.
+
+## PostgreSQL
+
+Серверу нужна учётная запись PostgreSQL с правом создавать базы. Один раз после установки:
+
+```bash
+sudo -u postgres createuser --createdb "$USER"
+```
+
+Базы сервер создаёт сам. Если PostgreSQL на другой машине, адрес задаёт переменная `PLATFORM_POSTGRES`, например `host=db.local user=platform`. Пароль лучше хранить в `~/.pgpass`.
 
 ## Запуск
 
@@ -36,6 +47,12 @@ cmake --build --preset debug
 ctest --preset debug
 ```
 
+Тесты хранилища работают с настоящим PostgreSQL: создают временные базы и удаляют их. Без переменной они пропускаются:
+
+```bash
+export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"
+```
+
 ## Проверка качества
 
 Пресет `asan` собирает проект с ASan и UBSan и считает предупреждения ошибками:
@@ -48,13 +65,13 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 
 ```bash
 # отформатировать
-find kernel protocol server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
 
 # только проверить
-find kernel protocol server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
 # статический анализ, после сборки debug
-find kernel protocol server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
+find kernel protocol storage server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
 При каждом push GitHub Actions собирает пресеты `debug` и `asan`, запускает тесты и проверяет формат (`.github/workflows/ci.yml`).

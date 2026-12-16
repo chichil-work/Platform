@@ -22,13 +22,25 @@ jobs:
       fail-fast: false
       matrix:
         preset: [debug, asan]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v5
 
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev
+          sudo apt-get install -y --no-install-recommends libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev libpqxx-dev pkg-config
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }} -DPLATFORM_WARNINGS_AS_ERRORS=ON -DPLATFORM_FETCH_DEPENDENCIES=OFF
@@ -37,6 +49,8 @@ jobs:
         run: cmake --build --preset ${{ matrix.preset }}
 
       - name: Test
+        env:
+          PLATFORM_TEST_POSTGRES: host=localhost user=postgres password=postgres
         run: ctest --preset ${{ matrix.preset }} --no-tests=error
 
   format:
@@ -53,5 +67,5 @@ jobs:
 
       - name: Check format
         run: |
-          find kernel protocol server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
+          find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
             | xargs -0 clang-format-18 --dry-run --Werror

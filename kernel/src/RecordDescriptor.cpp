@@ -9,8 +9,6 @@ namespace platform::kernel {
 
 namespace {
 
-constexpr std::size_t kMaxNameLength = 63;
-
 // Служебные колонки, которые платформа добавляет в таблицы сама.
 constexpr std::array<std::string_view, 9> kReservedNames = {
     "id",         "version",    "deleted",   "created_by",  "created_at",
@@ -29,7 +27,12 @@ constexpr bool isNameSymbol(char symbol) noexcept {
 
 bool isValidName(std::string_view name) noexcept {
     return !name.empty() && name.size() <= kMaxNameLength && isLowerLetter(name.front()) &&
-           std::all_of(name.begin(), name.end(), isNameSymbol);
+           std::all_of(name.begin(), name.end(), isNameSymbol) &&
+           name.find("__") == std::string_view::npos;
+}
+
+std::string tablePartTableName(std::string_view record, std::string_view part) {
+    return std::string(record) + "__" + std::string(part);
 }
 
 FieldSet::FieldSet(std::vector<FieldDescriptor> fields) {

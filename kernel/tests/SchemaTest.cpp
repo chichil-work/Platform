@@ -292,3 +292,12 @@ TEST(SchemaBuilder, FailedCallChangesNothing) {
     const auto product = schema.get("trade_product");
     EXPECT_EQ(fieldNames(product->fields), (std::vector<std::string>{"title", "price", "unit"}));
 }
+
+TEST(SchemaBuilder, LimitsTablePartTableName) {
+    SchemaBuilder builder = tradeOnly();
+    const std::string prefix = "trade_unit__";
+    const std::string longest(63 - prefix.size(), 'a');
+    EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {longest, FieldSet()}));
+    expectError([&] { builder.addTablePart("trade", "trade_unit", {longest + "a", FieldSet()}); },
+                "trade", longest + "a");
+}
