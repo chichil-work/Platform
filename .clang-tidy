@@ -5,7 +5,7 @@ Checks: >
   modernize-*,
   -modernize-use-trailing-return-type,
   readability-identifier-naming
-HeaderFilterRegex: '(core|server|client)/'
+HeaderFilterRegex: '(kernel|server|client)/'
 CheckOptions:
   readability-identifier-naming.ClassCase: CamelCase
   readability-identifier-naming.StructCase: CamelCase

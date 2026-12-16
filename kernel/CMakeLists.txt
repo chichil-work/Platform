@@ -1,0 +1,17 @@
+add_library(platform_kernel STATIC
+    include/platform/kernel/Error.hpp
+    include/platform/kernel/Uuid.hpp
+    include/platform/kernel/Version.hpp
+    src/Uuid.cpp
+    src/Version.cpp
+)
+add_library(platform::kernel ALIAS platform_kernel)
+
+target_include_directories(platform_kernel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_definitions(platform_kernel PRIVATE PLATFORM_VERSION="${PROJECT_VERSION}")
+platform_set_warnings(platform_kernel)
+platform_enable_sanitizers(platform_kernel)
+
+if(PLATFORM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

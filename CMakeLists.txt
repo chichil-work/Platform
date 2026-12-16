@@ -36,6 +36,6 @@ if(PLATFORM_BUILD_TESTS)
     include(PlatformTesting)
 endif()
 
-add_subdirectory(core)
+add_subdirectory(kernel)
 add_subdirectory(server)
 add_subdirectory(client)

@@ -53,5 +53,5 @@ jobs:
 
       - name: Check format
         run: |
-          find core server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
+          find kernel server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
             | xargs -0 clang-format-18 --dry-run --Werror

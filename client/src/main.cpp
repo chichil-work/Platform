@@ -1,8 +1,8 @@
-#include <platform/core/Version.hpp>
+#include <platform/kernel/Version.hpp>
 
 #include <iostream>
 
 int main() {
-    std::cout << "Platform client " << platform::core::version() << '\n';
+    std::cout << "Platform client " << platform::kernel::version() << '\n';
     return 0;
 }

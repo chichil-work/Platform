@@ -2,9 +2,9 @@
 
 #include <string_view>
 
-namespace platform::core {
+namespace platform::kernel {
 
 // Версия платформы в виде "major.minor.patch", задаётся в корневом CMakeLists.txt.
 std::string_view version() noexcept;
 
-} // namespace platform::core
+} // namespace platform::kernel

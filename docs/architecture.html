@@ -134,6 +134,7 @@
   <a href="#process">Процесс работы</a>
   <a href="#roadmap">Этапы</a>
   <a href="#stage-0">↳ Этап 0: подзадачи</a>
+  <a href="#stage-1">↳ Этап 1: подзадачи</a>
   <a href="#demo">Демо-конфигурация</a>
   <a href="#decisions">Журнал решений</a>
   <a href="#questions">Открытые вопросы</a>
@@ -147,10 +148,10 @@
   <h1>Платформа автоматизации бизнес-процессов</h1>
   <p>Мультиплатформенная система с толстым нативным клиентом. Данные хранятся в PostgreSQL, но работать с базой напрямую может только сервер приложений.</p>
   <div class="meta">
-    <span class="chip">Текущий этап: 0 — Фундамент</span>
+    <span class="chip">Текущий этап: 1 — Kernel</span>
     <span class="chip">Целевая ОС: Linux</span>
-    <span class="chip">Статус: этап 0 в работе, готовы подзадачи 0.1–0.3, остался CI</span>
-    <span class="chip">Обновлено: 2026-12-15</span>
+    <span class="chip">Статус: этап 1 в работе, готова подзадача 1.1</span>
+    <span class="chip">Обновлено: 2026-12-16</span>
   </div>
 </header>
 <!-- END:hero -->
@@ -177,7 +178,7 @@
     <div class="card invariant"><b>Изменили Record — изменилась таблица</b><span>При обновлении конфигурации структура таблиц в БД обновляется вслед за классами.</span></div>
     <div class="card invariant"><b>Логика на клиенте</b><span>Код работает в нативном приложении, на сервер отправляются только изменённые и утверждённые данные.</span></div>
     <div class="card invariant"><b>Только сервер ходит в БД</b><span>Клиенты и веб-страницы никогда не подключаются к PostgreSQL напрямую.</span></div>
-    <div class="card invariant"><b>Кастомизация и расширения</b><span>Проект можно настраивать и расширять под конкретного заказчика.</span></div>
+    <div class="card invariant"><b>Кастомизация и расширения</b><span>Каждое решение годами дорабатывается под своего заказчика. Обновление платформы и базовой конфигурации не должно ломать эти доработки.</span></div>
     <div class="card invariant"><b>Сначала Linux</b><span>Первыми делаются сервер и клиент для Linux. Windows и другие ОС — после.</span></div>
     <div class="card invariant"><b>Web — позже</b><span>В веб-версии код будет выполняться на сервере. Это отдельный большой этап после нативного клиента.</span></div>
   </div>
@@ -193,7 +194,7 @@
       <div class="boxes">
         <div class="box"><b>UI</b><span>Формы Record: список, элемент, табличные части</span></div>
         <div class="box shared"><b>Модули конфигурации</b><span>Record-классы и бизнес-логика (.dll / .so)</span></div>
-        <div class="box shared"><b>Ядро Record</b><span>Общая библиотека, без зависимости от БД</span></div>
+        <div class="box shared"><b>Kernel</b><span>Общая библиотека: Record, типы, changeset. Без БД</span></div>
         <div class="box"><b>Unit of Work</b><span>Набор изменений → один коммит</span></div>
         <div class="box"><b>Локальный кэш</b><span>SQLite, синхронизация по версиям</span></div>
         <div class="box"><b>Загрузчик модулей</b><span>Автообновление под версию сервера</span></div>
@@ -208,7 +209,7 @@
         <div class="box"><b>Commit-сервис</b><span>Валидация → проверка версий → транзакция</span></div>
         <div class="box"><b>Sync-сервис</b><span>Журнал изменений, рассылка Notify</span></div>
         <div class="box shared"><b>Модули конфигурации</b><span>Те же, что у клиента: повторная проверка</span></div>
-        <div class="box shared"><b>Ядро Record</b><span>Та же общая библиотека</span></div>
+        <div class="box shared"><b>Kernel</b><span>Та же общая библиотека</span></div>
         <div class="box"><b>Движок миграций</b><span>Версии схемы, явные шаги миграции</span></div>
         <div class="box"><b>Репозиторий модулей</b><span>Сборки по версиям и ОС</span></div>
         <div class="box"><b>Адаптер БД</b><span>Пул libpqxx, только параметризованный SQL</span></div>
@@ -238,7 +239,7 @@
     <li>на клиенте и сервере — сериализация и формат changeset;</li>
     <li>на клиенте — базовые формы.</li>
   </ul>
-  <h3>Ядро без базы данных</h3>
+  <h3>Kernel без базы данных</h3>
   <p>В общей библиотеке нет <code>pqxx</code>. Сохранение и загрузка идут через интерфейс хранилища, у которого две реализации:</p>
   <table>
     <tr><th>Сторона</th><th>Реализация хранилища</th></tr>
@@ -297,6 +298,22 @@
     <li>Одни и те же модули загружаются и на клиенте, и на сервере.</li>
     <li>Модули собираются под каждую ОС в CI и хранятся в репозитории модулей на сервере.</li>
   </ul>
+  <h3>Доработки под заказчика (D-020)</h3>
+  <table>
+    <tr><th>Слой</th><th>Что в нём</th><th>Кто меняет</th></tr>
+    <tr><td>Платформа</td><td>Kernel, сервер, клиент</td><td>Команда платформы, одна версия для всех</td></tr>
+    <tr><td>Базовая конфигурация</td><td>Общие Record, логика и формы, например торговля</td><td>Команда конфигурации, одна версия для всех</td></tr>
+    <tr><td>Модуль заказчика</td><td>Только отличия этого заказчика</td><td>Разработчик проекта, отдельный репозиторий на заказчика</td></tr>
+  </table>
+  <ul>
+    <li>Зависимости идут только сверху вниз по таблице: модуль заказчика знает о базовой конфигурации, она о нём — нет.</li>
+    <li>Код базовой конфигурации под заказчика не копируется и не правится. Поведение меняется через события и точки расширения.</li>
+    <li>Поле заказчика в чужом Record — колонка той же таблицы с префиксом модуля, например <code>acme_discount</code>. Имена разных модулей не пересекаются.</li>
+    <li>У каждого модуля свои миграции. Шаг меняет только таблицы и колонки своего модуля и указывает, какой шаг базового модуля ему нужен.</li>
+    <li>Сверка схемы учитывает поля всех установленных модулей.</li>
+    <li>Для каждого заказчика хранится манифест поставки: точные версии платформы и всех модулей.</li>
+    <li>Удаление или переименование в базовой конфигурации сначала объявляется устаревшим и действует не раньше следующей версии.</li>
+  </ul>
   <h3>Ограничения C++-плагинов</h3>
   <ul>
     <li>Точка входа — C-функция (<code>extern "C"</code>), чтобы не зависеть от искажения имён.</li>
@@ -317,12 +334,22 @@
   </ol>
   <h3>Правила миграций</h3>
   <ul>
-    <li>В БД хранится таблица версий схемы.</li>
-    <li>Автоматически применяются только безопасные изменения: новые таблицы и колонки, расширение типа.</li>
-    <li>Переименование, смена типа и удаление — только явными шагами миграции в модуле, с преобразованием данных.</li>
-    <li>Колонки не удаляются сразу: сначала помечаются устаревшими, удаляются в следующей версии.</li>
-    <li>Поля идентифицируются стабильным ключом, а не только именем: тогда переименование не теряет данные.</li>
+    <li>Миграции инкрементальные: каждый шаг описывает переход от предыдущего состояния к следующему. Шаги нумеруются и выполняются по порядку.</li>
+    <li>Любое изменение таблиц, включая новую колонку, — это шаг. Скрытых автоматических изменений схемы нет (D-019).</li>
+    <li>Выпущенный шаг не меняется. Ошибка исправляется новым шагом.</li>
+    <li>Журнал в БД хранит выполненные шаги: модуль, номер, контрольная сумма, время. Сервер выполняет только недостающие.</li>
+    <li>После миграции сервер сверяет таблицы с описанием Record. При расхождении он не начинает работу и сообщает, что именно не совпало.</li>
+    <li>Колонки не удаляются сразу: сначала помечаются устаревшими, удаляются шагом в следующей версии.</li>
   </ul>
+  <h3>Где лежат шаги</h3>
+  <table>
+    <tr><th>Место</th><th>Что там</th></tr>
+    <tr><td><code>modules/&lt;модуль&gt;/server/migrations/</code></td><td>Шаги для таблиц этого модуля. У каждого модуля и расширения своя нумерация. На клиент не попадают</td></tr>
+    <tr><td><code>modules/&lt;модуль&gt;/shared/</code></td><td>Record-классы: целевое состояние таблиц. Собираются и в клиент, и в сервер</td></tr>
+    <tr><td><code>server/migrations/</code></td><td>Шаги для служебных таблиц платформы: пользователи, права, журнал изменений</td></tr>
+    <tr><td><code>server/src/</code></td><td>Движок миграций: читает журнал, выполняет недостающие шаги, сверяет результат</td></tr>
+  </table>
+  <p>В Kernel миграций нет: он знает только описание Record и не зависит от БД.</p>
 </section>
 <!-- END:migrations -->
 
@@ -349,13 +376,13 @@
     <tr><td><code>Cross/LinkDB/include/InfoBase.hpp</code></td><td>Пароль к БД зашит в коде</td><td>Вынести в конфигурацию сервера</td></tr>
     <tr><td><code>Record::Create</code></td><td>id = <code>++count</code> от <code>MAX(id)</code>: у двух клиентов совпадут id</td><td>UUID v7 или диапазоны id от сервера</td></tr>
     <tr><td><code>InfoBase::generateDropQueries</code></td><td>Переименование поля превращается в удаление колонки с данными</td><td>Явные миграции, без автоудаления</td></tr>
-    <tr><td><code>Record</code> / <code>BaseObject</code></td><td>Ядро Record жёстко зависит от <code>pqxx</code></td><td>Хранилище за интерфейсом</td></tr>
+    <tr><td><code>Record</code> / <code>BaseObject</code></td><td>Код Record жёстко зависит от <code>pqxx</code></td><td>Хранилище за интерфейсом</td></tr>
     <tr><td><code>v0.001/VIP_Horse_Client</code></td><td>Клиент отправляет фрагменты SQL (<code>SELECT/FROM/WHERE</code>)</td><td>Команды на уровне объектов</td></tr>
   </table>
   <h3>Что переиспользуется</h3>
   <ul>
     <li><code>Cross/Server</code> (Boost.Asio) — основа транспортного слоя.</li>
-    <li><code>Cross/LinkDB</code> (поля, типы, табличные части, транзакции, синхронизация схемы) — основа ядра Record и движка миграций.</li>
+    <li><code>Cross/LinkDB</code> (поля, типы, табличные части, транзакции, синхронизация схемы) — основа Kernel и движка миграций.</li>
     <li><code>Vendor/libpqxx</code> — адаптер PostgreSQL.</li>
   </ul>
 </section>
@@ -372,17 +399,18 @@
     <tr><td>Функции, методы, переменные</td><td>camelCase</td><td><code>loadFromStorage()</code></td></tr>
     <tr><td>Приватные поля</td><td>camelCase с суффиксом <code>_</code></td><td><code>fields_</code></td></tr>
     <tr><td>Константы</td><td>префикс <code>k</code> + PascalCase</td><td><code>kDefaultPort</code></td></tr>
-    <tr><td>Пространства имён</td><td>lower_case, корень <code>platform</code></td><td><code>platform::core</code></td></tr>
+    <tr><td>Пространства имён</td><td>lower_case, корень <code>platform</code></td><td><code>platform::kernel</code></td></tr>
     <tr><td>Макросы</td><td>UPPER_CASE с префиксом <code>PLATFORM_</code></td><td><code>PLATFORM_VERSION</code></td></tr>
     <tr><td>Файлы</td><td>по имени класса</td><td><code>Version.hpp</code>, <code>Version.cpp</code></td></tr>
-    <tr><td>Цели CMake</td><td><code>platform_&lt;модуль&gt;</code> и алиас <code>platform::&lt;модуль&gt;</code></td><td><code>platform::core</code></td></tr>
+    <tr><td>Цели CMake</td><td><code>platform_&lt;модуль&gt;</code> и алиас <code>platform::&lt;модуль&gt;</code></td><td><code>platform::kernel</code></td></tr>
     <tr><td>Форматирование</td><td>4 пробела, строка до 100 символов, UTF-8, LF</td><td></td></tr>
     <tr><td>CMake</td><td>только <code>target_*</code>, без <code>include_directories</code> и <code>file(GLOB)</code></td><td></td></tr>
   </table>
   <h3>Структура монорепозитория</h3>
   <table>
     <tr><th>Каталог</th><th>Назначение</th><th>Появляется</th></tr>
-    <tr><td><code>core/</code></td><td>Общая библиотека для клиента и сервера: публичные заголовки в <code>core/include/platform/core</code>, тесты в <code>core/tests</code>. Без БД, сети и UI</td><td>Этап 0</td></tr>
+    <tr><td><code>kernel/</code></td><td>Общая библиотека для клиента и сервера: публичные заголовки в <code>kernel/include/platform/kernel</code>, тесты в <code>kernel/tests</code>. Без БД, сети и UI</td><td>Этап 0</td></tr>
+    <tr><td><code>protocol/</code></td><td>Сериализация записей и изменений в Protobuf, зависит от Kernel</td><td>Этап 1</td></tr>
     <tr><td><code>server/</code></td><td>Сервер приложений</td><td>Этап 0</td></tr>
     <tr><td><code>client/</code></td><td>Толстый клиент; до этапа 6 — консольная заглушка</td><td>Этап 0</td></tr>
     <tr><td><code>cmake/</code></td><td>Модули CMake: тесты, предупреждения, санитайзеры</td><td>Этап 0</td></tr>
@@ -412,11 +440,11 @@
 <section id="roadmap">
   <h2>Этапы</h2>
   <div class="stages">
-    <div class="stage"><div class="num">0</div><div><h3>Фундамент</h3><p>Монорепозиторий, CMake с пресетами, тесты, строгие предупреждения и санитайзеры, стиль кода. CI на GitHub Actions. <a href="#stage-0">Подзадачи →</a></p><div class="result">Результат: всё собирается и тестируется одной командой.</div></div><span class="badge b-work">в работе</span></div>
-    <div class="stage"><div class="num">1</div><div><h3>Ядро Record</h3><p>Record, Field, типы, ссылки, табличные части без зависимости от БД. Сериализация записей и changeset, отслеживание изменённых полей.</p><div class="result">Результат: один и тот же Record-класс компилируется в клиент и сервер, покрыт тестами.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">0</div><div><h3>Фундамент</h3><p>Монорепозиторий, CMake с пресетами, тесты, строгие предупреждения и санитайзеры, стиль кода. CI на GitHub Actions. <a href="#stage-0">Подзадачи →</a></p><div class="result">Результат: всё собирается и тестируется одной командой.</div></div><span class="badge b-done">завершён</span></div>
+    <div class="stage"><div class="num">1</div><div><h3>Kernel</h3><p>Общая основа клиента и сервера. Первая часть: Record, Field, типы, ссылки, табличные части без зависимости от БД. Сборка схемы из модулей, отслеживание изменений, changeset, сериализация в Protobuf. <a href="#stage-1">Подзадачи →</a></p><div class="result">Результат: один и тот же Record-класс компилируется в клиент и сервер, покрыт тестами.</div></div><span class="badge b-work">в работе</span></div>
     <div class="stage"><div class="num">2</div><div><h3>Хранилище и миграции</h3><p>Адаптер PostgreSQL с пулом, параметризованный SQL, версии строк, журнал изменений, движок миграций со схемой версий.</p><div class="result">Результат: описал Record — таблица создана; изменил Record — схема мигрировала без потери данных.</div></div><span class="badge b-idle">не начат</span></div>
     <div class="stage"><div class="num">3</div><div><h3>Сеть и протокол</h3><p>TLS, Handshake с версией конфигурации, аутентификация, права, Fetch и Commit с валидацией и оптимистичными блокировками, Notify.</p><div class="result">Результат: два клиента правят одни данные, конфликты ловятся, права работают.</div></div><span class="badge b-idle">не начат</span></div>
-    <div class="stage"><div class="num">4</div><div><h3>Ядро толстого клиента</h3><p>Транспорт, кэш SQLite, синхронизация по версиям, Unit of Work, обработка конфликтов.</p><div class="result">Результат: клиент работает в основном из кэша, по сети ходят только дельты.</div></div><span class="badge b-idle">не начат</span></div>
+    <div class="stage"><div class="num">4</div><div><h3>Основа толстого клиента</h3><p>Транспорт, кэш SQLite, синхронизация по версиям, Unit of Work, обработка конфликтов.</p><div class="result">Результат: клиент работает в основном из кэша, по сети ходят только дельты.</div></div><span class="badge b-idle">не начат</span></div>
     <div class="stage"><div class="num">5</div><div><h3>Модули и обновление</h3><p>Модель плагинов (конфигурация и расширения), репозиторий модулей, автообновление клиента, согласованное обновление.</p><div class="result">Результат: выпустил новую версию — БД обновилась, клиенты сами подтянули модули.</div></div><span class="badge b-idle">не начат</span></div>
     <div class="stage"><div class="num">6</div><div><h3>UI-фреймворк (Qt)</h3><p>Базовые формы для любого Record, переопределение форм в модулях конфигурации.</p><div class="result">Результат: новый Record сразу получает рабочие формы.</div></div><span class="badge b-idle">не начат</span></div>
     <div class="stage"><div class="num">7</div><div><h3>Бизнес-механизмы</h3><p>Документы и проведение, регистры накопления и сведений, серверные инварианты, отчёты, фоновые задания.</p><div class="result">Результат: рабочий контур — поступление, расход, остатки.</div></div><span class="badge b-idle">не начат</span></div>
@@ -433,13 +461,38 @@
   <p>Выполняются строго по порядку: все три меняют корневой <code>CMakeLists.txt</code> и <code>CMakePresets.json</code>. Qt, Boost, libpqxx на этом этапе не подключаются (D-012). Среда сборки — Linux (D-008).</p>
   <table>
     <tr><th>№</th><th>Подзадача</th><th>Результат</th><th>Решения</th><th>Промпт</th><th>Статус</th></tr>
-    <tr><td>0.1</td><td>Каркас монорепозитория и корневой CMake</td><td><code>core</code>, <code>platform_server</code>, <code>platform_client</code> печатают версию; пресеты <code>debug</code>/<code>release</code></td><td>D-008, D-011</td><td><a href="../prompts/stage-0/01-repo-skeleton.md">01-repo-skeleton.md</a></td><td><span class="badge b-done">готова</span></td></tr>
-    <tr><td>0.2</td><td>Тестовая инфраструктура</td><td>GoogleTest + CTest, функция <code>platform_add_test</code>, первые тесты <code>core</code></td><td>D-009, D-010</td><td><a href="../prompts/stage-0/02-tests.md">02-tests.md</a></td><td><span class="badge b-done">готова</span></td></tr>
+    <tr><td>0.1</td><td>Каркас монорепозитория и корневой CMake</td><td><code>kernel</code>, <code>platform_server</code>, <code>platform_client</code> печатают версию; пресеты <code>debug</code>/<code>release</code></td><td>D-008, D-011</td><td><a href="../prompts/stage-0/01-repo-skeleton.md">01-repo-skeleton.md</a></td><td><span class="badge b-done">готова</span></td></tr>
+    <tr><td>0.2</td><td>Тестовая инфраструктура</td><td>GoogleTest + CTest, функция <code>platform_add_test</code>, первые тесты <code>kernel</code></td><td>D-009, D-010</td><td><a href="../prompts/stage-0/02-tests.md">02-tests.md</a></td><td><span class="badge b-done">готова</span></td></tr>
     <tr><td>0.3</td><td>Предупреждения, санитайзеры, стиль</td><td>Пресет <code>asan</code> с <code>-Werror</code>, <code>.clang-format</code>, <code>.clang-tidy</code>, <code>.editorconfig</code></td><td>D-011</td><td><a href="../prompts/stage-0/03-quality.md">03-quality.md</a></td><td><span class="badge b-done">готова</span></td></tr>
-    <tr><td>0.4</td><td>CI: сборка и тесты на каждый коммит</td><td>GitHub Actions: debug, asan и проверка формата</td><td>D-017</td><td>без промпта</td><td><span class="badge b-work">код написан, ждёт первого запуска</span></td></tr>
+    <tr><td>0.4</td><td>CI: сборка и тесты на каждый коммит</td><td>GitHub Actions: debug, asan и проверка формата</td><td>D-017</td><td>без промпта</td><td><span class="badge b-done">готова</span></td></tr>
   </table>
 </section>
 <!-- END:stage-0 -->
+
+<!-- BEGIN:stage-1 -->
+<section id="stage-1">
+  <h2>Этап 1 · Подзадачи</h2>
+  <p>Выполняются строго по порядку: каждая опирается на типы из предыдущих.</p>
+  <table>
+    <tr><th>№</th><th>Подзадача</th><th>Результат</th><th>Решения</th><th>Промпт</th><th>Статус</th></tr>
+    <tr><td>1.1</td><td>Ошибки Kernel и Uuid v7</td><td><code>KernelError</code>, <code>Uuid</code></td><td>D-021</td><td><a href="../prompts/stage-1/01-uuid.md">01-uuid.md</a></td><td><span class="badge b-done">готова</span></td></tr>
+    <tr><td>1.2</td><td>Decimal и DateTime</td><td>Точные деньги и время в UTC</td><td>—</td><td><a href="../prompts/stage-1/02-decimal-datetime.md">02-decimal-datetime.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>1.3</td><td>Значения и описание Record</td><td><code>Value</code>, <code>FieldType</code>, <code>RecordDescriptor</code></td><td>D-002</td><td><a href="../prompts/stage-1/03-descriptors.md">03-descriptors.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>1.4</td><td>Схема из модулей</td><td><code>SchemaBuilder</code>: модуль заказчика добавляет поля в чужой Record</td><td>D-020</td><td><a href="../prompts/stage-1/04-schema.md">04-schema.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>1.5</td><td>Запись и отслеживание изменений</td><td><code>Record</code>, <code>TablePart</code>, типизированный доступ к полям</td><td>D-004</td><td><a href="../prompts/stage-1/05-record.md">05-record.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>1.6</td><td>ChangeSet</td><td>Сбор и применение изменений, конфликт версий</td><td>D-005</td><td><a href="../prompts/stage-1/06-changeset.md">06-changeset.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>1.7</td><td>Сериализация в Protobuf</td><td>Отдельная библиотека <code>protocol/</code></td><td>D-022</td><td><a href="../prompts/stage-1/07-protocol.md">07-protocol.md</a></td><td><span class="badge b-idle">не начата</span></td></tr>
+  </table>
+  <h3>Правила имён для модулей</h3>
+  <ul>
+    <li>Имя модуля — без подчёркиваний: <code>trade</code>, <code>acme</code>.</li>
+    <li>Имя Record и таблицы начинается с имени модуля: <code>trade_product</code>, <code>acme_loyalty</code>.</li>
+    <li>В своём Record поля называются свободно, в чужом — с префиксом: <code>acme_discount</code>.</li>
+    <li>Поле, добавленное в чужой Record, не может быть обязательным: у старых записей его нет.</li>
+  </ul>
+  <div class="callout info">События и точки расширения («перед записью» и другие) в этап 1 не входят. Они появятся на этапе 3 вместе с Commit, где станет ясно, когда именно их вызывать.</div>
+</section>
+<!-- END:stage-1 -->
 
 <!-- BEGIN:demo -->
 <section id="demo">
@@ -462,8 +515,8 @@
     <tr><td>D-001</td><td>2026-12-12</td><td>Толстый нативный клиент вместо тонкого. Web откладывается.</td><td>Нужна минимальная нагрузка на сеть. Первый вариант архитектуры с тонким клиентом и формами с сервера отклонён.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-002</td><td>2026-12-12</td><td>Record = класс = таблица. Изменение Record обновляет таблицу.</td><td>Требование владельца проекта.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-003</td><td>2026-12-12</td><td>PostgreSQL доступен только серверу приложений, на той же машине.</td><td>Безопасность и единая точка контроля данных.</td><td><span class="badge b-acc">принято</span></td></tr>
-    <tr><td>D-004</td><td>2026-12-12</td><td>Общая библиотека ядра Record и модули конфигурации собираются и в клиент, и в сервер.</td><td>Логика на клиенте, а сервер перепроверяет теми же классами.</td><td><span class="badge b-prop">предложено</span></td></tr>
-    <tr><td>D-005</td><td>2026-12-12</td><td>Синхронизация по версиям записей, changeset, оптимистичные блокировки, Notify.</td><td>Минимум трафика и корректная работа нескольких клиентов.</td><td><span class="badge b-prop">предложено</span></td></tr>
+    <tr><td>D-004</td><td>2026-12-12</td><td>Общая библиотека Kernel и модули конфигурации собираются и в клиент, и в сервер.</td><td>Логика на клиенте, а сервер перепроверяет теми же классами.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-005</td><td>2026-12-12</td><td>Синхронизация по версиям записей, changeset, оптимистичные блокировки, Notify.</td><td>Минимум трафика и корректная работа нескольких клиентов.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-006</td><td>2026-12-12</td><td>Без автоудаления колонок: только явные миграции, сначала пометка устаревшей.</td><td>Текущий <code>syncDatabase</code> теряет данные при переименовании.</td><td><span class="badge b-prop">предложено</span></td></tr>
     <tr><td>D-007</td><td>2026-12-12</td><td>Локальный кэш клиента на SQLite.</td><td>Встраиваемая, кроссплатформенная, без отдельного сервиса.</td><td><span class="badge b-prop">предложено</span></td></tr>
     <tr><td>D-008</td><td>2026-12-12</td><td>C++20, CMake ≥ 3.22 с <code>CMakePresets.json</code>. Основная среда сборки на этапе 0 — Linux, Windows (MSVC) добавляется позже.</td><td>Старые проекты уже на C++20 и собраны на Linux. 3.22 есть в Ubuntu 22.04 и новее.</td><td><span class="badge b-acc">принято</span></td></tr>
@@ -476,6 +529,11 @@
     <tr><td>D-015</td><td>2026-12-14</td><td>Исполнители собирают и тестируют проект на отдельной Linux-машине. WSL не используется. Сборку и проверки выполняет владелец по инструкциям архитектора.</td><td>Решение владельца.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-016</td><td>2026-12-15</td><td>Настройки редактора (<code>.vscode/</code>) не хранятся в репозитории. Сборка и тесты описаны только в CMake и <code>CMakePresets.json</code> и не зависят от редактора.</td><td>Решение владельца: проект задуман кроссплатформенным, VS Code уместен не везде.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-017</td><td>2026-12-15</td><td><code>Platform</code> — отдельный репозиторий на GitHub, CI на GitHub Actions: при каждом push собираются пресеты <code>debug</code> и <code>asan</code>, запускаются тесты, проверяется формат.</td><td>Решение владельца. Образ <code>ubuntu-24.04</code> совпадает со средой сборки.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-018</td><td>2026-12-16</td><td>Ядро платформы называется Kernel: каталог <code>kernel/</code>, цель <code>platform::kernel</code>, пространство имён <code>platform::kernel</code>. Record — лишь один из его элементов.</td><td>Решение владельца. Прежнее название «Ядро Record» было неточным.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-019</td><td>2026-12-16</td><td>Миграции инкрементальные: пронумерованные неизменяемые шаги в серверной части модуля, журнал в БД, сверка схемы с Record после выполнения. Автоматических изменений схемы нет. Уточняет D-006.</td><td>Инкрементальность — требование владельца. Смешивать автоматические изменения с шагами опасно: порядок становится непредсказуемым.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-020</td><td>2026-12-16</td><td>Три слоя: платформа, базовая конфигурация, модуль заказчика. Доработки живут только в модуле заказчика, база не копируется. Kernel собирает полное описание Record во время работы из всех установленных модулей.</td><td>Требование владельца: решения постоянно дорабатываются под заказчиков. Отдельная копия базы на заказчика сделала бы общие обновления слишком дорогими.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-021</td><td>2026-12-16</td><td>id записей и строк — UUID v7, создаётся на клиенте.</td><td>Не нужен запрос к серверу, id разных клиентов не совпадают и упорядочены по времени, что хорошо для индексов.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-022</td><td>2026-12-16</td><td>Формат передачи — Protobuf с универсальными сообщениями «поле → значение». Живёт в отдельной библиотеке <code>protocol/</code>, Kernel от него не зависит.</td><td>Компактно, совместимость версий из коробки. Новый Record не требует правки схемы протокола.</td><td><span class="badge b-acc">принято</span></td></tr>
   </table>
 </section>
 <!-- END:decisions -->
@@ -485,8 +543,6 @@
   <h2>Открытые вопросы</h2>
   <table>
     <tr><th>Вопрос</th><th>Варианты</th><th>Нужно решить к</th></tr>
-    <tr><td>Формат сериализации протокола и changeset</td><td>Protobuf · FlatBuffers · свой бинарный протокол из v0.001</td><td>Этап 1</td></tr>
-    <tr><td>Генерация id на клиенте</td><td>UUID v7 · диапазоны id, которые выдаёт сервер</td><td>Этап 1</td></tr>
     <tr><td>Язык бизнес-логики модулей</td><td>C++-плагины · Lua · смешанный вариант</td><td>Этап 5</td></tr>
     <tr><td>UI-фреймворк</td><td>Qt Widgets · Qt Quick (QML); лицензия LGPL</td><td>Этап 6</td></tr>
     <tr><td>ABI плагинов</td><td>C-интерфейс · единый компилятор и стандартная библиотека для всего</td><td>Этап 5</td></tr>
@@ -507,6 +563,11 @@
     <tr><td>2026-12-14</td><td>Процесс уточнён: архитектор не собирает и не запускает код, а даёт владельцу инструкции с командами.</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-014: сервер и клиент сначала делаются для Linux. Добавлен отложенный этап «Windows», уточнён открытый вопрос о среде сборки (WSL или Linux-машина).</td></tr>
     <tr><td>2026-12-14</td><td>Принято D-015: среда сборки — отдельная Linux-машина.</td></tr>
+    <tr><td>2026-12-16</td><td>Подзадача 1.1 готова: владелец проверил сборку и тесты в asan и release.</td></tr>
+    <tr><td>2026-12-16</td><td>Принято D-005. Подзадача 1.1: код написал архитектор, сборка ещё не проверена.</td></tr>
+    <tr><td>2026-12-16</td><td>Приняты D-004, D-019–D-022. Этап 1 (Kernel) разбит на семь подзадач с промптами, добавлены правила имён для модулей.</td></tr>
+    <tr><td>2026-12-16</td><td>Уточнено требование о кастомизации. Предложено D-020: слои и модуль заказчика.</td></tr>
+    <tr><td>2026-12-16</td><td>Этап 0 завершён: CI на GitHub прошёл. Принято D-018: ядро называется Kernel, <code>core</code> переименован в коде. Предложено D-019: инкрементальные миграции.</td></tr>
     <tr><td>2026-12-15</td><td>Владелец принял решения D-008–D-012.</td></tr>
     <tr><td>2026-12-15</td><td>Принято D-017: CI на GitHub Actions. Workflow для 0.4 написал архитектор, первого запуска ещё не было.</td></tr>
     <tr><td>2026-12-15</td><td>Подзадача 0.3 готова: владелец проверил пресеты asan, debug и release, остановку сборки на предупреждении, clang-format и clang-tidy 18.1.3.</td></tr>
