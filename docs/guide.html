@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform — инструкции</title>
+<style>
+  :root {
+    --bg: #f7f7f5; --surface: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #e2e1dc;
+    --accent: #2f5bd3; --accent-soft: #e8eefc;
+    --client: #e9f4ec; --client-line: #7fb48e;
+    --shared: #fdf3e1; --shared-line: #d9a64a;
+    --server: #eaf0fb; --server-line: #7b98d6;
+    --db: #f0ebf8; --db-line: #9b82c9;
+    --ok: #2e7d4f; --ok-soft: #e3f3e8; --warn: #9a6a00; --warn-soft: #fbf0d6;
+    --bad: #b23a3a; --bad-soft: #fbe5e5; --idle: #6b6b66; --idle-soft: #eeeeea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --surface: #1f1f1d; --text: #ecebe6; --muted: #a09f98; --line: #34332f;
+      --accent: #8aa8ff; --accent-soft: #232c45;
+      --client: #1b2a20; --client-line: #4f8a62;
+      --shared: #2e2618; --shared-line: #a8823a;
+      --server: #1b2335; --server-line: #5672b0;
+      --db: #261f33; --db-line: #7a64a6;
+      --ok: #6cc391; --ok-soft: #1d3326; --warn: #e2b44f; --warn-soft: #362c14;
+      --bad: #ef8a8a; --bad-soft: #3a1f1f; --idle: #a09f98; --idle-soft: #2a2a27;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  .layout { display: grid; grid-template-columns: 240px 1fr; max-width: 1240px; margin: 0 auto; }
+  nav {
+    position: sticky; top: 0; align-self: start; height: 100vh; overflow-y: auto;
+    padding: 32px 20px; border-right: 1px solid var(--line);
+  }
+  nav .brand { font-weight: 700; font-size: 17px; margin-bottom: 4px; }
+  nav .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
+  nav a { display: block; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 6px; font-size: 14px; }
+  nav a:hover { color: var(--text); background: var(--accent-soft); }
+  main { padding: 40px 48px 80px; min-width: 0; }
+  header.hero { margin-bottom: 36px; }
+  header.hero h1 { font-size: 32px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
+  header.hero p { color: var(--muted); margin: 0; max-width: 760px; }
+  .meta { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--muted); }
+  section { margin-top: 48px; }
+  h2 { font-size: 22px; margin: 0 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  h3 { font-size: 16px; margin: 24px 0 8px; }
+  p, li { max-width: 820px; }
+  code { font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 0.9em; background: var(--idle-soft); padding: 1px 5px; border-radius: 4px; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+  .invariant { border-left: 4px solid var(--accent); }
+  .invariant b { display: block; margin-bottom: 2px; }
+  .invariant span { color: var(--muted); font-size: 14px; }
+  .callout { border-radius: 10px; padding: 14px 18px; margin: 16px 0; border: 1px solid; }
+  .callout.warn { background: var(--warn-soft); border-color: var(--warn); }
+  .callout.info { background: var(--accent-soft); border-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; font-size: 14px; }
+  th, td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--bg); }
+  tr:last-child td { border-bottom: none; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap; }
+  .b-idle { color: var(--idle); background: var(--idle-soft); }
+  .b-work { color: var(--warn); background: var(--warn-soft); }
+  .b-done { color: var(--ok); background: var(--ok-soft); }
+  .b-acc  { color: var(--ok); background: var(--ok-soft); }
+  .b-prop { color: var(--warn); background: var(--warn-soft); }
+  .b-bad  { color: var(--bad); background: var(--bad-soft); }
+  .cmd { position: relative; margin: 10px 0 14px; }
+  .cmd pre { margin: 0; padding: 12px 110px 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+  .cmd pre code { background: none; padding: 0; font-size: 13px; line-height: 1.55; }
+  .cmd button { position: absolute; top: 7px; right: 7px; font: inherit; font-size: 12px; padding: 3px 10px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+  .cmd button:hover, .cmd button:focus-visible { color: var(--text); border-color: var(--accent); }
+  main a { color: var(--accent); }
+  nav .other { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; border-radius: 0; }
+  footer { margin-top: 56px; color: var(--muted); font-size: 13px; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    nav { position: static; height: auto; border-right: none; border-bottom: 1px solid var(--line); }
+    main { padding: 28px 20px 60px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+
+<nav>
+  <div class="brand">Platform</div>
+  <div class="sub">Инструкции</div>
+  <a href="#setup">Подготовка машины</a>
+  <a href="#build">Сборка и тесты</a>
+  <a href="#run">Запуск сервера</a>
+  <a href="#commit">Перед коммитом</a>
+  <a href="#browse-db">Посмотреть таблицы и записи</a>
+  <a href="#troubles">Если что-то не так</a>
+  <a class="other" href="architecture.html">Архитектура и план</a>
+</nav>
+
+<main>
+
+<header class="hero">
+  <h1>Инструкции</h1>
+  <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-16</span></div>
+</header>
+
+<!-- BEGIN:setup -->
+<section id="setup">
+  <h2>Подготовка машины</h2>
+  <p>Один раз на новой машине, Ubuntu 24.04.</p>
+  <h3>1. Пакеты</h3>
+  <pre>sudo apt install build-essential cmake git pkg-config clang-format clang-tidy \
+  libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
+  postgresql libpqxx-dev</pre>
+  <h3>2. Право создавать базы</h3>
+  <p>Базы создаёт сам сервер платформы, но разрешение на это даёт администратор PostgreSQL:</p>
+  <pre>sudo -u postgres createuser --createdb "$USER"</pre>
+  <p>Если такая учётная запись уже есть, добавьте ей право:</p>
+  <pre>sudo -u postgres psql -c "ALTER ROLE \"$USER\" CREATEDB"</pre>
+  <h3>3. Адрес PostgreSQL для тестов</h3>
+  <p>Без этой переменной тесты хранилища пропускаются. Чтобы не задавать её в каждом терминале, запишите её в <code>~/.bashrc</code> и откройте терминал заново:</p>
+  <pre>echo 'export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"' &gt;&gt; ~/.bashrc</pre>
+</section>
+<!-- END:setup -->
+
+<!-- BEGIN:build -->
+<section id="build">
+  <h2>Сборка и тесты</h2>
+  <p>Основная проверка: <code>asan</code> ищет ошибки памяти и считает предупреждения ошибками.</p>
+  <pre>cmake --preset asan &amp;&amp; cmake --build --preset asan &amp;&amp; ctest --preset asan</pre>
+  <p>Оптимизированная сборка:</p>
+  <pre>cmake --preset release &amp;&amp; cmake --build --preset release &amp;&amp; ctest --preset release</pre>
+  <p>Отладочная, для работы в редакторе:</p>
+  <pre>cmake --preset debug &amp;&amp; cmake --build --preset debug &amp;&amp; ctest --preset debug</pre>
+  <p>Если тесты хранилища помечены <code>Skipped</code>, не задана переменная <code>PLATFORM_TEST_POSTGRES</code>, см. <a href="#setup">подготовку</a>.</p>
+</section>
+<!-- END:build -->
+
+<!-- BEGIN:run -->
+<section id="run">
+  <h2>Запуск сервера</h2>
+  <pre>./build/release/bin/platform_server</pre>
+  <p>Сейчас сервер печатает свою версию и версию PostgreSQL и завершается. По умолчанию он подключается к PostgreSQL на этой же машине. Другой адрес:</p>
+  <pre>PLATFORM_POSTGRES="host=db.local user=platform" ./build/release/bin/platform_server</pre>
+  <p>Пароль храните в <code>~/.pgpass</code>, а не в команде: она остаётся в истории терминала.</p>
+</section>
+<!-- END:run -->
+
+<!-- BEGIN:commit -->
+<section id="commit">
+  <h2>Перед коммитом</h2>
+  <p>Отформатировать код и посмотреть, что изменилось:</p>
+  <pre>find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+git status --short</pre>
+  <p>В <code>git status</code>: <code>M</code> — файл изменён, <code>??</code> — новый файл, git его ещё не отслеживает.</p>
+  <p>Закоммитить и отправить:</p>
+  <pre>git add -A
+git commit -m "Что сделано"
+git push or dev</pre>
+  <p>После push проверьте на GitHub, во вкладке Actions, что CI зелёный.</p>
+</section>
+<!-- END:commit -->
+
+<!-- BEGIN:browse-db -->
+<section id="browse-db">
+  <h2>Посмотреть таблицы и записи</h2>
+  <p>Тесты удаляют за собой базы. С переменной <code>PLATFORM_TEST_KEEP_DATABASES</code> база остаётся, и её можно открыть в <code>psql</code>.</p>
+  <h3>1. Создать базу и оставить её</h3>
+  <p>Этот тест создаёт все таблицы тестовой схемы и по одной записи в трёх из них:</p>
+  <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
+  --gtest_filter=DatabaseTest.DatabaseProtectsReferences</pre>
+  <h3>2. Запомнить имя базы</h3>
+  <p>Команда находит последнюю оставленную базу. Следующие шаги выполняйте в том же терминале.</p>
+  <pre>DB=$(psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'platform_test_%' ORDER BY datname DESC LIMIT 1")
+echo "$DB"</pre>
+  <h3>3. Таблицы</h3>
+  <pre>psql -d "$DB" -c '\dt'                       # список таблиц
+psql -d "$DB" -c '\d trade_product'          # колонки, индексы, внешние ключи
+psql -d "$DB" -c '\d trade_receipt__lines'   # табличная часть</pre>
+  <p>Сначала идут служебные колонки, потом поля модуля, в конце поля модулей заказчика (<code>acme_discount</code>).</p>
+  <h3>4. Записи</h3>
+  <pre>psql -d "$DB" -x -c 'SELECT * FROM platform_user'
+psql -d "$DB" -x -c 'SELECT * FROM trade_unit'
+psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
+  <p>Товар вместе с единицей и автором:</p>
+  <pre>psql -d "$DB" -c 'SELECT p.title, u.title AS unit, a.name AS created_by, p.created_at
+  FROM trade_product p
+  JOIN trade_unit u ON u.id = p.unit
+  JOIN platform_user a ON a.id = p.created_by'</pre>
+  <p>Защита ссылок: PostgreSQL откажется удалить единицу, которая указана в товаре.</p>
+  <pre>psql -d "$DB" -c 'DELETE FROM trade_unit'</pre>
+  <h3>5. Удалить базу</h3>
+  <pre>dropdb "$DB"</pre>
+  <p>Удалить все оставленные тестами базы сразу:</p>
+  <pre>psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'platform_test_%'" | xargs -r -n1 dropdb</pre>
+  <h3>Работа внутри psql</h3>
+  <p>Войти в базу можно командой <code>psql -d "$DB"</code>. Внутри: <code>\dt</code> — таблицы, <code>\d имя</code> — устройство таблицы, <code>\x</code> — показывать записи столбиком, <code>\l</code> — список баз, <code>\q</code> — выход. Запросы SQL заканчиваются точкой с запятой.</p>
+</section>
+<!-- END:browse-db -->
+
+<!-- BEGIN:troubles -->
+<section id="troubles">
+  <h2>Если что-то не так</h2>
+  <table>
+    <tr><th>Что видно</th><th>Причина</th><th>Что делать</th></tr>
+    <tr><td><code>role "..." does not exist</code></td><td>Нет учётной записи в PostgreSQL</td><td>Создать её, см. <a href="#setup">подготовку</a>, шаг 2</td></tr>
+    <tr><td><code>permission denied to create database</code></td><td>У учётной записи нет права создавать базы</td><td>Команда <code>ALTER ROLE</code> там же</td></tr>
+    <tr><td><code>connection to server on socket ... failed</code></td><td>PostgreSQL не запущен</td><td><code>sudo systemctl start postgresql</code></td></tr>
+    <tr><td><code>PLATFORM_PQXX_HEADERS_MATCH_LIBRARY - Failed</code></td><td>Особенность пакета libpqxx в Ubuntu 24.04</td><td>Ничего, это не ошибка: включается режим совместимости</td></tr>
+    <tr><td>Сборка ведёт себя странно после больших изменений</td><td>Устарел каталог сборки</td><td><code>rm -rf build</code> и собрать заново</td></tr>
+  </table>
+</section>
+<!-- END:troubles -->
+
+<footer>Страница пополняется по ходу проекта. Источник: <code>Platform/docs/guide.html</code></footer>
+</main>
+</div>
+
+<script>
+  // Кнопка «Копировать» у каждого блока команд. execCommand работает и для файла, открытого с диска.
+  document.querySelectorAll("main pre").forEach(function (pre) {
+    var code = document.createElement("code");
+    code.textContent = pre.textContent;
+    pre.textContent = "";
+    pre.appendChild(code);
+
+    var box = document.createElement("div");
+    box.className = "cmd";
+    pre.replaceWith(box);
+    box.appendChild(pre);
+
+    var button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Копировать";
+    box.appendChild(button);
+    button.addEventListener("click", function () {
+      var selection = window.getSelection();
+      selection.selectAllChildren(code);
+      var copied = document.execCommand("copy");
+      if (copied) { selection.removeAllRanges(); }
+      button.textContent = copied ? "Скопировано" : "Нажмите Ctrl+C";
+      setTimeout(function () { button.textContent = "Копировать"; }, 1500);
+    });
+  });
+</script>
+</body>
+</html>

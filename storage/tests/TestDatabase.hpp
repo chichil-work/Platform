@@ -41,6 +41,7 @@ private:
 };
 
 // Новая база, которая удаляется вместе с объектом. Подключения к ней нужно закрыть раньше.
+// С переменной PLATFORM_TEST_KEEP_DATABASES остаётся, чтобы посмотреть её в psql.
 class TemporaryDatabase {
 public:
     explicit TemporaryDatabase(std::unique_ptr<DatabaseServer> server)
@@ -50,6 +51,10 @@ public:
     TemporaryDatabase(const TemporaryDatabase&) = delete;
     TemporaryDatabase& operator=(const TemporaryDatabase&) = delete;
     ~TemporaryDatabase() {
+        if (std::getenv("PLATFORM_TEST_KEEP_DATABASES") != nullptr) {
+            std::cout << "База оставлена: " << name_ << '\n';
+            return;
+        }
         try {
             server_->dropDatabase(name_);
         } catch (const std::exception& error) {

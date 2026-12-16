@@ -21,6 +21,7 @@ using platform::storage::test::TemporaryDatabase;
 namespace {
 
 const std::string kAdministrator = "'00000000-0000-8000-8000-000000000001'";
+const std::string kSystem = "'00000000-0000-8000-8000-000000000003'";
 
 // Служебные колонки и их значения для INSERT.
 const std::string kServiceColumns =
@@ -30,9 +31,11 @@ std::string serviceValues(const std::string& id, const std::string& user) {
     return id + ", 1, false, " + user + ", now(), " + user + ", now()";
 }
 
-std::string insertAdministrator() {
+// Встроенных пользователей создаёт Система, она же - автор собственной записи.
+std::string insertUsers() {
     return "INSERT INTO platform_user (" + kServiceColumns + ", name) VALUES (" +
-           serviceValues(kAdministrator, kAdministrator) + ", 'Администратор')";
+           serviceValues(kSystem, kSystem) + ", 'Система'), (" +
+           serviceValues(kAdministrator, kSystem) + ", 'Администратор')";
 }
 
 } // namespace
@@ -110,7 +113,7 @@ TEST_F(DatabaseTest, DatabaseProtectsReferences) {
 
     // Автора нет в platform_user.
     EXPECT_THROW(connection->execute({insertUnit}), StorageError);
-    connection->execute({insertAdministrator()});
+    connection->execute({insertUsers()});
     // Единицы нет.
     EXPECT_THROW(connection->execute({insertProduct}), StorageError);
     // В одной транзакции порядок не важен.
@@ -127,7 +130,7 @@ TEST_F(DatabaseTest, DeletingRecordDeletesItsLines) {
     const std::string receipt = "'0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a03'";
     const std::string line = "'0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a04'";
     connection->execute({
-        insertAdministrator(),
+        insertUsers(),
         "INSERT INTO trade_receipt (" + kServiceColumns + ") VALUES (" +
             serviceValues(receipt, kAdministrator) + ")",
         "INSERT INTO trade_receipt__lines (id, record_id, line_number) VALUES (" + line + ", " +

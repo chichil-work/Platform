@@ -2,6 +2,8 @@
 
 Платформа автоматизации бизнес-процессов: сервер приложений и толстый нативный клиент на C++, данные хранятся в PostgreSQL.
 
+Пошаговые инструкции: `docs/guide.html`. Архитектура и план: `docs/architecture.html`.
+
 ## Требования
 
 - Linux
@@ -52,6 +54,8 @@ ctest --preset debug
 ```bash
 export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"
 ```
+
+Чтобы посмотреть на базу после теста, задайте `PLATFORM_TEST_KEEP_DATABASES=1`: тест напечатает её имя и не удалит её. Потом удалите сами: `dropdb <имя>`.
 
 ## Проверка качества
 
