@@ -3,6 +3,7 @@ platform_add_test(
     SOURCES
         CommandLineTest.cpp
         InfobaseManagerTest.cpp
+        InstalledModulesTest.cpp
     LIBS
         platform::server_core
 )

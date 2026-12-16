@@ -173,7 +173,8 @@
   <pre>psql -d platform_catalog -c 'SELECT * FROM catalog_infobase'
 psql -d infobase_demo -c '\dt'
 psql -d infobase_demo -c 'SELECT * FROM platform__migration'</pre>
-  <p>Пока в новой базе есть только пустой журнал миграций <code>platform__migration</code>: таблицы пользователей и модуля <code>trade</code> появятся в подзадаче 2.6.</p>
+  <p>В новой базе есть журнал миграций <code>platform__migration</code>, пользователи <code>platform_user</code> и таблицы демо-модуля <code>trade</code>. Встроенных пользователей трое, автор каждого — Система:</p>
+  <pre>psql -d infobase_demo -c 'SELECT id, name, created_by FROM platform_user ORDER BY id'</pre>
   <h3>Начать заново</h3>
   <p>Команды удаления пока нет. Пока баз с нужными данными нет, можно удалить базу и весь список. <b>Восстановить их будет нельзя</b>, а остальные информационные базы сервер перестанет видеть.</p>
   <pre>dropdb infobase_demo
@@ -186,13 +187,23 @@ dropdb platform_catalog</pre>
 <!-- BEGIN:new-step -->
 <section id="new-step">
   <h2>Изменить Record и добавить шаг миграции</h2>
-  <p>Для разработчика модулей. Пока модулей у сервера нет, команда ответит, что новый шаг не нужен. Пригодится с подзадачи 2.6.</p>
+  <p>Для разработчика модулей. Описания Record демо-модуля — в <code>modules/trade/shared/src/TradeModule.cpp</code>, шаги миграций — в <code>modules/trade/server/src/TradeMigrations.cpp</code>.</p>
   <p>1. Измените описание Record и соберите сервер. Если забыть про миграцию, сервер не откроет базы и покажет, чего в них не хватает, например <code>нет колонки trade_product.weight</code>.</p>
   <p>2. Получите заготовку шага. Информационные базы при этом не меняются: сервер сравнивает таблицы во временной базе и потом удаляет её.</p>
   <pre>./build/release/bin/platform_server draft-migration</pre>
   <p>3. Проверьте заготовку, замените <code>change_me</code> на понятное имя шага и вставьте шаг в конец списка шагов модуля. Выпущенные шаги не меняйте.</p>
   <p>Если поле переименовано, в заготовке будут два закомментированных варианта: переименовать (данные сохранятся) или удалить и добавить (данные пропадут). Оставьте один.</p>
   <p>4. Соберите и запустите сервер: он выполнит новый шаг во всех базах.</p>
+  <h3>Попробовать, ничего не меняя насовсем</h3>
+  <p>Нужна база <code>demo</code>. Добавьте в <code>TradeModule.cpp</code> строку в поля товара, после <code>unit</code>:</p>
+  <pre>{"weight", FieldType::decimal(10, 3)},</pre>
+  <p>Соберите сервер, запустите его и получите заготовку:</p>
+  <pre>cmake --build --preset release --target platform_server
+./build/release/bin/platform_server
+./build/release/bin/platform_server draft-migration</pre>
+  <p>Сервер напишет, что база <code>demo</code> закрыта, потому что нет колонки <code>trade_product.weight</code>, и напечатает шаг с <code>AddColumn</code>. Сама база при этом не изменится. Потом верните файл и соберите сервер снова. С лишним полем не коммитьте: тест <code>InstalledModulesHaveAllMigrationSteps</code> не пройдёт.</p>
+  <pre>git restore modules/trade/shared/src/TradeModule.cpp
+cmake --build --preset release --target platform_server</pre>
 </section>
 <!-- END:new-step -->
 
@@ -200,8 +211,8 @@ dropdb platform_catalog</pre>
 <section id="commit">
   <h2>Перед коммитом</h2>
   <p>Отформатировать код, проверить формат так же, как CI, и посмотреть, что изменилось. Вторая команда не должна ничего вывести:</p>
-  <pre>find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
-find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+  <pre>find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 git status --short</pre>
   <p>В <code>git status</code>: <code>M</code> — файл изменён, <code>??</code> — новый файл, git его ещё не отслеживает.</p>
   <p>Закоммитить и отправить:</p>

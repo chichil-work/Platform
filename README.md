@@ -72,13 +72,13 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 
 ```bash
 # отформатировать
-find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
 
 # только проверить
-find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
 # статический анализ, после сборки debug
-find kernel protocol storage server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
+find kernel protocol storage modules server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
 При каждом push GitHub Actions собирает пресеты `debug` и `asan`, запускает тесты и проверяет формат (`.github/workflows/ci.yml`).

@@ -62,5 +62,5 @@ jobs:
 
       - name: Check format
         run: |
-          find kernel protocol storage server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
+          find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
             | xargs -0 clang-format-18 --dry-run --Werror
