@@ -41,6 +41,8 @@ std::string typeName(const ColumnType& type) {
         return "TIMESTAMPTZ";
     case ColumnKind::Uuid:
         return "UUID";
+    case ColumnKind::Other:
+        break;
     }
     throw StorageError("Неизвестный тип колонки");
 }

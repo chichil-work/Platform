@@ -2,6 +2,7 @@ platform_add_test(
     NAME platform_storage_tests
     SOURCES
         ApplyMigrationsTest.cpp
+        CompareTablesTest.cpp
         DatabaseServerTest.cpp
         MigrationValidationTest.cpp
         PostgresDialectTest.cpp

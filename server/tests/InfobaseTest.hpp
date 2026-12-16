@@ -2,7 +2,10 @@
 
 #include "InfobaseManager.hpp"
 #include "TestDatabase.hpp"
+#include <platform/kernel/PlatformModule.hpp>
+#include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/storage/Migration.hpp>
+#include <platform/storage/TableDefinition.hpp>
 
 #include <exception>
 #include <iostream>
@@ -18,8 +21,10 @@ protected:
     using Migrations = std::vector<storage::ModuleMigrations>;
 
     // Управление одним и тем же списком, но с разными версиями модулей.
-    InfobaseManager manager(Migrations migrations) {
-        return InfobaseManager(server(), std::move(migrations), catalog_);
+    // Без schema таблицы ни с чем не сверяются.
+    InfobaseManager manager(Migrations migrations,
+                            kernel::Schema schema = kernel::SchemaBuilder().build()) {
+        return InfobaseManager(server(), {std::move(schema), std::move(migrations)}, catalog_);
     }
 
     std::string query(const std::string& infobase, const std::string& sql) {
@@ -65,6 +70,34 @@ protected:
         storage::MigrationStep step{2, std::move(name), {}};
         step.operations.emplace_back(std::move(operation));
         migrations[0].steps.push_back(std::move(step));
+        return migrations;
+    }
+
+    // Record trade_product с такими полями и служебный модуль platform.
+    static kernel::Schema productSchema(std::vector<kernel::FieldDescriptor> fields) {
+        kernel::SchemaBuilder builder;
+        kernel::addPlatformModule(builder);
+        builder.addModule({"trade", {"platform"}});
+        builder.addRecord("trade", {"trade_product", kernel::FieldSet(std::move(fields))});
+        return std::move(builder).build();
+    }
+
+    // Шаги, создающие все таблицы такой схемы.
+    static Migrations createTablesOf(const kernel::Schema& schema) {
+        Migrations migrations;
+        for (const kernel::ModuleDescriptor& module : schema.modules()) {
+            storage::CreateTables create;
+            for (const storage::TableDefinition& table : storage::describeTables(schema)) {
+                if (kernel::hasModulePrefix(table.name, module.name)) {
+                    create.tables.push_back(table);
+                }
+            }
+            storage::MigrationStep step{1, "create_tables", {}};
+            step.operations.emplace_back(std::move(create));
+            storage::ModuleMigrations steps{module.name, {}};
+            steps.steps.push_back(std::move(step));
+            migrations.push_back(std::move(steps));
+        }
         return migrations;
     }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <platform/storage/TableDefinition.hpp>
+
 #include <optional>
 #include <string>
 #include <vector>
@@ -19,6 +21,8 @@ public:
     virtual void execute(const std::string& sql) = 0;
     virtual std::vector<Row> query(const std::string& sql) = 0;
     virtual bool tableExists(const std::string& table) = 0;
+    // Все таблицы базы, колонки в порядке создания.
+    virtual std::vector<TableDefinition> readTables() = 0;
 
     // Ждёт, пока блокировку этой базы отпустят другие, и держит её до конца транзакции.
     // Действует только между теми, кто её вызывает.

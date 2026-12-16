@@ -31,6 +31,8 @@ std::string describe(const ColumnType& type) {
         return "datetime";
     case ColumnKind::Uuid:
         return "uuid";
+    case ColumnKind::Other:
+        break;
     }
     throw StorageError("Неизвестный тип колонки");
 }

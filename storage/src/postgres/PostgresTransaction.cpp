@@ -2,6 +2,8 @@
 
 #include "../TranslateErrors.hpp"
 
+#include <cstddef>
+#include <optional>
 #include <utility>
 
 namespace platform::storage::postgres {
@@ -9,6 +11,82 @@ namespace platform::storage::postgres {
 namespace {
 
 constexpr const char* kError = "Ошибка PostgreSQL";
+
+// Одна строка на колонку. Индекс и внешний ключ учитываются, только если они из одной колонки.
+constexpr const char* kReadColumns = R"(
+SELECT c.relname, a.attname, t.typname, a.atttypmod, a.attnotnull,
+    EXISTS (SELECT 1 FROM pg_index i
+            WHERE i.indrelid = c.oid AND i.indisprimary AND i.indnatts = 1
+                AND i.indkey[0] = a.attnum),
+    EXISTS (SELECT 1 FROM pg_index i
+            WHERE i.indrelid = c.oid AND NOT i.indisprimary AND i.indnatts = 1
+                AND i.indkey[0] = a.attnum AND i.indpred IS NULL),
+    fk.target, fk.cascades
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_attribute a ON a.attrelid = c.oid
+JOIN pg_type t ON t.oid = a.atttypid
+LEFT JOIN LATERAL (
+    SELECT r.relname AS target, k.confdeltype = 'c' AS cascades
+    FROM pg_constraint k
+    JOIN pg_class r ON r.oid = k.confrelid
+    WHERE k.contype = 'f' AND k.conrelid = c.oid AND k.conkey = ARRAY[a.attnum]
+    ORDER BY k.oid
+    LIMIT 1
+) fk ON true
+WHERE c.relkind = 'r' AND n.nspname = current_schema()
+    AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY c.relname, a.attnum
+)";
+
+// modifier - atttypmod: длина строки или точность числа, -1 - не указаны.
+ColumnType parseType(const std::string& name, int modifier) {
+    constexpr int kHeaderSize = 4;
+    const int size = modifier - kHeaderSize;
+    if (name == "varchar" && size > 0) {
+        return {ColumnKind::String, 0, 0, static_cast<std::size_t>(size)};
+    }
+    if (name == "numeric" && size > 0) {
+        // Точность в старших 16 битах, дробная часть - в младших 11.
+        return {ColumnKind::Decimal, size / 65536, size % 2048};
+    }
+    if (name == "bool") {
+        return {ColumnKind::Boolean};
+    }
+    if (name == "int8") {
+        return {ColumnKind::Integer};
+    }
+    if (name == "text") {
+        return {ColumnKind::Text};
+    }
+    if (name == "date") {
+        return {ColumnKind::Date};
+    }
+    if (name == "timestamptz") {
+        return {ColumnKind::DateTime};
+    }
+    if (name == "uuid") {
+        return {ColumnKind::Uuid};
+    }
+    return {ColumnKind::Other};
+}
+
+bool isTrue(const std::optional<std::string>& value) {
+    return value == "t";
+}
+
+// Строка результата kReadColumns без имени таблицы.
+ColumnDefinition parseColumn(const Transaction::Row& row) {
+    ColumnDefinition column{row.at(1).value(),
+                            parseType(row.at(2).value(), std::stoi(row.at(3).value()))};
+    column.notNull = isTrue(row.at(4));
+    column.primaryKey = isTrue(row.at(5));
+    column.indexed = isTrue(row.at(6));
+    if (row.at(7)) {
+        column.reference = ColumnReference{*row.at(7), isTrue(row.at(8))};
+    }
+    return column;
+}
 
 } // namespace
 
@@ -42,6 +120,21 @@ bool PostgresTransaction::tableExists(const std::string& table) {
         return work_.query_value<bool>("SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = "
                                        "current_schema() AND tablename = " +
                                        work_.quote(table) + ")");
+    });
+}
+
+std::vector<TableDefinition> PostgresTransaction::readTables() {
+    const std::vector<Row> rows = query(kReadColumns);
+    return detail::translateErrors("Не удалось прочитать устройство таблиц", [&rows] {
+        std::vector<TableDefinition> tables;
+        for (const Row& row : rows) {
+            const std::string& table = row.at(0).value();
+            if (tables.empty() || tables.back().name != table) {
+                tables.push_back({table});
+            }
+            tables.back().columns.push_back(parseColumn(row));
+        }
+        return tables;
     });
 }
 

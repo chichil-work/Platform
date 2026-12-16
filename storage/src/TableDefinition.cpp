@@ -95,7 +95,7 @@ TableDefinition tablePartTable(const std::string& record, const std::string& par
 }
 
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
-    if (!schema.find(kernel::PlatformUser::kRecordName)) {
+    if (!schema.records().empty() && !schema.find(kernel::PlatformUser::kRecordName)) {
         throw StorageError("В схеме нет служебного модуля platform");
     }
     std::vector<TableDefinition> tables;

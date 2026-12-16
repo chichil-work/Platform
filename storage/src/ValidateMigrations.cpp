@@ -62,19 +62,6 @@ void requireOwnColumn(const std::string& module, const std::string& table,
     }
 }
 
-bool keepsAllValues(const ColumnType& from, const ColumnType& to) noexcept {
-    if (from.kind == ColumnKind::String) {
-        return to.kind == ColumnKind::Text ||
-               (to.kind == ColumnKind::String && to.maxLength > from.maxLength);
-    }
-    // Если целое число не поместится, СУБД сообщит об ошибке, а не округлит.
-    if (from.kind == ColumnKind::Integer) {
-        return to.kind == ColumnKind::Decimal;
-    }
-    return from.kind == ColumnKind::Decimal && to.kind == ColumnKind::Decimal && from != to &&
-           to.scale >= from.scale && to.precision - to.scale >= from.precision - from.scale;
-}
-
 void validateOperation(const std::string& module, const MigrationOperation& operation,
                        DatabaseEngine engine) {
     std::visit(Overloaded{
@@ -140,6 +127,19 @@ void validateStep(const std::string& module, const MigrationStep& step, int expe
 }
 
 } // namespace
+
+bool keepsAllValues(const ColumnType& from, const ColumnType& to) noexcept {
+    if (from.kind == ColumnKind::String) {
+        return to.kind == ColumnKind::Text ||
+               (to.kind == ColumnKind::String && to.maxLength > from.maxLength);
+    }
+    // Если целое число не поместится, СУБД сообщит об ошибке, а не округлит.
+    if (from.kind == ColumnKind::Integer) {
+        return to.kind == ColumnKind::Decimal;
+    }
+    return from.kind == ColumnKind::Decimal && to.kind == ColumnKind::Decimal && from != to &&
+           to.scale >= from.scale && to.precision - to.scale >= from.precision - from.scale;
+}
 
 void validateMigrations(const std::vector<ModuleMigrations>& modules, DatabaseEngine engine) {
     std::map<std::string, int> stepCounts;

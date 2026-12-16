@@ -1,5 +1,6 @@
 #include "CommandLine.hpp"
 #include "InfobaseManager.hpp"
+#include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/storage/DatabaseServer.hpp>
 
@@ -23,8 +24,9 @@ int main(int argc, char* argv[]) {
             std::cout << "Platform server " << platform::kernel::version() << '\n'
                       << database->version() << '\n';
         }
-        // Модулей пока нет, поэтому нет и шагов миграций.
-        platform::server::InfobaseManager manager(std::move(database), {});
+        // Модулей пока нет: ни Record, ни шагов миграций.
+        platform::server::InfobaseManager manager(std::move(database),
+                                                  {platform::kernel::SchemaBuilder().build(), {}});
         return platform::server::runCommand(arguments, manager, std::cout, std::cerr);
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

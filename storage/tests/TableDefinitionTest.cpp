@@ -93,6 +93,7 @@ TEST(TableDefinition, MapsFieldTypes) {
 TEST(TableDefinition, RequiresPlatformModule) {
     platform::kernel::SchemaBuilder builder;
     builder.addModule({"trade", {}});
+    builder.addRecord("trade", {"trade_unit", platform::kernel::FieldSet()});
     const auto schema = std::move(builder).build();
     EXPECT_THROW(describeTables(schema), StorageError);
 }

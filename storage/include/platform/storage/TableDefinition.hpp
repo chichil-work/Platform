@@ -10,7 +10,18 @@
 // Описание таблиц, не зависящее от СУБД.
 namespace platform::storage {
 
-enum class ColumnKind { Boolean, Integer, Decimal, String, Text, Date, DateTime, Uuid };
+enum class ColumnKind {
+    Boolean,
+    Integer,
+    Decimal,
+    String,
+    Text,
+    Date,
+    DateTime,
+    Uuid,
+    // Тип, которого нет в платформе. Встречается только при чтении таблиц из СУБД.
+    Other
+};
 
 struct ColumnType {
     ColumnKind kind = ColumnKind::Text;
@@ -61,7 +72,7 @@ TableDefinition tablePartTable(const std::string& record, const std::string& par
 ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
 
 // Таблицы для всех Record схемы: у каждого своя, у каждой табличной части тоже.
-// StorageError, если в схеме нет модуля platform: на его пользователей ссылаются все записи.
+// StorageError, если Record есть, а модуля platform нет: на его пользователей ссылаются все записи.
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema);
 
 } // namespace platform::storage

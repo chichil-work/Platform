@@ -17,6 +17,7 @@ constexpr const char* kHelp =
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
     "      --allow-data-loss                   разрешить удаление данных, о котором\n"
     "                                          предупредил сервер\n"
+    "  platform_server draft-migration         для разработчика модулей: черновик шага миграции\n"
     "  platform_server help                    показать эту справку\n";
 
 void printLosses(const InfobaseStatus& status, std::ostream& output) {
@@ -48,6 +49,14 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
         printLosses(status, output);
         output << "  База пока не изменена. Сделайте резервную копию и подтвердите:\n"
                << "    platform_server update-infobase " << name << ' ' << kAllowDataLoss << '\n';
+        return;
+    case InfobaseState::TablesDiffer:
+        output << name << ": закрыта, таблицы не совпадают с описанием Record, база не изменена\n";
+        for (const std::string& difference : status.differences) {
+            output << "    " << difference << '\n';
+        }
+        output << "  Нужен новый шаг миграции. Подготовить черновик:\n"
+               << "    platform_server draft-migration\n";
         return;
     case InfobaseState::Failed:
         output << name << ": закрыта, реорганизация не удалась, база не изменена\n"
@@ -87,6 +96,16 @@ int updateInfobase(const std::string& name, DataLossPolicy policy, InfobaseManag
     return status.state == InfobaseState::Ready ? 0 : 1;
 }
 
+int draftMigration(InfobaseManager& manager, std::ostream& output) {
+    const std::string draft = manager.draftMigrations();
+    if (draft.empty()) {
+        output << "Шаги миграций соответствуют описаниям Record, новый шаг не нужен\n";
+    } else {
+        output << draft;
+    }
+    return 0;
+}
+
 } // namespace
 
 int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manager,
@@ -112,6 +131,9 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         if (command == "update-infobase" && arguments.size() == 3 &&
             arguments[2] == kAllowDataLoss) {
             return updateInfobase(arguments[1], DataLossPolicy::Allow, manager, output);
+        }
+        if (command == "draft-migration" && arguments.size() == 1) {
+            return draftMigration(manager, output);
         }
         errors << "Неверная команда\n" << kHelp;
     } catch (const std::exception& error) {

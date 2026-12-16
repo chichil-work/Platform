@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+using platform::kernel::FieldType;
 using platform::server::InfobaseManager;
 using platform::server::runCommand;
 using platform::server::test::InfobaseTest;
@@ -34,7 +35,7 @@ Result run(const std::vector<std::string>& arguments, InfobaseManager manager) {
 // Для команд, которые не должны обращаться к базе.
 InfobaseManager unavailable() {
     return InfobaseManager(DatabaseServer::create(DatabaseEngine::PostgreSql, "host=/nonexistent"),
-                           {});
+                           {platform::kernel::SchemaBuilder().build(), {}});
 }
 
 bool contains(const std::string& text, const std::string& part) {
@@ -94,4 +95,24 @@ TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
         run({"update-infobase", name_, "--allow-data-loss"}, manager(dropPrice));
     EXPECT_EQ(confirmed.code, 0);
     EXPECT_TRUE(contains(confirmed.output, "Удалены данные")) << confirmed.output;
+}
+
+TEST_F(InfobaseTest, CommandsShowDifferencesAndDraft) {
+    const auto first = productSchema({{"title", FieldType::string(50)}});
+    const auto second =
+        productSchema({{"title", FieldType::string(50)}, {"note", FieldType::text()}});
+    const auto migrations = createTablesOf(first);
+    manager(migrations, first).create(name_);
+
+    const Result started = run({}, manager(migrations, second));
+    EXPECT_EQ(started.code, 0);
+    EXPECT_TRUE(contains(started.output, "нет колонки trade_product.note")) << started.output;
+    EXPECT_TRUE(contains(started.output, "platform_server draft-migration")) << started.output;
+    EXPECT_EQ(run({"update-infobase", name_}, manager(migrations, second)).code, 1);
+
+    const Result draft = run({"draft-migration"}, manager(migrations, second));
+    EXPECT_EQ(draft.code, 0);
+    EXPECT_TRUE(contains(draft.output, "AddColumn{\"trade_product\"")) << draft.output;
+    EXPECT_TRUE(contains(run({"draft-migration"}, manager(migrations, first)).output,
+                         "новый шаг не нужен"));
 }

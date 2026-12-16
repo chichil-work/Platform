@@ -1,8 +1,12 @@
 #include "InfobaseManager.hpp"
 
 #include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/kernel/Uuid.hpp>
+#include <platform/storage/CompareTables.hpp>
+#include <platform/storage/DraftMigrations.hpp>
 #include <platform/storage/StorageError.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <utility>
@@ -87,12 +91,28 @@ Infobase newInfobase(const std::string& name) {
     return infobase;
 }
 
+std::string describeFailure(const InfobaseStatus& status) {
+    if (status.state != InfobaseState::TablesDiffer) {
+        return status.error;
+    }
+    std::string text = "Таблицы не совпадают с описанием Record, нужен новый шаг миграции:";
+    for (const std::string& difference : status.differences) {
+        text += "\n    " + difference;
+    }
+    return text;
+}
+
+std::string temporaryDatabaseName() {
+    std::string id = kernel::Uuid::generateV7().toString();
+    id.erase(std::remove(id.begin(), id.end(), '-'), id.end());
+    return "platform_draft_" + id;
+}
+
 } // namespace
 
 InfobaseManager::InfobaseManager(std::unique_ptr<storage::DatabaseServer> server,
-                                 std::vector<storage::ModuleMigrations> migrations,
-                                 std::string catalogDatabase)
-    : server_(std::move(server)), migrations_(std::move(migrations)),
+                                 Configuration configuration, std::string catalogDatabase)
+    : server_(std::move(server)), configuration_(std::move(configuration)),
       catalogDatabase_(std::move(catalogDatabase)) {}
 
 std::vector<Infobase> InfobaseManager::list() {
@@ -121,7 +141,7 @@ void InfobaseManager::create(const std::string& name) {
         // В новой базе данных администратора ещё нет, терять нечего.
         const InfobaseStatus status = updateTables(infobase, DataLossPolicy::Allow);
         if (status.state != InfobaseState::Ready) {
-            throw StorageError(status.error);
+            throw StorageError(describeFailure(status));
         }
         // Имена проверены, кавычек в них нет.
         transaction->execute(
@@ -152,6 +172,25 @@ std::vector<InfobaseStatus> InfobaseManager::updateAll() {
     return statuses;
 }
 
+std::string InfobaseManager::draftMigrations() {
+    const std::string database = temporaryDatabaseName();
+    server_->createDatabase(database);
+    std::string draft;
+    try {
+        const auto connection = server_->connect(database);
+        const auto transaction = connection->begin();
+        storage::applyMigrations(*transaction, connection->dialect(), configuration_.migrations);
+        draft = storage::draftMigrations(
+            storage::compareTables(configuration_.schema, transaction->readTables()),
+            configuration_.schema, configuration_.migrations);
+    } catch (const std::exception&) {
+        server_->dropDatabase(database);
+        throw;
+    }
+    server_->dropDatabase(database);
+    return draft;
+}
+
 std::unique_ptr<storage::Connection> InfobaseManager::openCatalog() {
     if (!server_->databaseExists(catalogDatabase_)) {
         server_->createDatabase(catalogDatabase_);
@@ -168,7 +207,16 @@ InfobaseStatus InfobaseManager::updateTables(const Infobase& infobase, DataLossP
     try {
         const auto connection = server_->connect(infobase.database);
         const auto transaction = connection->begin();
-        status.report = storage::applyMigrations(*transaction, connection->dialect(), migrations_);
+        status.report = storage::applyMigrations(*transaction, connection->dialect(),
+                                                 configuration_.migrations);
+        for (const storage::TableDifference& difference :
+             storage::compareTables(configuration_.schema, transaction->readTables())) {
+            status.differences.push_back(storage::describeDifference(difference));
+        }
+        if (!status.differences.empty()) {
+            status.state = InfobaseState::TablesDiffer;
+            return status;
+        }
         if (!status.report.losses.empty() && policy == DataLossPolicy::Ask) {
             // Транзакция не зафиксирована: все изменения откатятся.
             status.state = InfobaseState::NeedsConfirmation;

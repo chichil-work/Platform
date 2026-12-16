@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Schema.hpp>
 #include <platform/storage/ApplyMigrations.hpp>
 #include <platform/storage/DatabaseServer.hpp>
 
@@ -8,6 +9,13 @@
 #include <vector>
 
 namespace platform::server {
+
+// Всё, что модули дают серверу.
+struct Configuration {
+    kernel::Schema schema;
+    // Зависимости раньше зависящих от них.
+    std::vector<storage::ModuleMigrations> migrations;
+};
 
 // Информационная база: отдельная база данных со своими пользователями и данными.
 struct Infobase {
@@ -22,6 +30,9 @@ enum class InfobaseState {
     Ready,
     // Реорганизация удалит данные и ждёт подтверждения. База не изменена.
     NeedsConfirmation,
+    // После всех шагов таблицы не совпали с описанием Record: забыт шаг миграции.
+    // База не изменена.
+    TablesDiffer,
     // Реорганизация не удалась. База не изменена.
     Failed
 };
@@ -31,6 +42,8 @@ struct InfobaseStatus {
     InfobaseState state = InfobaseState::Failed;
     // Выполненные шаги, а при NeedsConfirmation - те, что предстоит выполнить.
     storage::MigrationReport report = {};
+    // Только при TablesDiffer: "нет колонки trade_product.weight".
+    std::vector<std::string> differences = {};
     // Только при Failed.
     std::string error = {};
 };
@@ -43,9 +56,7 @@ enum class DataLossPolicy { Ask, Allow };
 // Любая неудача - storage::StorageError.
 class InfobaseManager {
 public:
-    // migrations - шаги всех модулей, зависимости раньше зависящих от них.
-    InfobaseManager(std::unique_ptr<storage::DatabaseServer> server,
-                    std::vector<storage::ModuleMigrations> migrations,
+    InfobaseManager(std::unique_ptr<storage::DatabaseServer> server, Configuration configuration,
                     std::string catalogDatabase = "platform_catalog");
 
     // По алфавиту.
@@ -59,12 +70,16 @@ public:
     // Все базы. Неудача одной не мешает остальным.
     std::vector<InfobaseStatus> updateAll();
 
+    // Черновик шагов, которых не хватает, чтобы таблицы совпали с описанием Record. Пустая строка,
+    // если хватает. Считается во временной базе, информационные базы не затрагивает.
+    std::string draftMigrations();
+
 private:
     std::unique_ptr<storage::Connection> openCatalog();
     InfobaseStatus updateTables(const Infobase& infobase, DataLossPolicy policy);
 
     std::unique_ptr<storage::DatabaseServer> server_;
-    std::vector<storage::ModuleMigrations> migrations_;
+    Configuration configuration_;
     std::string catalogDatabase_;
 };
 
