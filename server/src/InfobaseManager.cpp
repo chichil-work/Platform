@@ -1,12 +1,9 @@
 #include "InfobaseManager.hpp"
 
 #include <platform/kernel/RecordDescriptor.hpp>
-#include <platform/kernel/Uuid.hpp>
 #include <platform/storage/CompareTables.hpp>
-#include <platform/storage/DraftMigrations.hpp>
 #include <platform/storage/StorageError.hpp>
 
-#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <utility>
@@ -45,7 +42,7 @@ storage::ColumnDefinition requiredString(std::string name, std::size_t maxLength
 
 } // namespace
 
-std::vector<storage::ModuleMigrations> catalogMigrations() {
+storage::Target catalogTarget() {
     constexpr std::size_t kEngineLength = 20;
 
     storage::ColumnDefinition name = requiredString("name", kernel::kMaxNameLength);
@@ -60,7 +57,7 @@ std::vector<storage::ModuleMigrations> catalogMigrations() {
             requiredString("database_name", kernel::kMaxNameLength),
             createdAt,
         }};
-    return {{"catalog", {{1, "create_tables", {storage::CreateTables{{infobases}}}}}}};
+    return {{infobases}, {}, std::vector<storage::ModuleUpdates>{{"catalog", 1, {}}}};
 }
 
 namespace {
@@ -98,17 +95,12 @@ std::string describeFailure(const InfobaseStatus& status) {
     if (status.state != InfobaseState::TablesDiffer) {
         return status.error;
     }
-    std::string text = "Таблицы не совпадают с описанием Record, нужен новый шаг миграции:";
+    std::string text = "После реорганизации таблицы не совпали с описанием Record. Это ошибка "
+                       "платформы, сообщите разработчику:";
     for (const std::string& difference : status.differences) {
         text += "\n    " + difference;
     }
     return text;
-}
-
-std::string temporaryDatabaseName() {
-    std::string id = kernel::Uuid::generateV7().toString();
-    id.erase(std::remove(id.begin(), id.end(), '-'), id.end());
-    return "platform_draft_" + id;
 }
 
 } // namespace
@@ -175,32 +167,19 @@ std::vector<InfobaseStatus> InfobaseManager::updateAll() {
     return statuses;
 }
 
-std::string InfobaseManager::draftMigrations() {
-    const std::string database = temporaryDatabaseName();
-    server_->createDatabase(database);
-    std::string draft;
-    try {
-        const auto connection = server_->connect(database);
-        const auto transaction = connection->begin();
-        storage::applyMigrations(*transaction, connection->dialect(), configuration_.migrations);
-        draft = storage::draftMigrations(
-            storage::compareTables(configuration_.schema, transaction->readTables()),
-            configuration_.schema, configuration_.migrations);
-    } catch (const std::exception&) {
-        server_->dropDatabase(database);
-        throw;
-    }
-    server_->dropDatabase(database);
-    return draft;
-}
-
 std::unique_ptr<storage::Connection> InfobaseManager::openCatalog() {
     if (!server_->databaseExists(catalogDatabase_)) {
         server_->createDatabase(catalogDatabase_);
     }
     auto catalog = server_->connect(catalogDatabase_);
     const auto transaction = catalog->begin();
-    storage::applyMigrations(*transaction, catalog->dialect(), catalogMigrations());
+    const storage::ReorganizationReport report =
+        storage::reorganize(*transaction, catalog->dialect(), catalogTarget());
+    // Список баз не теряет данные молча: такая реорганизация - ошибка сборки.
+    if (!report.losses.empty() || !report.differences.empty()) {
+        throw StorageError("Служебная база " + catalogDatabase_ +
+                           " не приводится к описанию списка информационных баз без потерь");
+    }
     transaction->commit();
     return catalog;
 }
@@ -210,10 +189,10 @@ InfobaseStatus InfobaseManager::updateTables(const Infobase& infobase, DataLossP
     try {
         const auto connection = server_->connect(infobase.database);
         const auto transaction = connection->begin();
-        status.report = storage::applyMigrations(*transaction, connection->dialect(),
-                                                 configuration_.migrations);
-        for (const storage::TableDifference& difference :
-             storage::compareTables(configuration_.schema, transaction->readTables())) {
+        status.report =
+            storage::reorganize(*transaction, connection->dialect(),
+                                storage::targetOf(configuration_.schema, configuration_.modules));
+        for (const storage::TableDifference& difference : status.report.differences) {
             status.differences.push_back(storage::describeDifference(difference));
         }
         if (!status.differences.empty()) {

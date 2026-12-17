@@ -1,33 +1,26 @@
 add_library(platform_storage STATIC
-    include/platform/storage/ApplyMigrations.hpp
     include/platform/storage/CompareTables.hpp
     include/platform/storage/Connection.hpp
     include/platform/storage/DatabaseEngine.hpp
     include/platform/storage/DatabaseServer.hpp
-    include/platform/storage/DraftMigrations.hpp
-    include/platform/storage/Migration.hpp
     include/platform/storage/RecordStorage.hpp
+    include/platform/storage/Reorganization.hpp
     include/platform/storage/SqlDialect.hpp
     include/platform/storage/StorageError.hpp
     include/platform/storage/TableDefinition.hpp
     include/platform/storage/Transaction.hpp
-    src/ApplyMigrations.cpp
     src/CompareTables.cpp
     src/DatabaseServer.cpp
-    src/DraftMigrations.cpp
     src/FieldTypeText.cpp
     src/FieldTypeText.hpp
     src/Hash.hpp
-    src/MigrationStepInfo.cpp
-    src/MigrationStepInfo.hpp
     src/Overloaded.hpp
     src/RecordStorage.cpp
+    src/Reorganization.cpp
     src/TableDefinition.cpp
     src/TranslateErrors.hpp
     src/ValueText.cpp
     src/ValueText.hpp
-    src/ValidateMigrations.cpp
-    src/ValidateMigrations.hpp
     src/postgres/PostgresConnection.cpp
     src/postgres/PostgresConnection.hpp
     src/postgres/PostgresDialect.cpp

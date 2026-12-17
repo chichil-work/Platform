@@ -28,4 +28,21 @@ std::string fieldTypeText(const ColumnDefinition& column) {
     return "неизвестный тип";
 }
 
+std::string describeColumn(const ColumnDefinition& column) {
+    std::string text = fieldTypeText(column);
+    if (column.primaryKey) {
+        text += ", первичный ключ";
+    }
+    if (column.notNull) {
+        text += ", обязательная";
+    }
+    if (column.indexed) {
+        text += ", с индексом";
+    }
+    if (column.reference && column.reference->cascade) {
+        text += ", удаляется вместе с записью";
+    }
+    return text;
+}
+
 } // namespace platform::storage::detail

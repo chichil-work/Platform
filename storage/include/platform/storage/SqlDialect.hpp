@@ -27,8 +27,12 @@ public:
     // Таблицы могут ссылаться друг на друга в любом порядке.
     virtual std::vector<std::string>
     createTables(const std::vector<TableDefinition>& tables) const = 0;
-    // Не удалит таблицу, на которую ссылаются другие.
-    virtual std::vector<std::string> dropTable(const std::string& table) const = 0;
+    // Первичный ключ, индексы и внешние ключи переименовываются вместе с таблицей: старые имена
+    // освобождаются. actual - таблица, как её прочитал Transaction::readTables().
+    virtual std::vector<std::string> renameTable(const TableDefinition& actual,
+                                                 const std::string& newName) const = 0;
+    // Таблицы могут ссылаться друг на друга. На них не должны ссылаться другие таблицы.
+    virtual std::vector<std::string> dropTables(const std::vector<std::string>& tables) const = 0;
 
     virtual std::vector<std::string> addColumn(const std::string& table,
                                                const ColumnDefinition& column) const = 0;
@@ -36,11 +40,28 @@ public:
     virtual std::vector<std::string> renameColumn(const std::string& table,
                                                   const std::string& column,
                                                   const std::string& newName) const = 0;
+    // keepValues - значения приводятся к новому типу, иначе колонка становится пустой.
+    // Индекс и внешний ключ должны быть сняты заранее.
     virtual std::vector<std::string> changeColumnType(const std::string& table,
                                                       const std::string& column,
-                                                      const ColumnType& type) const = 0;
+                                                      const ColumnType& type,
+                                                      bool keepValues) const = 0;
     virtual std::vector<std::string> dropColumn(const std::string& table,
                                                 const std::string& column) const = 0;
+    // Индекс и внешний ключ одной колонки. Снятие того, чего нет, ничего не делает.
+    virtual std::vector<std::string> createIndex(const std::string& table,
+                                                 const ColumnDefinition& column) const = 0;
+    virtual std::vector<std::string> dropIndex(const std::string& table,
+                                               const std::string& column) const = 0;
+    virtual std::vector<std::string> addReference(const std::string& table,
+                                                  const ColumnDefinition& column) const = 0;
+    virtual std::vector<std::string> dropReference(const std::string& table,
+                                                   const std::string& column) const = 0;
+    // Условие SQL: значение колонки изменится при смене типа from на to. Для подсчёта таких строк
+    // перед сменой типа. nullopt - так менять тип с данными нельзя.
+    virtual std::optional<std::string> changedValues(const std::string& column,
+                                                     const ColumnType& from,
+                                                     const ColumnType& to) const = 0;
 
     // Запросы к записям. В комментарии - порядок параметров.
     // Значения columns.

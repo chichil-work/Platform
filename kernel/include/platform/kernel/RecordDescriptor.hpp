@@ -33,6 +33,8 @@ struct FieldDescriptor {
     bool required = false;
     // Модуль-владелец, заполняется при сборке схемы.
     std::string module = {};
+    // Прежние имена, от старых к новым (D-051). Не удаляются, пока есть базы со старым именем.
+    std::vector<std::string> previousNames = {};
 
     friend bool operator==(const FieldDescriptor&, const FieldDescriptor&) = default;
 };
@@ -43,7 +45,7 @@ public:
     FieldSet() = default;
     explicit FieldSet(std::vector<FieldDescriptor> fields);
 
-    // KernelError, если имя неверное, зарезервировано платформой или уже занято.
+    // KernelError, если имя или прежнее имя неверное, зарезервировано платформой или уже занято.
     void add(FieldDescriptor field);
 
     const std::vector<FieldDescriptor>& all() const noexcept;
@@ -53,6 +55,9 @@ public:
     const FieldDescriptor* find(std::string_view name) const noexcept;
 
 private:
+    // Имя занято прежним именем одного из полей.
+    bool isPreviousName(std::string_view name) const noexcept;
+
     std::vector<FieldDescriptor> fields_;
 };
 
@@ -61,6 +66,7 @@ struct TablePartDescriptor {
     std::string name;
     FieldSet fields;
     std::string module = {};
+    std::vector<std::string> previousNames = {};
 };
 
 // Описание сущности: справочника, документа. Один Record - одна таблица в БД.
@@ -69,6 +75,7 @@ struct RecordDescriptor {
     FieldSet fields;
     std::vector<TablePartDescriptor> tableParts = {};
     std::string module = {};
+    std::vector<std::string> previousNames = {};
 
     // nullptr, если табличной части нет.
     const TablePartDescriptor* findTablePart(std::string_view partName) const noexcept;

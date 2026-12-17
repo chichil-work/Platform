@@ -22,6 +22,37 @@ bool contains(const std::vector<std::string>& names, std::string_view name) noex
     return std::find(names.begin(), names.end(), name) != names.end();
 }
 
+// Имя или прежнее имя одного из items.
+template <typename Item>
+bool isNameTaken(const std::vector<Item>& items, std::string_view name) noexcept {
+    return std::any_of(items.begin(), items.end(), [name](const Item& item) {
+        return item.name == name || contains(item.previousNames, name);
+    });
+}
+
+// Прежние имена Record или табличной части (D-051). others - соседи, с которыми имена не должны
+// совпадать. prefixed - имена должны начинаться с имени модуля.
+template <typename Item>
+void checkPreviousNames(std::string_view module, const std::string& place, const Item& item,
+                        const std::vector<Item>& others, bool prefixed) {
+    for (const std::string& name : item.previousNames) {
+        const std::string text = "прежнее имя " + inQuotes(name) + " у " + inQuotes(place);
+        if (!isValidName(name)) {
+            fail(module, "неверное " + text);
+        }
+        if (prefixed && !hasModulePrefix(name, module)) {
+            fail(module, text + " должно начинаться с " + inQuotes(std::string(module) + "_"));
+        }
+        if (name == item.name || isNameTaken(others, name) ||
+            std::count(item.previousNames.begin(), item.previousNames.end(), name) > 1) {
+            fail(module, text + " уже занято");
+        }
+    }
+    if (isNameTaken(others, item.name)) {
+        fail(module, "имя " + inQuotes(place) + " уже занято");
+    }
+}
+
 // Копия existing с добавленными полями модуля. place - куда добавляем, для текста ошибки.
 FieldSet withFields(const FieldSet& existing, const std::vector<FieldDescriptor>& added,
                     std::string_view module, const std::string& place, bool isForeign) {
@@ -30,6 +61,13 @@ FieldSet withFields(const FieldSet& existing, const std::vector<FieldDescriptor>
         if (isForeign && !hasModulePrefix(field.name, module)) {
             fail(module, "поле " + inQuotes(field.name) + " в чужом " + inQuotes(place) +
                              " должно начинаться с " + inQuotes(std::string(module) + "_"));
+        }
+        for (const std::string& previous : field.previousNames) {
+            if (isForeign && !hasModulePrefix(previous, module)) {
+                fail(module, "прежнее имя " + inQuotes(previous) + " поля " + inQuotes(field.name) +
+                                 " в чужом " + inQuotes(place) + " должно начинаться с " +
+                                 inQuotes(std::string(module) + "_"));
+            }
         }
         if (isForeign && field.required) {
             fail(module, "поле " + inQuotes(field.name) + " в чужом " + inQuotes(place) +
@@ -64,10 +102,11 @@ void appendTablePart(RecordDescriptor& record, const TablePartDescriptor& part,
     if (record.findTablePart(part.name) != nullptr) {
         fail(module, "табличная часть уже есть: " + inQuotes(place));
     }
+    checkPreviousNames(module, place, part, record.tableParts, record.module != module);
 
     TablePartDescriptor owned{part.name,
                               withFields(FieldSet{}, part.fields.all(), module, place, false),
-                              std::string(module)};
+                              std::string(module), part.previousNames};
     record.tableParts.push_back(std::move(owned));
 }
 
@@ -113,12 +152,14 @@ void SchemaBuilder::addRecord(std::string_view module, RecordDescriptor record) 
             fail(module, "Record уже есть: " + inQuotes(record.name));
         }
     }
+    checkPreviousNames(module, record.name, record, records_, true);
 
     RecordDescriptor owned{
         record.name,
         withFields(FieldSet{}, record.fields.all(), module, record.name, false),
         {},
         std::string(module),
+        record.previousNames,
     };
     for (const TablePartDescriptor& part : record.tableParts) {
         appendTablePart(owned, part, module);

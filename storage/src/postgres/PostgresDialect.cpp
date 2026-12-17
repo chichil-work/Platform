@@ -5,6 +5,7 @@
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/StorageError.hpp>
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -80,18 +81,52 @@ std::string createTable(const TableDefinition& table) {
     return sql + "\n)";
 }
 
-std::string createIndex(const std::string& table, const ColumnDefinition& column) {
+std::string indexStatement(const std::string& table, const ColumnDefinition& column) {
     return "CREATE INDEX " + quoteName(objectName("ix", table, column.name)) + " ON " +
            quoteName(table) + " (" + quoteName(column.name) + ")";
 }
 
 // Проверка откладывается до конца транзакции: связанные записи можно сохранять в любом порядке.
-std::string addForeignKey(const std::string& table, const ColumnDefinition& column) {
+std::string foreignKeyStatement(const std::string& table, const ColumnDefinition& column) {
     return "ALTER TABLE " + quoteName(table) + " ADD CONSTRAINT " +
            quoteName(objectName("fk", table, column.name)) + " FOREIGN KEY (" +
            quoteName(column.name) + ") REFERENCES " + quoteName(column.reference->table) +
            " (\"id\")" + (column.reference->cascade ? " ON DELETE CASCADE" : "") +
            " DEFERRABLE INITIALLY DEFERRED";
+}
+
+// Строковая константа SQL.
+std::string quoteText(std::string_view text) {
+    std::string result = "'";
+    for (const char symbol : text) {
+        if (symbol == '\'') {
+            result += '\'';
+        }
+        result += symbol;
+    }
+    result += '\'';
+    return result;
+}
+
+struct ColumnPlace {
+    std::string table;
+    std::string column;
+};
+
+// Переименовывает индекс и внешний ключ колонки, если они есть. table - имя таблицы сейчас.
+// Со старыми именами нельзя было бы снова завести колонку или таблицу с прежним названием.
+// Есть ли у колонки индекс и внешний ключ, отсюда не всегда видно, поэтому проверяет сама СУБД.
+std::string renameColumnObjects(const std::string& table, const ColumnPlace& from,
+                                const ColumnPlace& to) {
+    const std::string index = objectName("ix", from.table, from.column);
+    const std::string key = objectName("fk", from.table, from.column);
+    return "DO $$ BEGIN\nIF to_regclass(" + quoteText(quoteName(index)) +
+           ") IS NOT NULL THEN\n    ALTER INDEX " + quoteName(index) + " RENAME TO " +
+           quoteName(objectName("ix", to.table, to.column)) +
+           ";\nEND IF;\nIF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass(" +
+           quoteText(quoteName(table)) + ") AND conname = " + quoteText(key) +
+           ") THEN\n    ALTER TABLE " + quoteName(table) + " RENAME CONSTRAINT " + quoteName(key) +
+           " TO " + quoteName(objectName("fk", to.table, to.column)) + ";\nEND IF;\nEND $$";
 }
 
 // "id", "title"
@@ -157,7 +192,7 @@ PostgresDialect::createTables(const std::vector<TableDefinition>& tables) const 
         statements.push_back(createTable(table));
         for (const ColumnDefinition& column : table.columns) {
             if (column.indexed) {
-                statements.push_back(createIndex(table.name, column));
+                statements.push_back(indexStatement(table.name, column));
             }
         }
     }
@@ -165,15 +200,42 @@ PostgresDialect::createTables(const std::vector<TableDefinition>& tables) const 
     for (const TableDefinition& table : tables) {
         for (const ColumnDefinition& column : table.columns) {
             if (column.reference) {
-                statements.push_back(addForeignKey(table.name, column));
+                statements.push_back(foreignKeyStatement(table.name, column));
             }
         }
     }
     return statements;
 }
 
-std::vector<std::string> PostgresDialect::dropTable(const std::string& table) const {
-    return {"DROP TABLE " + quoteName(table)};
+std::vector<std::string> PostgresDialect::renameTable(const TableDefinition& actual,
+                                                      const std::string& newName) const {
+    std::vector<std::string> statements = {"ALTER TABLE " + quoteName(actual.name) + " RENAME TO " +
+                                           quoteName(newName)};
+    for (const ColumnDefinition& column : actual.columns) {
+        if (column.primaryKey) {
+            // Имя первичному ключу при создании таблицы дал PostgreSQL: "<таблица>_pkey".
+            const std::string key = objectName("pk", newName, column.name);
+            statements.push_back(
+                "DO $$\nDECLARE old_key name;\nBEGIN\n"
+                "SELECT conname INTO old_key FROM pg_constraint WHERE conrelid = to_regclass(" +
+                quoteText(quoteName(newName)) + ") AND contype = 'p';\n" +
+                "IF old_key IS NOT NULL AND old_key <> " + quoteText(key) + " THEN\n" +
+                "    EXECUTE format('ALTER TABLE %I RENAME CONSTRAINT %I TO %I', " +
+                quoteText(newName) + ", old_key, " + quoteText(key) + ");\nEND IF;\nEND $$");
+        }
+        if (column.indexed || column.reference) {
+            statements.push_back(
+                renameColumnObjects(newName, {actual.name, column.name}, {newName, column.name}));
+        }
+    }
+    return statements;
+}
+
+std::vector<std::string> PostgresDialect::dropTables(const std::vector<std::string>& tables) const {
+    if (tables.empty()) {
+        return {};
+    }
+    return {"DROP TABLE " + nameList(tables)};
 }
 
 std::vector<std::string> PostgresDialect::addColumn(const std::string& table,
@@ -181,10 +243,10 @@ std::vector<std::string> PostgresDialect::addColumn(const std::string& table,
     std::vector<std::string> statements = {"ALTER TABLE " + quoteName(table) + " ADD COLUMN " +
                                            columnSql(column)};
     if (column.indexed) {
-        statements.push_back(createIndex(table, column));
+        statements.push_back(indexStatement(table, column));
     }
     if (column.reference) {
-        statements.push_back(addForeignKey(table, column));
+        statements.push_back(foreignKeyStatement(table, column));
     }
     return statements;
 }
@@ -192,30 +254,68 @@ std::vector<std::string> PostgresDialect::addColumn(const std::string& table,
 std::vector<std::string> PostgresDialect::renameColumn(const std::string& table,
                                                        const std::string& column,
                                                        const std::string& newName) const {
-    const std::string index = objectName("ix", table, column);
-    const std::string key = objectName("fk", table, column);
-    // Со старыми именами нельзя было бы снова завести колонку с прежним названием.
-    // Есть ли у колонки индекс и внешний ключ, отсюда не видно, поэтому проверяет сама СУБД.
     return {
         "ALTER TABLE " + quoteName(table) + " RENAME COLUMN " + quoteName(column) + " TO " +
             quoteName(newName),
-        "DO $$ BEGIN\n"
-        "IF to_regclass('" +
-            quoteName(index) + "') IS NOT NULL THEN\n    ALTER INDEX " + quoteName(index) +
-            " RENAME TO " + quoteName(objectName("ix", table, newName)) +
-            ";\nEND IF;\n"
-            "IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass('" +
-            quoteName(table) + "') AND conname = '" + key + "') THEN\n    ALTER TABLE " +
-            quoteName(table) + " RENAME CONSTRAINT " + quoteName(key) + " TO " +
-            quoteName(objectName("fk", table, newName)) + ";\nEND IF;\nEND $$",
+        renameColumnObjects(table, {table, column}, {table, newName}),
     };
 }
 
 std::vector<std::string> PostgresDialect::changeColumnType(const std::string& table,
                                                            const std::string& column,
-                                                           const ColumnType& type) const {
+                                                           const ColumnType& type,
+                                                           bool keepValues) const {
+    const std::string name = typeName(type);
     return {"ALTER TABLE " + quoteName(table) + " ALTER COLUMN " + quoteName(column) + " TYPE " +
-            typeName(type)};
+            name + " USING " + (keepValues ? quoteName(column) : "NULL") + "::" + name};
+}
+
+std::vector<std::string> PostgresDialect::createIndex(const std::string& table,
+                                                      const ColumnDefinition& column) const {
+    return {indexStatement(table, column)};
+}
+
+std::vector<std::string> PostgresDialect::dropIndex(const std::string& table,
+                                                    const std::string& column) const {
+    return {"DROP INDEX IF EXISTS " + quoteName(objectName("ix", table, column))};
+}
+
+std::vector<std::string> PostgresDialect::addReference(const std::string& table,
+                                                       const ColumnDefinition& column) const {
+    return {foreignKeyStatement(table, column)};
+}
+
+std::vector<std::string> PostgresDialect::dropReference(const std::string& table,
+                                                        const std::string& column) const {
+    return {"ALTER TABLE " + quoteName(table) + " DROP CONSTRAINT IF EXISTS " +
+            quoteName(objectName("fk", table, column))};
+}
+
+std::optional<std::string> PostgresDialect::changedValues(const std::string& column,
+                                                          const ColumnType& from,
+                                                          const ColumnType& to) const {
+    const std::string value = quoteName(column);
+    // Наименьшее по модулю число, которое в тип уже не помещается: 10 в степени числа целых цифр.
+    const std::string limit =
+        "1" + std::string(static_cast<std::size_t>(std::max(to.precision - to.scale, 0)), '0');
+    const bool isTextual = from.kind == ColumnKind::String || from.kind == ColumnKind::Text;
+    if (isTextual && to.kind == ColumnKind::Text) {
+        return "FALSE";
+    }
+    if (isTextual && to.kind == ColumnKind::String) {
+        return "length(" + value + ") > " + std::to_string(to.maxLength);
+    }
+    if (from.kind == ColumnKind::Decimal && to.kind == ColumnKind::Decimal) {
+        return value + " <> round(" + value + ", " + std::to_string(to.scale) + ") OR abs(" +
+               value + ") >= " + limit;
+    }
+    if (from.kind == ColumnKind::Integer && to.kind == ColumnKind::Decimal) {
+        return "abs(" + value + ") >= " + limit;
+    }
+    if (from.kind == ColumnKind::Decimal && to.kind == ColumnKind::Integer) {
+        return value + " <> trunc(" + value + ") OR abs(" + value + ") > 9223372036854775807";
+    }
+    return std::nullopt;
 }
 
 // Индекс и внешний ключ колонки PostgreSQL удаляет сам.

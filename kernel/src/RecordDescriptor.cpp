@@ -23,6 +23,10 @@ constexpr bool isNameSymbol(char symbol) noexcept {
     return isLowerLetter(symbol) || (symbol >= '0' && symbol <= '9') || symbol == '_';
 }
 
+bool isReserved(std::string_view name) noexcept {
+    return std::find(kReservedNames.begin(), kReservedNames.end(), name) != kReservedNames.end();
+}
+
 } // namespace
 
 bool isValidName(std::string_view name) noexcept {
@@ -57,14 +61,30 @@ void FieldSet::add(FieldDescriptor field) {
     if (!isValidName(field.name)) {
         throw KernelError("Неверное имя поля: \"" + field.name + "\"");
     }
-    if (std::find(kReservedNames.begin(), kReservedNames.end(), field.name) !=
-        kReservedNames.end()) {
+    if (isReserved(field.name)) {
         throw KernelError("Имя поля зарезервировано платформой: \"" + field.name + "\"");
     }
-    if (find(field.name) != nullptr) {
+    if (find(field.name) != nullptr || isPreviousName(field.name)) {
         throw KernelError("Поле уже есть: \"" + field.name + "\"");
     }
+    for (const std::string& previous : field.previousNames) {
+        const std::string place = "прежнее имя поля \"" + field.name + "\": \"" + previous + "\"";
+        if (!isValidName(previous) || isReserved(previous)) {
+            throw KernelError("Неверное " + place);
+        }
+        if (previous == field.name || find(previous) != nullptr || isPreviousName(previous) ||
+            std::count(field.previousNames.begin(), field.previousNames.end(), previous) > 1) {
+            throw KernelError("Уже занято " + place);
+        }
+    }
     fields_.push_back(std::move(field));
+}
+
+bool FieldSet::isPreviousName(std::string_view name) const noexcept {
+    return std::any_of(fields_.begin(), fields_.end(), [name](const FieldDescriptor& field) {
+        return std::find(field.previousNames.begin(), field.previousNames.end(), name) !=
+               field.previousNames.end();
+    });
 }
 
 const std::vector<FieldDescriptor>& FieldSet::all() const noexcept {

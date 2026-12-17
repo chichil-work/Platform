@@ -13,15 +13,28 @@ public:
     DatabaseEngine engine() const noexcept override;
     std::vector<std::string>
     createTables(const std::vector<TableDefinition>& tables) const override;
-    std::vector<std::string> dropTable(const std::string& table) const override;
+    std::vector<std::string> renameTable(const TableDefinition& actual,
+                                         const std::string& newName) const override;
+    std::vector<std::string> dropTables(const std::vector<std::string>& tables) const override;
     std::vector<std::string> addColumn(const std::string& table,
                                        const ColumnDefinition& column) const override;
     std::vector<std::string> renameColumn(const std::string& table, const std::string& column,
                                           const std::string& newName) const override;
     std::vector<std::string> changeColumnType(const std::string& table, const std::string& column,
-                                              const ColumnType& type) const override;
+                                              const ColumnType& type,
+                                              bool keepValues) const override;
     std::vector<std::string> dropColumn(const std::string& table,
                                         const std::string& column) const override;
+    std::vector<std::string> createIndex(const std::string& table,
+                                         const ColumnDefinition& column) const override;
+    std::vector<std::string> dropIndex(const std::string& table,
+                                       const std::string& column) const override;
+    std::vector<std::string> addReference(const std::string& table,
+                                          const ColumnDefinition& column) const override;
+    std::vector<std::string> dropReference(const std::string& table,
+                                           const std::string& column) const override;
+    std::optional<std::string> changedValues(const std::string& column, const ColumnType& from,
+                                             const ColumnType& to) const override;
     std::string insertRow(const std::string& table,
                           const std::vector<std::string>& columns) const override;
     std::string updateRow(const std::string& table,

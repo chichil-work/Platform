@@ -1,7 +1,6 @@
 #include "FieldTypeText.hpp"
 #include "Overloaded.hpp"
 #include <platform/kernel/RecordDescriptor.hpp>
-#include <platform/storage/ApplyMigrations.hpp>
 #include <platform/storage/CompareTables.hpp>
 
 #include <algorithm>
@@ -18,13 +17,11 @@ const Item* findByName(const std::vector<Item>& items, const std::string& name) 
     return found != items.end() ? &*found : nullptr;
 }
 
-bool belongsToModules(const std::string& table, const kernel::Schema& schema) {
-    const auto& modules = schema.modules();
-    return table != kMigrationJournalTable &&
-           std::any_of(modules.begin(), modules.end(),
-                       [&table](const kernel::ModuleDescriptor& module) {
-                           return kernel::hasModulePrefix(table, module.name);
-                       });
+bool belongsToModules(const std::string& table, const std::vector<std::string>& modules) {
+    return !isServiceTable(table) &&
+           std::any_of(modules.begin(), modules.end(), [&table](const std::string& module) {
+               return kernel::hasModulePrefix(table, module);
+           });
 }
 
 void compareColumns(const TableDefinition& expected, const TableDefinition& actual,
@@ -44,28 +41,11 @@ void compareColumns(const TableDefinition& expected, const TableDefinition& actu
     }
 }
 
-std::string describeColumn(const ColumnDefinition& column) {
-    std::string text = detail::fieldTypeText(column);
-    if (column.primaryKey) {
-        text += ", первичный ключ";
-    }
-    if (column.notNull) {
-        text += ", обязательная";
-    }
-    if (column.indexed) {
-        text += ", с индексом";
-    }
-    if (column.reference && column.reference->cascade) {
-        text += ", удаляется вместе с записью";
-    }
-    return text;
-}
-
 } // namespace
 
-std::vector<TableDifference> compareTables(const kernel::Schema& schema,
+std::vector<TableDifference> compareTables(const std::vector<TableDefinition>& expected,
+                                           const std::vector<std::string>& modules,
                                            const std::vector<TableDefinition>& actual) {
-    const std::vector<TableDefinition> expected = describeTables(schema);
     std::vector<TableDifference> differences;
     for (const TableDefinition& table : expected) {
         const TableDefinition* existing = findByName(actual, table.name);
@@ -76,11 +56,20 @@ std::vector<TableDifference> compareTables(const kernel::Schema& schema,
         }
     }
     for (const TableDefinition& table : actual) {
-        if (findByName(expected, table.name) == nullptr && belongsToModules(table.name, schema)) {
+        if (findByName(expected, table.name) == nullptr && belongsToModules(table.name, modules)) {
             differences.emplace_back(ExtraTable{table.name});
         }
     }
     return differences;
+}
+
+std::vector<TableDifference> compareTables(const kernel::Schema& schema,
+                                           const std::vector<TableDefinition>& actual) {
+    std::vector<std::string> modules;
+    for (const kernel::ModuleDescriptor& module : schema.modules()) {
+        modules.push_back(module.name);
+    }
+    return compareTables(describeTables(schema), modules, actual);
 }
 
 std::string describeDifference(const TableDifference& difference) {
@@ -96,8 +85,8 @@ std::string describeDifference(const TableDifference& difference) {
             },
             [](const ChangedColumn& changed) {
                 return "колонка " + changed.table + "." + changed.expected.name + ": в базе " +
-                       describeColumn(changed.actual) + "; по описанию " +
-                       describeColumn(changed.expected);
+                       detail::describeColumn(changed.actual) + "; по описанию " +
+                       detail::describeColumn(changed.expected);
             },
         },
         difference);

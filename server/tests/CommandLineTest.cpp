@@ -15,7 +15,6 @@ using platform::server::runCommand;
 using platform::server::test::InfobaseTest;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
-using platform::storage::DropColumn;
 
 namespace {
 
@@ -56,6 +55,7 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"create-infobase"},
         {"create-infobase", "a", "b"},
         {"update-infobase", "a", "--force"},
+        {"draft-migration"},
     };
     for (const auto& arguments : wrong) {
         const Result result = run(arguments, unavailable());
@@ -71,16 +71,17 @@ TEST(CommandLine, ReportsUnavailableDatabase) {
 }
 
 TEST_F(InfobaseTest, CommandsCreateAndListInfobases) {
-    EXPECT_TRUE(contains(run({}, manager({})).output, "Информационных баз нет"));
-    EXPECT_EQ(run({"create-infobase", name_}, manager({})).code, 0);
-    EXPECT_EQ(run({"list-infobases"}, manager({})).output, name_ + "\n");
-    EXPECT_EQ(run({}, manager({})).output, name_ + ": готова\n");
-    EXPECT_EQ(run({"create-infobase", name_}, manager({})).code, 1);
+    EXPECT_TRUE(contains(run({}, manager()).output, "Информационных баз нет"));
+    EXPECT_EQ(run({"create-infobase", name_}, manager()).code, 0);
+    EXPECT_EQ(run({"list-infobases"}, manager()).output, name_ + "\n");
+    EXPECT_EQ(run({}, manager()).output, name_ + ": готова\n");
+    EXPECT_EQ(run({"create-infobase", name_}, manager()).code, 1);
 }
 
 TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     manager(firstVersion()).create(name_);
-    const auto dropPrice = withStep("drop_price", DropColumn{"trade_product", "price"});
+    addBolt(name_);
+    const auto dropPrice = productSchema({{"title", FieldType::text()}});
 
     const Result started = run({}, manager(dropPrice));
     EXPECT_EQ(started.code, 0);
@@ -97,22 +98,14 @@ TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     EXPECT_TRUE(contains(confirmed.output, "Удалены данные")) << confirmed.output;
 }
 
-TEST_F(InfobaseTest, CommandsShowDifferencesAndDraft) {
-    const auto first = productSchema({{"title", FieldType::string(50)}});
-    const auto second =
-        productSchema({{"title", FieldType::string(50)}, {"note", FieldType::text()}});
-    const auto migrations = createTablesOf(first);
-    manager(migrations, first).create(name_);
+TEST_F(InfobaseTest, StartPrintsWhatChanged) {
+    manager(firstVersion()).create(name_);
+    const auto second = productSchema({{"title", FieldType::text()},
+                                       {"price", FieldType::decimal(15, 2)},
+                                       {"note", FieldType::text()}});
 
-    const Result started = run({}, manager(migrations, second));
+    const Result started = run({}, manager(second));
     EXPECT_EQ(started.code, 0);
-    EXPECT_TRUE(contains(started.output, "нет колонки trade_product.note")) << started.output;
-    EXPECT_TRUE(contains(started.output, "platform_server draft-migration")) << started.output;
-    EXPECT_EQ(run({"update-infobase", name_}, manager(migrations, second)).code, 1);
-
-    const Result draft = run({"draft-migration"}, manager(migrations, second));
-    EXPECT_EQ(draft.code, 0);
-    EXPECT_TRUE(contains(draft.output, "AddColumn{\"trade_product\"")) << draft.output;
-    EXPECT_TRUE(contains(run({"draft-migration"}, manager(migrations, first)).output,
-                         "новый шаг не нужен"));
+    EXPECT_EQ(started.output, name_ + ": готова\n    добавлена колонка trade_product.note\n");
+    EXPECT_EQ(run({"update-infobase", name_}, manager(second)).output, name_ + ": готова\n");
 }

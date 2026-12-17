@@ -164,4 +164,8 @@ std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
     return tables;
 }
 
+bool isServiceTable(std::string_view table) noexcept {
+    return table.starts_with("platform__");
+}
+
 } // namespace platform::storage

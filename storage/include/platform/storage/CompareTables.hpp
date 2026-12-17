@@ -37,8 +37,13 @@ struct ChangedColumn {
 using TableDifference =
     std::variant<MissingTable, ExtraTable, MissingColumn, ExtraColumn, ChangedColumn>;
 
-// Сверяет таблицы базы с описанием Record. Порядок колонок не важен.
-// Таблицы, имя которых не начинается с имени модуля схемы, не учитываются: их создал кто-то другой.
+// Сверяет таблицы базы с ожидаемыми. Порядок колонок не важен.
+// Лишними считаются только таблицы с префиксом одного из modules, кроме служебных: остальные создал
+// кто-то другой.
+std::vector<TableDifference> compareTables(const std::vector<TableDefinition>& expected,
+                                           const std::vector<std::string>& modules,
+                                           const std::vector<TableDefinition>& actual);
+// То же для таблиц, описанных схемой (describeTables).
 std::vector<TableDifference> compareTables(const kernel::Schema& schema,
                                            const std::vector<TableDefinition>& actual);
 

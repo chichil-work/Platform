@@ -6,8 +6,8 @@ add_library(platform_server_core STATIC
     src/InfobaseManager.hpp
     src/InstalledModules.cpp
     src/InstalledModules.hpp
-    src/PlatformMigrations.cpp
-    src/PlatformMigrations.hpp
+    src/PlatformUpdates.cpp
+    src/PlatformUpdates.hpp
 )
 add_library(platform::server_core ALIAS platform_server_core)
 

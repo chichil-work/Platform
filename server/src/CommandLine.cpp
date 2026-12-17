@@ -17,12 +17,11 @@ constexpr const char* kHelp =
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
     "      --allow-data-loss                   разрешить удаление данных, о котором\n"
     "                                          предупредил сервер\n"
-    "  platform_server draft-migration         для разработчика модулей: заготовка шага миграции\n"
     "  platform_server help                    показать эту справку\n";
 
 void printLosses(const InfobaseStatus& status, std::ostream& output) {
     for (const storage::DataLoss& loss : status.report.losses) {
-        output << "    " << loss.step << ": таблица " << loss.table;
+        output << "    таблица " << loss.table;
         if (loss.column.empty()) {
             output << " целиком, строк: " << loss.count << '\n';
         } else {
@@ -36,8 +35,8 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
     switch (status.state) {
     case InfobaseState::Ready:
         output << name << ": готова\n";
-        for (const std::string& step : status.report.applied) {
-            output << "    выполнен шаг " << step << '\n';
+        for (const std::string& action : status.report.actions) {
+            output << "    " << action << '\n';
         }
         if (!status.report.losses.empty()) {
             output << "  Удалены данные:\n";
@@ -51,12 +50,12 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
                << "    platform_server update-infobase " << name << ' ' << kAllowDataLoss << '\n';
         return;
     case InfobaseState::TablesDiffer:
-        output << name << ": закрыта, таблицы не совпадают с описанием Record, база не изменена\n";
+        output << name << ": закрыта, после реорганизации таблицы не совпали с описанием Record, "
+               << "база не изменена\n";
         for (const std::string& difference : status.differences) {
             output << "    " << difference << '\n';
         }
-        output << "  Нужен новый шаг миграции. Получить его заготовку:\n"
-               << "    platform_server draft-migration\n";
+        output << "  Это ошибка платформы, сообщите разработчику\n";
         return;
     case InfobaseState::Failed:
         output << name << ": закрыта, реорганизация не удалась, база не изменена\n"
@@ -96,16 +95,6 @@ int updateInfobase(const std::string& name, DataLossPolicy policy, InfobaseManag
     return status.state == InfobaseState::Ready ? 0 : 1;
 }
 
-int draftMigration(InfobaseManager& manager, std::ostream& output) {
-    const std::string draft = manager.draftMigrations();
-    if (draft.empty()) {
-        output << "Шаги миграций соответствуют описаниям Record, новый шаг не нужен\n";
-    } else {
-        output << draft;
-    }
-    return 0;
-}
-
 } // namespace
 
 int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manager,
@@ -131,9 +120,6 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         if (command == "update-infobase" && arguments.size() == 3 &&
             arguments[2] == kAllowDataLoss) {
             return updateInfobase(arguments[1], DataLossPolicy::Allow, manager, output);
-        }
-        if (command == "draft-migration" && arguments.size() == 1) {
-            return draftMigration(manager, output);
         }
         errors << "Неверная команда\n" << kHelp;
     } catch (const std::exception& error) {

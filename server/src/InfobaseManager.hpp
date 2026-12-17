@@ -1,8 +1,8 @@
 #pragma once
 
 #include <platform/kernel/Schema.hpp>
-#include <platform/storage/ApplyMigrations.hpp>
 #include <platform/storage/DatabaseServer.hpp>
+#include <platform/storage/Reorganization.hpp>
 
 #include <memory>
 #include <string>
@@ -13,8 +13,8 @@ namespace platform::server {
 // Всё, что модули дают серверу.
 struct Configuration {
     kernel::Schema schema;
-    // Зависимости раньше зависящих от них.
-    std::vector<storage::ModuleMigrations> migrations;
+    // Версии и обработчики обновления. Модулю без них достаётся версия 1.
+    std::vector<storage::ModuleUpdates> modules;
 };
 
 // Информационная база: отдельная база данных со своими пользователями и данными.
@@ -30,7 +30,7 @@ enum class InfobaseState {
     Ready,
     // Реорганизация удалит данные и ждёт подтверждения. База не изменена.
     NeedsConfirmation,
-    // После всех шагов таблицы не совпали с описанием Record: забыт шаг миграции.
+    // После реорганизации таблицы не совпали с описанием Record: ошибка платформы.
     // База не изменена.
     TablesDiffer,
     // Реорганизация не удалась. База не изменена.
@@ -40,17 +40,16 @@ enum class InfobaseState {
 struct InfobaseStatus {
     Infobase infobase;
     InfobaseState state = InfobaseState::Failed;
-    // Выполненные шаги, а при NeedsConfirmation - те, что предстоит выполнить.
-    storage::MigrationReport report = {};
+    // Что сделала реорганизация, а при NeedsConfirmation - что сделает после подтверждения.
+    storage::ReorganizationReport report = {};
     // Только при TablesDiffer: "нет колонки trade_product.weight".
     std::vector<std::string> differences = {};
     // Только при Failed.
     std::string error = {};
 };
 
-// Таблицы служебной базы со списком информационных баз. Выпущенные шаги не меняются, как и
-// у модулей.
-std::vector<storage::ModuleMigrations> catalogMigrations();
+// Таблицы служебной базы со списком информационных баз.
+storage::Target catalogTarget();
 
 // Удалять ли данные, если этого требует реорганизация.
 enum class DataLossPolicy { Ask, Allow };
@@ -73,10 +72,6 @@ public:
     InfobaseStatus update(const std::string& name, DataLossPolicy policy);
     // Все базы. Неудача одной не мешает остальным.
     std::vector<InfobaseStatus> updateAll();
-
-    // Заготовка шагов, которых не хватает, чтобы таблицы совпали с описанием Record.
-    // Пустая строка, если хватает. Считается во временной базе, информационные базы не затрагивает.
-    std::string draftMigrations();
 
 private:
     std::unique_ptr<storage::Connection> openCatalog();

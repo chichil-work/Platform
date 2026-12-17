@@ -97,7 +97,7 @@
   <a href="#build">Сборка и тесты</a>
   <a href="#run">Запуск сервера</a>
   <a href="#infobases">Информационные базы</a>
-  <a href="#new-step">Новый шаг миграции</a>
+  <a href="#new-step">Изменить Record</a>
   <a href="#commit">Перед коммитом</a>
   <a href="#browse-db">Посмотреть таблицы и записи</a>
   <a href="#troubles">Если что-то не так</a>
@@ -162,30 +162,31 @@
   <p>База <code>demo</code> для ручных проверок:</p>
   <pre>./build/release/bin/platform_server create-infobase demo
 ./build/release/bin/platform_server update-infobase demo</pre>
-  <p>После подзадачи, которая добавляет шаг миграции, <code>update-infobase demo</code> должен его выполнить и напечатать «выполнен шаг …». Пересоздавать базу нужно, только если об этом сказано в отчёте подзадачи.</p>
+  <p>После подзадачи, которая меняет описания Record или модули, <code>update-infobase demo</code> печатает, что изменилось: «добавлена колонка …», «версия модуля …». Пересоздавать базу нужно, только если об этом сказано в отчёте подзадачи.</p>
 </section>
 <!-- END:infobases -->
 
 <!-- BEGIN:new-step -->
 <section id="new-step">
-  <h2>Изменить Record и добавить шаг миграции</h2>
-  <p>Для разработчика модулей. Описания Record демо-модуля — в <code>modules/trade/shared/src/TradeModule.cpp</code>, шаги миграций — в <code>modules/trade/server/src/TradeMigrations.cpp</code>.</p>
-  <p>1. Измените описание Record и соберите сервер. Если забыть про миграцию, сервер не откроет базы и покажет, чего в них не хватает, например <code>нет колонки trade_product.weight</code>.</p>
-  <p>2. Получите заготовку шага. Информационные базы при этом не меняются: сервер сравнивает таблицы во временной базе и потом удаляет её.</p>
-  <pre>./build/release/bin/platform_server draft-migration</pre>
-  <p>3. Проверьте заготовку, замените <code>change_me</code> на понятное имя шага и вставьте шаг в конец списка шагов модуля. Выпущенные шаги не меняйте.</p>
-  <p>Если поле переименовано, в заготовке будут два закомментированных варианта: переименовать (данные сохранятся) или удалить и добавить (данные пропадут). Оставьте один.</p>
-  <p>4. Соберите и запустите сервер: он выполнит новый шаг во всех базах.</p>
+  <h2>Изменить Record</h2>
+  <p>Для разработчика модулей. Описания Record демо-модуля — в <code>modules/trade/shared/src/TradeModule.cpp</code>. Таблицы под них сервер строит сам, сравнивая описание с базой (D-049): шагов миграций больше нет.</p>
+  <p><b>Добавить поле</b> — допишите его в описание. <b>Удалить</b> — уберите; если в базах есть данные, сервер спросит подтверждения (до подзадачи 2.11 удаление окончательное). <b>Сменить тип</b> — поменяйте; сервер сменит тип, только если ни одно значение не изменится, например строка станет длиннее или дробное число без дробной части станет целым.</p>
+  <p><b>Переименовать</b> поле, табличную часть или Record — поменяйте имя и перечислите прежние в <code>previousNames</code>. Прежние имена не удаляйте: по ним базы, которые ещё не обновлены, найдут колонку с данными, а прежняя сборка сервера вернёт имя обратно.</p>
+  <pre>{.name = "base_price", .type = FieldType::decimal(15, 2), .previousNames = {"price"}},</pre>
+  <p>Без подсказки переименование — это удаление старого поля с данными и новое пустое поле.</p>
+  <p><b>Код обновления</b> — для того, что не сводится к одному полю (например, разбить ФИО на фамилию и имя), и для начальных данных. Увеличьте версию модуля в <code>modules/trade/server/src/TradeUpdates.cpp</code> и добавьте обработчик этой версии. Он выполняется, когда версия модуля в базе растёт, и может выполниться ещё раз после возврата на прежнюю сборку, поэтому повторный запуск не должен ничего ломать.</p>
+  <pre>return {"trade", 2, {storage::sqlHandler(2, "fill_codes", {{storage::DatabaseEngine::PostgreSql,
+    "UPDATE trade_product SET code = 'P-' || left(id::text, 8) WHERE code IS NULL"}})}};</pre>
   <h3>Попробовать, ничего не меняя насовсем</h3>
   <p>Нужна база <code>demo</code>. Добавьте в <code>TradeModule.cpp</code> строку в поля товара, после <code>unit</code>:</p>
   <pre>{"weight", FieldType::decimal(10, 3)},</pre>
-  <p>Соберите сервер, запустите его и получите заготовку:</p>
+  <p>Соберите и запустите сервер:</p>
   <pre>cmake --build --preset release --target platform_server
-./build/release/bin/platform_server
-./build/release/bin/platform_server draft-migration</pre>
-  <p>Сервер напишет, что база <code>demo</code> закрыта, потому что нет колонки <code>trade_product.weight</code>, и напечатает шаг с <code>AddColumn</code>. Сама база при этом не изменится. Потом верните файл и соберите сервер снова. С лишним полем не коммитьте: тест <code>InstalledModulesHaveAllMigrationSteps</code> не пройдёт.</p>
+./build/release/bin/platform_server</pre>
+  <p>Сервер напишет «demo: готова» и «добавлена колонка trade_product.weight». Потом верните файл, соберите и запустите сервер снова: он уберёт колонку <code>weight</code> без вопросов, потому что данных в ней нет.</p>
   <pre>git restore modules/trade/shared/src/TradeModule.cpp
-cmake --build --preset release --target platform_server</pre>
+cmake --build --preset release --target platform_server
+./build/release/bin/platform_server</pre>
 </section>
 <!-- END:new-step -->
 
@@ -233,13 +234,14 @@ psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
   JOIN platform_user a ON a.id = p.created_by'</pre>
   <p>Защита ссылок: PostgreSQL откажется удалить единицу, которая указана в товаре.</p>
   <pre>psql -d "$DB" -c 'DELETE FROM trade_unit'</pre>
-  <h3>Посмотреть результат миграций</h3>
-  <p>Этот тест создаёт базу первой версии, а потом обновляет её: <code>price</code> становится <code>base_price</code>, добавляются <code>weight</code> и <code>acme_discount</code>. После него повторите шаг 2, чтобы взять новую базу.</p>
+  <h3>Посмотреть результат реорганизации</h3>
+  <p>Этот тест создаёт <code>trade_goods</code> с полем <code>price</code>, переименовывает их по подсказкам в <code>trade_item</code> и <code>cost</code>, возвращает прежние имена, как сделала бы прежняя сборка, и снова переименовывает. После него повторите шаг 2, чтобы взять новую базу.</p>
   <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
-  --gtest_filter=DatabaseTest.AppliesOnlyNewStepsAndKeepsData</pre>
-  <p>Журнал выполненных шагов и сам товар:</p>
-  <pre>psql -d "$DB" -c 'SELECT * FROM platform__migration'
-psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
+  --gtest_filter=ReorganizationTest.RenamesByHintsBothWays</pre>
+  <p>Записанные прежние имена, версии модулей и сам товар:</p>
+  <pre>psql -d "$DB" -c 'SELECT * FROM platform__rename'
+psql -d "$DB" -c 'SELECT * FROM platform__module'
+psql -d "$DB" -x -c 'SELECT * FROM trade_item'</pre>
   <h3>Посмотреть сохранённый документ</h3>
   <p>Этот тест сохраняет поступление с тремя строками, а потом за одно сохранение удаляет строку, меняет другую, переставляет третью и добавляет новую. После него повторите шаг 2, чтобы взять новую базу.</p>
   <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
@@ -268,7 +270,6 @@ psql -d "$DB" -c 'SELECT l.line_number, p.title
     <tr><td><code>permission denied to create database</code></td><td>У учётной записи нет права создавать базы</td><td>Команда <code>ALTER ROLE</code> там же</td></tr>
     <tr><td><code>connection to server on socket ... failed</code></td><td>PostgreSQL не запущен</td><td><code>sudo systemctl start postgresql</code></td></tr>
     <tr><td><code>PLATFORM_PQXX_HEADERS_MATCH_LIBRARY - Failed</code></td><td>Особенность пакета libpqxx в Ubuntu 24.04</td><td>Ничего, это не ошибка: включается режим совместимости</td></tr>
-    <tr><td>Осталась база <code>platform_draft_...</code></td><td>Сервер прервали во время <code>draft-migration</code></td><td><code>dropdb имя_базы</code>: данных в ней нет</td></tr>
     <tr><td>Сборка ведёт себя странно после больших изменений</td><td>Устарел каталог сборки</td><td><code>rm -rf build</code> и собрать заново</td></tr>
   </table>
 </section>

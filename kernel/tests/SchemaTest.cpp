@@ -301,3 +301,38 @@ TEST(SchemaBuilder, LimitsTablePartTableName) {
     expectError([&] { builder.addTablePart("trade", "trade_unit", {longest + "a", FieldSet()}); },
                 "trade", longest + "a");
 }
+
+// Прежние имена (D-051) подчиняются тем же правилам, что и текущие.
+TEST(SchemaBuilder, ChecksPreviousNames) {
+    SchemaBuilder builder = tradeAndAcme();
+    EXPECT_NO_THROW(builder.addRecord(
+        "trade",
+        {.name = "trade_item",
+         .fields = FieldSet(
+             {{.name = "cost", .type = FieldType::decimal(15, 2), .previousNames = {"price"}}}),
+         .previousNames = {"trade_goods"}}));
+
+    EXPECT_THROW(
+        FieldSet({{"title", FieldType::text()},
+                  {.name = "name", .type = FieldType::text(), .previousNames = {"title"}}}),
+        KernelError);
+    expectError(
+        [&] {
+            builder.addRecord("trade",
+                              {.name = "trade_order", .fields = {}, .previousNames = {"order"}});
+        },
+        "trade", "order");
+    expectError(
+        [&] {
+            builder.addRecord(
+                "trade", {.name = "trade_order", .fields = {}, .previousNames = {"trade_unit"}});
+        },
+        "trade", "trade_unit");
+    expectError(
+        [&] {
+            builder.extendRecord(
+                "acme", "trade_product",
+                {{.name = "acme_rate", .type = FieldType::integer(), .previousNames = {"rate"}}});
+        },
+        "acme", "rate");
+}

@@ -12,10 +12,8 @@ using platform::server::Infobase;
 using platform::server::InfobaseState;
 using platform::server::InfobaseStatus;
 using platform::server::test::InfobaseTest;
-using platform::storage::AddColumn;
-using platform::storage::DropColumn;
-using platform::storage::MigrationStep;
-using platform::storage::RenameColumn;
+using platform::storage::DatabaseEngine;
+using platform::storage::sqlHandler;
 using platform::storage::StorageError;
 
 TEST_F(InfobaseTest, CreatesSeveralInfobasesWithTables) {
@@ -23,16 +21,16 @@ TEST_F(InfobaseTest, CreatesSeveralInfobasesWithTables) {
     manager(firstVersion()).create(second);
     manager(firstVersion()).create(name_);
 
-    const std::vector<Infobase> infobases = manager({}).list();
+    const std::vector<Infobase> infobases = manager().list();
     ASSERT_EQ(infobases.size(), 2U);
     EXPECT_EQ(infobases[0].name, name_);
     EXPECT_EQ(infobases[1].name, second);
-    EXPECT_EQ(query(name_, "SELECT title FROM trade_product"), "Болт");
-    EXPECT_EQ(query(second, "SELECT title FROM trade_product"), "Болт");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_product"), "0");
+    EXPECT_EQ(query(second, "SELECT count(*) FROM trade_product"), "0");
 }
 
 TEST_F(InfobaseTest, RejectsDuplicateAndInvalidNames) {
-    auto infobases = manager({});
+    auto infobases = manager();
     infobases.create(name_);
     EXPECT_THROW(infobases.create(name_), StorageError);
     for (const std::string& name :
@@ -44,10 +42,11 @@ TEST_F(InfobaseTest, RejectsDuplicateAndInvalidNames) {
 }
 
 TEST_F(InfobaseTest, FailedCreationLeavesNothing) {
-    const auto broken = withStep("broken", DropColumn{"trade_product", "missing"});
-    EXPECT_THROW(manager(broken).create(name_), StorageError);
+    const Updates broken = {
+        {"trade", 1, {sqlHandler(1, "broken", {{DatabaseEngine::PostgreSql, "SELECT nothing"}})}}};
+    EXPECT_THROW(manager(firstVersion(), broken).create(name_), StorageError);
     EXPECT_FALSE(server()->databaseExists("infobase_" + name_));
-    EXPECT_TRUE(manager({}).list().empty());
+    EXPECT_TRUE(manager().list().empty());
     // Имя осталось свободным.
     EXPECT_NO_THROW(manager(firstVersion()).create(name_));
 }
@@ -55,28 +54,33 @@ TEST_F(InfobaseTest, FailedCreationLeavesNothing) {
 TEST_F(InfobaseTest, DoesNotTouchUnknownDatabase) {
     const std::string database = "infobase_" + name_;
     server()->createDatabase(database);
-    EXPECT_THROW(manager({}).create(name_), StorageError);
+    EXPECT_THROW(manager().create(name_), StorageError);
     EXPECT_TRUE(server()->databaseExists(database));
     server()->dropDatabase(database);
 }
 
 TEST_F(InfobaseTest, UpdatesTablesOnStart) {
     manager(firstVersion()).create(name_);
-    auto updated =
-        manager(withStep("rename_price", RenameColumn{"trade_product", "price", "cost"}));
+    addBolt(name_);
+    auto updated = manager(productSchema({
+        {"title", FieldType::text()},
+        {.name = "cost", .type = FieldType::decimal(15, 2), .previousNames = {"price"}},
+    }));
 
     const std::vector<InfobaseStatus> statuses = updated.updateAll();
     ASSERT_EQ(statuses.size(), 1U);
     EXPECT_EQ(statuses[0].state, InfobaseState::Ready);
-    EXPECT_EQ(statuses[0].report.applied, std::vector<std::string>{"trade/0002 rename_price"});
+    EXPECT_EQ(statuses[0].report.actions,
+              std::vector<std::string>{"колонка trade_product.price переименована в cost"});
     EXPECT_EQ(query(name_, "SELECT cost FROM trade_product"), "12.50");
 
-    EXPECT_TRUE(updated.updateAll().at(0).report.applied.empty());
+    EXPECT_TRUE(updated.updateAll().at(0).report.actions.empty());
 }
 
 TEST_F(InfobaseTest, DataLossNeedsConfirmation) {
     manager(firstVersion()).create(name_);
-    auto updated = manager(withStep("drop_price", DropColumn{"trade_product", "price"}));
+    addBolt(name_);
+    auto updated = manager(productSchema({{"title", FieldType::text()}}));
 
     const InfobaseStatus asked = updated.updateAll().at(0);
     EXPECT_EQ(asked.state, InfobaseState::NeedsConfirmation);
@@ -105,34 +109,5 @@ TEST_F(InfobaseTest, FailedInfobaseDoesNotStopOthers) {
 }
 
 TEST_F(InfobaseTest, UpdateRequiresKnownInfobase) {
-    EXPECT_THROW(manager({}).update(name_, DataLossPolicy::Ask), StorageError);
-}
-
-TEST_F(InfobaseTest, ForgottenStepClosesInfobaseUntilItIsAdded) {
-    const auto first = productSchema({{"title", FieldType::string(50)}});
-    const auto second =
-        productSchema({{"title", FieldType::string(50)}, {"weight", FieldType::decimal(10, 3)}});
-    auto migrations = createTablesOf(first);
-    manager(migrations, first).create(name_);
-
-    // Поле в Record добавили, а шаг миграции - нет.
-    auto forgotten = manager(migrations, second);
-    const InfobaseStatus closed = forgotten.updateAll().at(0);
-    EXPECT_EQ(closed.state, InfobaseState::TablesDiffer);
-    EXPECT_EQ(closed.differences, std::vector<std::string>{"нет колонки trade_product.weight"});
-    EXPECT_NE(forgotten.draftMigrations().find("AddColumn{\"trade_product\", fieldColumn({"
-                                               "\"weight\", FieldType::decimal(10, 3)})}"),
-              std::string::npos);
-    // Новую базу с неполными таблицами сервер тоже не создаст.
-    EXPECT_THROW(forgotten.create(name_ + "b"), StorageError);
-    EXPECT_FALSE(server()->databaseExists("infobase_" + name_ + "b"));
-
-    // Шаг из заготовки исправляет базу.
-    MigrationStep step{2, "add_weight", {}};
-    step.operations.emplace_back(AddColumn{
-        "trade_product", platform::storage::fieldColumn({"weight", FieldType::decimal(10, 3)})});
-    migrations.at(1).steps.push_back(step);
-    auto fixed = manager(migrations, second);
-    EXPECT_EQ(fixed.updateAll().at(0).state, InfobaseState::Ready);
-    EXPECT_EQ(fixed.draftMigrations(), "");
+    EXPECT_THROW(manager().update(name_, DataLossPolicy::Ask), StorageError);
 }

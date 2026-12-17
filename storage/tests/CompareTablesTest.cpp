@@ -1,7 +1,6 @@
 #include "TestDatabase.hpp"
 #include "TestSchema.hpp"
 #include <platform/storage/CompareTables.hpp>
-#include <platform/storage/DraftMigrations.hpp>
 
 #include <gtest/gtest.h>
 
@@ -43,25 +42,16 @@ void removeColumn(Tables& tables, const std::string& table, const std::string& n
                   [&name](const ColumnDefinition& column) { return column.name == name; });
 }
 
-std::string draft(const Tables& actual) {
-    const auto schema = makeTestSchema();
-    return draftMigrations(compareTables(schema, actual), schema, {});
-}
-
-bool contains(const std::string& text, const std::string& part) {
-    return text.find(part) != std::string::npos;
-}
-
 } // namespace
 
 TEST(CompareTables, FindsNothingInSameTables) {
     const auto schema = makeTestSchema();
     Tables tables = describeTables(schema);
-    // Чужая таблица и журнал миграций не мешают.
+    // Чужая таблица и служебные таблицы реорганизации не мешают.
     tables.push_back({"audit_log"});
-    tables.push_back({"platform__migration"});
+    tables.push_back({"platform__module"});
+    tables.push_back({"platform__rename"});
     EXPECT_TRUE(compareTables(schema, tables).empty());
-    EXPECT_EQ(draft(tables), "");
 }
 
 TEST(CompareTables, IgnoresColumnOrder) {
@@ -91,85 +81,6 @@ TEST(CompareTables, DescribesDifferences) {
                   "нет таблицы trade_receipt__lines",
                   "лишняя таблица trade_old",
               }));
-}
-
-TEST(DraftMigrations, AddsColumn) {
-    Tables tables = describeTables(makeTestSchema());
-    removeColumn(tables, "trade_product", "price");
-    EXPECT_EQ(draft(tables),
-              "// Модуль trade. Проверьте, назовите шаг и добавьте его в конец шагов модуля.\n"
-              "{1,\n"
-              " \"change_me\",\n"
-              " {\n"
-              "     AddColumn{\"trade_product\", "
-              "fieldColumn({\"price\", FieldType::decimal(15, 2)})},\n"
-              " }},\n");
-}
-
-TEST(DraftMigrations, NumbersStepAfterExistingOnes) {
-    const auto schema = makeTestSchema();
-    Tables tables = describeTables(schema);
-    removeColumn(tables, "trade_product", "price");
-    const std::vector<ModuleMigrations> migrations = {
-        {"trade", {{1, "first", {}}, {2, "second", {}}}}};
-    EXPECT_TRUE(contains(draftMigrations(compareTables(schema, tables), schema, migrations),
-                         "{3,\n \"change_me\""));
-}
-
-TEST(DraftMigrations, CreatesTablesOfEachModuleSeparately) {
-    const std::string text = draft({});
-    EXPECT_TRUE(contains(text, "recordTable(\"platform_user\", FieldSet({"));
-    EXPECT_TRUE(contains(text, "tablePartTable(\"trade_receipt\", \"lines\", FieldSet({"));
-    // Поле заказчика добавляет его модуль, а не trade.
-    EXPECT_TRUE(contains(text, "     AddColumn{\"trade_product\", fieldColumn({\"acme_discount\", "
-                               "FieldType::decimal(5, 2)})},\n"));
-    EXPECT_LT(text.find("// Модуль acme"), text.find("acme_discount"));
-    // Служебные колонки добавит сервер.
-    EXPECT_FALSE(contains(text, "created_by"));
-    EXPECT_FALSE(contains(text, "record_id"));
-}
-
-TEST(DraftMigrations, LeavesRenameToDeveloper) {
-    Tables tables = describeTables(makeTestSchema());
-    columnNamed(tables, "trade_product", "price").name = "cost";
-    const std::string text = draft(tables);
-    EXPECT_TRUE(contains(text, "// RenameColumn{\"trade_product\", \"cost\", \"price\"},\n"));
-    EXPECT_TRUE(contains(text, "// AddColumn{\"trade_product\""));
-    EXPECT_TRUE(contains(text, "// DropColumn{\"trade_product\", \"cost\"},\n"));
-}
-
-TEST(DraftMigrations, ChangesTypeOnlyWithoutDataLoss) {
-    Tables tables = describeTables(makeTestSchema());
-    columnNamed(tables, "trade_product", "title").type.maxLength = 50;
-    EXPECT_TRUE(contains(draft(tables),
-                         "     ChangeColumnType{\"trade_product\", \"title\", "
-                         "{ColumnKind::String, 0, 0, 50}, {ColumnKind::String, 0, 0, 100}},\n"));
-
-    columnNamed(tables, "trade_product", "title").type.maxLength = 200;
-    const std::string text = draft(tables);
-    EXPECT_FALSE(contains(text, "ChangeColumnType"));
-    EXPECT_TRUE(contains(text, "// trade_product.title: string(200) -> string(100)"));
-}
-
-TEST(DraftMigrations, ExplainsMissingIndex) {
-    Tables tables = describeTables(makeTestSchema());
-    columnNamed(tables, "trade_product", "unit").indexed = false;
-    const std::string text = draft(tables);
-    EXPECT_TRUE(contains(text, "по описанию reference(\"trade_unit\"), с индексом.\n"));
-    EXPECT_TRUE(contains(text, "нужен ExecuteSql"));
-    EXPECT_FALSE(contains(text, "перенос данных"));
-}
-
-TEST(DraftMigrations, DropsPartBeforeItsRecord) {
-    Tables tables = describeTables(makeTestSchema());
-    tables.push_back({"trade_old"});
-    tables.push_back({"trade_old__lines"});
-    const std::string text = draft(tables);
-    const auto part = text.find("DropTable{\"trade_old__lines\"}");
-    const auto record = text.find("DropTable{\"trade_old\"}");
-    ASSERT_NE(part, std::string::npos);
-    ASSERT_NE(record, std::string::npos);
-    EXPECT_LT(part, record);
 }
 
 TEST_F(DatabaseTest, ReadsTablesExactlyAsDescribed) {
