@@ -2,6 +2,8 @@
 #include <platform/storage/StorageError.hpp>
 #include <platform/storage/TableDefinition.hpp>
 
+#include <cstddef>
+#include <string>
 #include <utility>
 
 namespace platform::storage {
@@ -68,30 +70,49 @@ ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field) {
 
 TableDefinition recordTable(const std::string& record, const kernel::FieldSet& fields) {
     TableDefinition table{record};
-    table.columns = {
-        idColumn(),
-        serviceColumn("version", ColumnKind::Integer),
-        serviceColumn("deleted", ColumnKind::Boolean),
-        userColumn("created_by"),
-        serviceColumn("created_at", ColumnKind::DateTime),
-        userColumn("updated_by"),
-        serviceColumn("updated_at", ColumnKind::DateTime),
-    };
+    table.kind = TableKind::Record;
     appendFields(table, fields);
     return table;
 }
 
 TableDefinition tablePartTable(const std::string& record, const std::string& part,
                                const kernel::FieldSet& fields) {
-    ColumnDefinition owner = serviceColumn("record_id", ColumnKind::Uuid);
-    owner.reference = ColumnReference{record, true};
-    owner.indexed = true;
-
     TableDefinition table{kernel::tablePartTableName(record, part)};
-    table.columns = {idColumn(), std::move(owner),
-                     serviceColumn("line_number", ColumnKind::Integer)};
+    table.kind = TableKind::TablePart;
     appendFields(table, fields);
     return table;
+}
+
+TableDefinition withServiceColumns(const TableDefinition& table) {
+    std::vector<ColumnDefinition> columns;
+    switch (table.kind) {
+    case TableKind::Plain:
+        return table;
+    case TableKind::Record:
+        columns = {
+            idColumn(),
+            serviceColumn("version", ColumnKind::Integer),
+            serviceColumn("deleted", ColumnKind::Boolean),
+            userColumn("created_by"),
+            serviceColumn("created_at", ColumnKind::DateTime),
+            userColumn("updated_by"),
+            serviceColumn("updated_at", ColumnKind::DateTime),
+        };
+        break;
+    case TableKind::TablePart: {
+        const std::size_t separator = table.name.find("__");
+        if (separator == std::string::npos) {
+            throw StorageError("Табличная часть \"" + table.name + "\" без имени Record");
+        }
+        ColumnDefinition owner = serviceColumn("record_id", ColumnKind::Uuid);
+        owner.reference = ColumnReference{table.name.substr(0, separator), true};
+        owner.indexed = true;
+        columns = {idColumn(), std::move(owner), serviceColumn("line_number", ColumnKind::Integer)};
+        break;
+    }
+    }
+    columns.insert(columns.end(), table.columns.begin(), table.columns.end());
+    return {table.name, std::move(columns)};
 }
 
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
@@ -100,9 +121,10 @@ std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
     }
     std::vector<TableDefinition> tables;
     for (const auto& record : schema.records()) {
-        tables.push_back(recordTable(record->name, record->fields));
+        tables.push_back(withServiceColumns(recordTable(record->name, record->fields)));
         for (const kernel::TablePartDescriptor& part : record->tableParts) {
-            tables.push_back(tablePartTable(record->name, part.name, part.fields));
+            tables.push_back(
+                withServiceColumns(tablePartTable(record->name, part.name, part.fields)));
         }
     }
     return tables;

@@ -43,7 +43,8 @@ storage::ColumnDefinition requiredString(std::string name, std::size_t maxLength
     return column;
 }
 
-// Таблицы служебной базы. Выпущенные шаги не меняются, как и у модулей.
+} // namespace
+
 std::vector<storage::ModuleMigrations> catalogMigrations() {
     constexpr std::size_t kEngineLength = 20;
 
@@ -61,6 +62,8 @@ std::vector<storage::ModuleMigrations> catalogMigrations() {
         }};
     return {{"catalog", {{1, "create_tables", {storage::CreateTables{{infobases}}}}}}};
 }
+
+namespace {
 
 std::vector<Infobase> readInfobases(storage::Transaction& transaction) {
     std::vector<Infobase> infobases;

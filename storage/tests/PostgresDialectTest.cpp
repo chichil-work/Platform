@@ -107,7 +107,7 @@ TEST(PostgresDialect, BuildsRecordQueries) {
     EXPECT_EQ(dialect.updateRow("trade_unit", {"version", "title"}),
               R"(UPDATE "trade_unit" SET "version" = $1, "title" = $2 WHERE "id" = $3)");
     EXPECT_EQ(dialect.selectRecord("trade_unit", {"title"}, RowLock::ForUpdate),
-              R"(SELECT "title" FROM "trade_unit" WHERE "id" = $1 FOR UPDATE)");
+              R"(SELECT "title" FROM "trade_unit" WHERE "id" = $1 FOR NO KEY UPDATE)");
 }
 
 TEST(PostgresDialect, RejectsUnexpectedText) {

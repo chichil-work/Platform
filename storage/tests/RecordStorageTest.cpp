@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <future>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -32,6 +33,8 @@ namespace {
 // База с таблицами тестовой схемы и двумя встроенными пользователями.
 class RecordStorageTest : public test::DatabaseTest {
 protected:
+    const Schema schema_ = test::makeTestSchema();
+
     void SetUp() override {
         DatabaseTest::SetUp();
         if (IsSkipped()) {
@@ -45,6 +48,7 @@ protected:
     }
 
     Record newRecord(std::string_view name) const { return Record::create(schema_.get(name)); }
+    std::unique_ptr<Connection> connect() const { return database_->connect(); }
 
     // Каждый вызов - отдельное подключение и транзакция, как у разных клиентов.
     Record save(const ChangeSet& changes, const Uuid& user = kSystemUserId) {
@@ -83,7 +87,6 @@ private:
         save(user);
     }
 
-    const Schema schema_ = test::makeTestSchema();
     std::optional<test::TemporaryDatabase> database_;
 };
 
@@ -247,6 +250,46 @@ TEST_F(RecordStorageTest, RequiresMandatoryFields) {
         EXPECT_EQ(failure.errors()[1].path, "lines[1].product");
     }
     EXPECT_FALSE(load("trade_receipt", receipt.id()));
+}
+
+// Обязательное поле могло появиться, когда запись уже была. Пометить её на удаление можно и так.
+TEST_F(RecordStorageTest, DeletionMarkIgnoresEmptyRequiredFields) {
+    const Uuid id = savedProduct("Болт").id();
+    connect()->execute(
+        {"UPDATE trade_product SET title = NULL WHERE id = '" + id.toString() + "'"});
+
+    Record product = load("trade_product", id).value();
+    product.setDeleted(true);
+    product = save(product);
+    EXPECT_TRUE(load("trade_product", id)->isDeleted());
+    product.setDeleted(false);
+    product = save(product);
+    EXPECT_FALSE(load("trade_product", id)->isDeleted());
+
+    product.set("price", Decimal(1250, 2));
+    EXPECT_THROW(save(product), ValidationFailed);
+}
+
+// Пока документ со ссылкой на товар не сохранён до конца, сам товар можно менять.
+TEST_F(RecordStorageTest, ReferenceDoesNotBlockSavingTarget) {
+    Record product = savedProduct("Болт");
+    Record receipt = newRecord("trade_receipt");
+    receipt.set("date", Date::parse("2026-12-17").value());
+    receipt.tablePart("lines").addRow().set("product", product.id());
+
+    const auto receiptConnection = connect();
+    const auto receiptTransaction = receiptConnection->begin();
+    RecordStorage(*receiptTransaction, receiptConnection->dialect(), schema_)
+        .save(receipt.collectChanges(), kSystemUserId);
+    // Проверка ссылки блокирует строку товара от удаления до конца транзакции.
+    receiptTransaction->checkReferences();
+
+    const auto productConnection = connect();
+    const auto productTransaction = productConnection->begin();
+    productTransaction->execute("SET LOCAL lock_timeout = '100ms'");
+    product.set("title", std::string("Болт М6"));
+    EXPECT_NO_THROW(RecordStorage(*productTransaction, productConnection->dialect(), schema_)
+                        .save(product.collectChanges(), kSystemUserId));
 }
 
 TEST_F(RecordStorageTest, RejectsBrokenReferencesAndUnknownUsers) {

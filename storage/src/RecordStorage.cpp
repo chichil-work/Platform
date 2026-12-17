@@ -139,8 +139,10 @@ kernel::Record RecordStorage::save(const kernel::ChangeSet& changes, const Uuid&
     if (!record.isModified()) {
         return record;
     }
-    if (std::vector<kernel::ValidationError> errors = record.validate(); !errors.empty()) {
-        throw ValidationFailed(changes.record, std::move(errors));
+    if (!record.changesOnlyDeletionMark()) {
+        if (std::vector<kernel::ValidationError> errors = record.validate(); !errors.empty()) {
+            throw ValidationFailed(changes.record, std::move(errors));
+        }
     }
 
     // Только то, что действительно отличается от записи в базе.

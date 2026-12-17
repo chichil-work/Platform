@@ -56,22 +56,35 @@ struct ColumnDefinition {
     friend bool operator==(const ColumnDefinition&, const ColumnDefinition&) = default;
 };
 
+enum class TableKind {
+    // В columns перечислены все колонки.
+    Plain,
+    // Таблица Record или табличной части: в columns только поля модуля.
+    Record,
+    TablePart
+};
+
 struct TableDefinition {
     std::string name;
     std::vector<ColumnDefinition> columns = {};
+    TableKind kind = TableKind::Plain;
 
     friend bool operator==(const TableDefinition&, const TableDefinition&) = default;
 };
 
-// Таблица Record: служебные колонки и поля. Состав служебных колонок менять нельзя: он входит
-// в уже выпущенные шаги миграций.
+// Таблица Record для шага миграции: только поля. Служебные колонки добавляет сервер, поэтому
+// их состав не входит в контрольные суммы шагов модулей.
 TableDefinition recordTable(const std::string& record, const kernel::FieldSet& fields);
-// Таблица строк табличной части.
+// Таблица строк табличной части, тоже только поля.
 TableDefinition tablePartTable(const std::string& record, const std::string& part,
                                const kernel::FieldSet& fields);
 ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
 
-// Таблицы для всех Record схемы: у каждого своя, у каждой табличной части тоже.
+// Та же таблица вида Plain: сначала служебные колонки, затем поля модуля.
+// Владельца табличной части берёт из имени: trade_receipt__lines принадлежит trade_receipt.
+TableDefinition withServiceColumns(const TableDefinition& table);
+
+// Полные таблицы вида Plain для всех Record схемы: у каждого своя, у каждой табличной части тоже.
 // StorageError, если Record есть, а модуля platform нет: на его пользователей ссылаются все записи.
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema);
 

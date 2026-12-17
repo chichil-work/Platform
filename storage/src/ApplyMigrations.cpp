@@ -89,7 +89,14 @@ std::vector<std::string> toSql(const MigrationOperation& operation, const SqlDia
     using Statements = std::vector<std::string>;
     return std::visit(
         detail::Overloaded{
-            [&](const CreateTables& create) { return dialect.createTables(create.tables); },
+            [&](const CreateTables& create) {
+                std::vector<TableDefinition> tables;
+                tables.reserve(create.tables.size());
+                for (const TableDefinition& table : create.tables) {
+                    tables.push_back(withServiceColumns(table));
+                }
+                return dialect.createTables(tables);
+            },
             [&](const DropTable& drop) { return dialect.dropTable(drop.table); },
             [&](const AddColumn& add) { return dialect.addColumn(add.table, add.column); },
             [&](const RenameColumn& rename) {
@@ -168,6 +175,18 @@ MigrationReport applyMigrations(Transaction& transaction, const SqlDialect& dial
         report.applied.push_back(pending.title);
     }
     return report;
+}
+
+std::map<std::string, std::string> stepChecksums(const std::vector<ModuleMigrations>& modules,
+                                                 DatabaseEngine engine) {
+    std::map<std::string, std::string> checksums;
+    for (const ModuleMigrations& migrations : modules) {
+        for (const MigrationStep& step : migrations.steps) {
+            checksums.emplace(detail::stepId(migrations.module, step.number),
+                              detail::stepChecksum(step, engine));
+        }
+    }
+    return checksums;
 }
 
 } // namespace platform::storage

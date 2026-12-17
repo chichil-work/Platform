@@ -124,7 +124,7 @@ TEST(DraftMigrations, CreatesTablesOfEachModuleSeparately) {
     EXPECT_TRUE(contains(text, "     AddColumn{\"trade_product\", fieldColumn({\"acme_discount\", "
                                "FieldType::decimal(5, 2)})},\n"));
     EXPECT_LT(text.find("// Модуль acme"), text.find("acme_discount"));
-    // Служебные колонки добавит сама recordTable.
+    // Служебные колонки добавит сервер.
     EXPECT_FALSE(contains(text, "created_by"));
     EXPECT_FALSE(contains(text, "record_id"));
 }

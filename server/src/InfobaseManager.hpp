@@ -48,6 +48,10 @@ struct InfobaseStatus {
     std::string error = {};
 };
 
+// Таблицы служебной базы со списком информационных баз. Выпущенные шаги не меняются, как и
+// у модулей.
+std::vector<storage::ModuleMigrations> catalogMigrations();
+
 // Удалять ли данные, если этого требует реорганизация.
 enum class DataLossPolicy { Ask, Allow };
 

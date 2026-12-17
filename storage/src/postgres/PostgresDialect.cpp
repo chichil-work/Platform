@@ -252,7 +252,7 @@ std::string PostgresDialect::selectRecord(const std::string& table,
                                           const std::vector<std::string>& columns,
                                           RowLock lock) const {
     return "SELECT " + nameList(columns) + " FROM " + quoteName(table) + " WHERE \"id\" = $1" +
-           (lock == RowLock::ForUpdate ? " FOR UPDATE" : "");
+           (lock == RowLock::ForUpdate ? " FOR NO KEY UPDATE" : "");
 }
 
 std::string PostgresDialect::selectPartRows(const std::string& table,

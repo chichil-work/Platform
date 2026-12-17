@@ -120,8 +120,16 @@ bool Record::isModified() const noexcept {
     return isNew() || hasOwnChanges();
 }
 
+bool Record::changesOnlyDeletionMark() const noexcept {
+    return !isNew() && deleted_ != originalDeleted_ && !changesFieldsOrRows();
+}
+
 bool Record::hasOwnChanges() const noexcept {
-    if (deleted_ != originalDeleted_ || values_.isModified()) {
+    return deleted_ != originalDeleted_ || changesFieldsOrRows();
+}
+
+bool Record::changesFieldsOrRows() const noexcept {
+    if (values_.isModified()) {
         return true;
     }
     for (const TablePart& part : tableParts_) {

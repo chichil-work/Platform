@@ -140,8 +140,8 @@
   <pre>cmake --preset release &amp;&amp; cmake --build --preset release &amp;&amp; ctest --preset release</pre>
   <p>Отладочная, для работы в редакторе:</p>
   <pre>cmake --preset debug &amp;&amp; cmake --build --preset debug &amp;&amp; ctest --preset debug</pre>
-  <p>Почти всё время уходит на тесты с PostgreSQL: каждый создаёт свою базу. Чтобы прогнать тесты быстрее, запустите их по четыре сразу:</p>
-  <pre>ctest --preset asan -j 4</pre>
+  <p>Почти всё время уходит на тесты с PostgreSQL: каждый создаёт свою базу. Поэтому пресеты запускают тесты по четыре сразу. Если машина слабая, число можно уменьшить:</p>
+  <pre>ctest --preset asan -j 2</pre>
   <p>Если тесты хранилища помечены <code>Skipped</code>, не задана переменная <code>PLATFORM_TEST_POSTGRES</code>, см. <a href="#setup">подготовку</a>.</p>
 </section>
 <!-- END:build -->
@@ -181,6 +181,8 @@ psql -d infobase_demo -c 'SELECT * FROM platform__migration'</pre>
   <p>Команды удаления пока нет. Пока баз с нужными данными нет, можно удалить базу и весь список. <b>Восстановить их будет нельзя</b>, а остальные информационные базы сервер перестанет видеть.</p>
   <pre>dropdb infobase_demo
 dropdb platform_catalog</pre>
+  <p>Так один раз нужно сделать после подзадачи 2.8: базы, созданные раньше, не открываются с сообщением «Шаг platform/0001 изменён после выполнения» (D-044). Перед удалением убедитесь новой сборкой, что список баз читается (<code>list-infobases</code>), а <code>update-infobase demo</code> выдаёт именно это сообщение. После удаления создайте базу заново:</p>
+  <pre>./build/release/bin/platform_server create-infobase demo</pre>
   <p>Все команды сервера:</p>
   <pre>./build/release/bin/platform_server help</pre>
 </section>

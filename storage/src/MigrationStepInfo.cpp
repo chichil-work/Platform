@@ -12,6 +12,19 @@ namespace platform::storage::detail {
 namespace {
 
 // Формат описаний входит в контрольные суммы, которые уже лежат в базах: менять его нельзя.
+// Можно только добавлять новое, не меняя описания прежних операций.
+
+std::string describe(TableKind kind) {
+    switch (kind) {
+    case TableKind::Plain:
+        return "table";
+    case TableKind::Record:
+        return "record";
+    case TableKind::TablePart:
+        return "part";
+    }
+    throw StorageError("Неизвестный вид таблицы");
+}
 
 std::string describe(const ColumnType& type) {
     switch (type.kind) {
@@ -63,7 +76,7 @@ std::string describe(const MigrationOperation& operation, DatabaseEngine engine)
             [](const CreateTables& create) {
                 std::string text = "create_tables";
                 for (const TableDefinition& table : create.tables) {
-                    text += "\n  table " + table.name;
+                    text += "\n  " + describe(table.kind) + " " + table.name;
                     for (const ColumnDefinition& column : table.columns) {
                         text += "\n    " + describe(column);
                     }

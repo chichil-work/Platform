@@ -64,6 +64,9 @@ public:
 
     // Новая запись изменена всегда.
     bool isModified() const noexcept;
+    // Изменена только пометка удаления. При таком сохранении обязательные поля не проверяются:
+    // поле могло стать обязательным, когда запись уже была. У новой записи - всегда false.
+    bool changesOnlyDeletionMark() const noexcept;
     // Пустые обязательные поля записи и строк.
     std::vector<ValidationError> validate() const;
     // Текущее состояние.
@@ -83,6 +86,7 @@ private:
     Record(std::shared_ptr<const RecordDescriptor> descriptor, const Uuid& id);
 
     bool hasOwnChanges() const noexcept;
+    bool changesFieldsOrRows() const noexcept;
     std::size_t requireTablePart(std::string_view name) const;
 
     std::shared_ptr<const RecordDescriptor> descriptor_;

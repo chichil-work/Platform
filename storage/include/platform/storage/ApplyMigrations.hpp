@@ -5,6 +5,7 @@
 #include <platform/storage/Transaction.hpp>
 
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -44,5 +45,9 @@ struct MigrationReport {
 // или очередной не выполнился.
 MigrationReport applyMigrations(Transaction& transaction, const SqlDialect& dialect,
                                 const std::vector<ModuleMigrations>& modules);
+
+// Контрольные суммы в том виде, в каком их хранят базы: "trade/0001" -> "97deb74c3ed59105".
+std::map<std::string, std::string> stepChecksums(const std::vector<ModuleMigrations>& modules,
+                                                 DatabaseEngine engine);
 
 } // namespace platform::storage

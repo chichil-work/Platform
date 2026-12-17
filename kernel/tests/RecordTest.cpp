@@ -137,6 +137,27 @@ TEST(Record, DeletionMarkIsAModification) {
     EXPECT_FALSE(product.isModified());
 }
 
+TEST(Record, ChangesOnlyDeletionMark) {
+    const Schema schema = makeTestSchema();
+    Record created = Record::create(schema.get(Product::kRecordName));
+    created.setDeleted(true);
+    EXPECT_FALSE(created.changesOnlyDeletionMark());
+
+    Record product = loadedProduct();
+    EXPECT_FALSE(product.changesOnlyDeletionMark());
+    product.setDeleted(true);
+    EXPECT_TRUE(product.changesOnlyDeletionMark());
+    product.set(Product::kPrice, std::nullopt);
+    EXPECT_FALSE(product.changesOnlyDeletionMark());
+
+    // В снимке поступление уже помечено: снять пометку - тоже изменение только пометки.
+    Record receipt = Record::fromSnapshot(schema.get(Receipt::kRecordName), receiptSnapshot());
+    receipt.setDeleted(false);
+    EXPECT_TRUE(receipt.changesOnlyDeletionMark());
+    receipt.tablePart(Receipt::kLines).addRow();
+    EXPECT_FALSE(receipt.changesOnlyDeletionMark());
+}
+
 TEST(Record, ValidateFindsEmptyRequiredFields) {
     Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
     TablePart& lines = receipt.tablePart(Receipt::kLines);
