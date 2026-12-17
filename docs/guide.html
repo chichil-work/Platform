@@ -101,7 +101,8 @@
   <a href="#commit">Перед коммитом</a>
   <a href="#browse-db">Посмотреть таблицы и записи</a>
   <a href="#troubles">Если что-то не так</a>
-  <a class="other" href="architecture.html">Архитектура и план</a>
+  <a class="other" href="admin.html">Руководство администратора</a>
+  <a class="other" href="architecture.html" style="margin-top:0;border-top:none;padding-top:4px">Архитектура и план</a>
 </nav>
 
 <main>
@@ -150,41 +151,18 @@
 <section id="run">
   <h2>Запуск сервера</h2>
   <pre>./build/release/bin/platform_server</pre>
-  <p>Сервер печатает свою версию и версию PostgreSQL, реорганизует таблицы во всех <a href="#infobases">информационных базах</a>, показывает их состояние и завершается: сети в нём пока нет. По умолчанию он подключается к PostgreSQL на этой же машине. Другой адрес:</p>
-  <pre>PLATFORM_POSTGRES="host=db.local user=platform" ./build/release/bin/platform_server</pre>
-  <p>Пароль храните в <code>~/.pgpass</code>, а не в команде: она остаётся в истории терминала.</p>
+  <p>Сервер реорганизует таблицы во всех информационных базах, показывает их состояние и завершается: сети в нём пока нет. Подключение к PostgreSQL, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>.</p>
 </section>
 <!-- END:run -->
 
 <!-- BEGIN:infobases -->
 <section id="infobases">
-  <h2>Информационные базы без GUI</h2>
-  <p>Все команды выполняются на машине сервера. Создавать базы в PostgreSQL вручную не нужно.</p>
-  <h3>Создать базу и посмотреть список</h3>
-  <p>Имя — строчные латинские буквы, цифры и одиночные подчёркивания, не больше 54 символов.</p>
+  <h2>Информационные базы</h2>
+  <p>Команды сервера, состояния баз, удаление, копии и просмотр истории перенесены в <a href="admin.html">руководство администратора</a>. Здесь только то, что нужно при разработке.</p>
+  <p>База <code>demo</code> для ручных проверок:</p>
   <pre>./build/release/bin/platform_server create-infobase demo
-./build/release/bin/platform_server list-infobases</pre>
-  <h3>Реорганизация таблиц</h3>
-  <p>Выполняется сама при каждом запуске сервера. Для одной базы её можно запустить отдельно:</p>
-  <pre>./build/release/bin/platform_server update-infobase demo</pre>
-  <p>Если реорганизация удалит данные, сервер ничего не меняет, держит базу закрытой и показывает, что пропадёт: шаг, таблицу, колонку и количество значений. Сделайте копию и подтвердите:</p>
-  <pre>pg_dump -d infobase_demo -F c -f demo.dump
-./build/release/bin/platform_server update-infobase demo --allow-data-loss</pre>
-  <h3>Где это лежит</h3>
-  <p>Информационная база <code>demo</code> хранится в базе PostgreSQL <code>infobase_demo</code>, список всех баз — в <code>platform_catalog</code>:</p>
-  <pre>psql -d platform_catalog -c 'SELECT * FROM catalog_infobase'
-psql -d infobase_demo -c '\dt'
-psql -d infobase_demo -c 'SELECT * FROM platform__migration'</pre>
-  <p>В новой базе есть журнал миграций <code>platform__migration</code>, пользователи <code>platform_user</code> и таблицы демо-модуля <code>trade</code>. Встроенных пользователей трое, автор каждого — Система:</p>
-  <pre>psql -d infobase_demo -c 'SELECT id, name, created_by FROM platform_user ORDER BY id'</pre>
-  <h3>Начать заново</h3>
-  <p>Команды удаления пока нет. Пока баз с нужными данными нет, можно удалить базу и весь список. <b>Восстановить их будет нельзя</b>, а остальные информационные базы сервер перестанет видеть.</p>
-  <pre>dropdb infobase_demo
-dropdb platform_catalog</pre>
-  <p>Так один раз нужно сделать после подзадачи 2.8: базы, созданные раньше, не открываются с сообщением «Шаг platform/0001 изменён после выполнения» (D-044). Перед удалением убедитесь новой сборкой, что список баз читается (<code>list-infobases</code>), а <code>update-infobase demo</code> выдаёт именно это сообщение. После удаления создайте базу заново:</p>
-  <pre>./build/release/bin/platform_server create-infobase demo</pre>
-  <p>Все команды сервера:</p>
-  <pre>./build/release/bin/platform_server help</pre>
+./build/release/bin/platform_server update-infobase demo</pre>
+  <p>После подзадачи, которая добавляет шаг миграции, <code>update-infobase demo</code> должен его выполнить и напечатать «выполнен шаг …». Пересоздавать базу нужно, только если об этом сказано в отчёте подзадачи.</p>
 </section>
 <!-- END:infobases -->
 
