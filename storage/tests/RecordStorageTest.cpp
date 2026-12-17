@@ -17,6 +17,7 @@
 
 using namespace platform::storage;
 using platform::kernel::ChangeSet;
+using platform::kernel::Commit;
 using platform::kernel::Date;
 using platform::kernel::DateTime;
 using platform::kernel::Decimal;
@@ -51,13 +52,16 @@ protected:
     std::unique_ptr<Connection> connect() const { return database_->connect(); }
 
     // Каждый вызов - отдельное подключение и транзакция, как у разных клиентов.
-    Record save(const ChangeSet& changes, const Uuid& user = kSystemUserId) {
+    std::vector<Record> save(const Commit& commit, const Uuid& user = kSystemUserId) {
         const auto connection = database_->connect();
         const auto transaction = connection->begin();
-        Record saved =
-            RecordStorage(*transaction, connection->dialect(), schema_).save(changes, user);
+        std::vector<Record> saved =
+            RecordStorage(*transaction, connection->dialect(), schema_).save(commit, user);
         transaction->commit();
         return saved;
+    }
+    Record save(const ChangeSet& changes, const Uuid& user = kSystemUserId) {
+        return save(Commit{Uuid::generateV7(), {changes}}, user).front();
     }
     Record save(const Record& record, const Uuid& user = kSystemUserId) {
         return save(record.collectChanges(), user);
@@ -67,6 +71,18 @@ protected:
         const auto connection = database_->connect();
         const auto transaction = connection->begin();
         return RecordStorage(*transaction, connection->dialect(), schema_).load(name, id);
+    }
+    std::vector<RecordChange> history(std::string_view name, const Uuid& id) {
+        const auto connection = database_->connect();
+        const auto transaction = connection->begin();
+        return RecordStorage(*transaction, connection->dialect(), schema_).history(name, id);
+    }
+    Record loadVersion(std::string_view name, const Uuid& id, std::int64_t version) {
+        const auto connection = database_->connect();
+        const auto transaction = connection->begin();
+        return RecordStorage(*transaction, connection->dialect(), schema_)
+            .loadVersion(name, id, version)
+            .value();
     }
 
     Record savedUnit(const std::string& title) {
@@ -280,7 +296,7 @@ TEST_F(RecordStorageTest, ReferenceDoesNotBlockSavingTarget) {
     const auto receiptConnection = connect();
     const auto receiptTransaction = receiptConnection->begin();
     RecordStorage(*receiptTransaction, receiptConnection->dialect(), schema_)
-        .save(receipt.collectChanges(), kSystemUserId);
+        .save(Commit{Uuid::generateV7(), {receipt.collectChanges()}}, kSystemUserId);
     // Проверка ссылки блокирует строку товара от удаления до конца транзакции.
     receiptTransaction->checkReferences();
 
@@ -288,8 +304,9 @@ TEST_F(RecordStorageTest, ReferenceDoesNotBlockSavingTarget) {
     const auto productTransaction = productConnection->begin();
     productTransaction->execute("SET LOCAL lock_timeout = '100ms'");
     product.set("title", std::string("Болт М6"));
-    EXPECT_NO_THROW(RecordStorage(*productTransaction, productConnection->dialect(), schema_)
-                        .save(product.collectChanges(), kSystemUserId));
+    EXPECT_NO_THROW(
+        RecordStorage(*productTransaction, productConnection->dialect(), schema_)
+            .save(Commit{Uuid::generateV7(), {product.collectChanges()}}, kSystemUserId));
 }
 
 TEST_F(RecordStorageTest, RejectsBrokenReferencesAndUnknownUsers) {
@@ -301,4 +318,96 @@ TEST_F(RecordStorageTest, RejectsBrokenReferencesAndUnknownUsers) {
     product.set("unit", Uuid::generateV7());
     EXPECT_THROW(save(product), StorageError);
     EXPECT_FALSE(load("trade_product", product.id()));
+}
+
+TEST_F(RecordStorageTest, CommitSavesAllOrNothing) {
+    Record unit = newRecord("trade_unit");
+    unit.set("title", std::string("шт"));
+    Record product = newRecord("trade_product");
+    product.set("title", std::string("Болт"));
+    product.set("unit", unit.id());
+    const Commit commit{Uuid::generateV7(), {unit.collectChanges(), product.collectChanges()}};
+    const std::vector<Record> saved = save(commit);
+    ASSERT_EQ(saved.size(), 2U);
+    EXPECT_EQ(saved[1].id(), product.id());
+    EXPECT_EQ(saved[0].audit()->updatedAt, saved[1].audit()->updatedAt);
+    EXPECT_EQ(history("trade_unit", unit.id()).at(0).commit, commit.id);
+    EXPECT_EQ(history("trade_product", product.id()).at(0).commit, commit.id);
+
+    // Товар сохраняется раньше поступления, но поступление не заполнено: не сохраняется ничего.
+    Record changed = saved[1];
+    changed.set("title", std::string("Болт М6"));
+    EXPECT_THROW(
+        save(Commit{Uuid::generateV7(),
+                    {newRecord("trade_receipt").collectChanges(), changed.collectChanges()}}),
+        ValidationFailed);
+    EXPECT_EQ(load("trade_product", product.id())->get("title"), Value(std::string("Болт")));
+
+    EXPECT_THROW(
+        save(Commit{Uuid::generateV7(), {changed.collectChanges(), changed.collectChanges()}}),
+        StorageError);
+}
+
+TEST_F(RecordStorageTest, HistoryKeepsEveryChange) {
+    Record product = savedProduct("Болт");
+    product.set("title", std::string("Болт М6"));
+    product.set("price", Decimal(1250, 2));
+    product = save(product, kAdministratorUserId);
+    product.setDeleted(true);
+    save(product);
+
+    const std::vector<RecordChange> changes = history("trade_product", product.id());
+    ASSERT_EQ(changes.size(), 3U);
+    // Значения новой записи лежат в ней самой.
+    EXPECT_EQ(changes[0].version, 1);
+    EXPECT_TRUE(changes[0].values.empty());
+    EXPECT_EQ(changes[1].user, kAdministratorUserId);
+    EXPECT_EQ(changes[1].values,
+              (std::vector<ValueChange>{
+                  {"trade_product", std::nullopt, "price", std::nullopt, "12.50"},
+                  {"trade_product", std::nullopt, "title", "Болт", "Болт М6"},
+              }));
+    EXPECT_EQ(changes[2].values, (std::vector<ValueChange>{
+                                     {"trade_product", std::nullopt, "deleted", "false", "true"},
+                                 }));
+}
+
+TEST_F(RecordStorageTest, LoadsAndRevertsOldVersion) {
+    const Uuid bolt = savedProduct("Болт").id();
+    const Uuid nut = savedProduct("Гайка").id();
+    Record receipt = newRecord("trade_receipt");
+    receipt.set("date", Date::parse("2026-12-17").value());
+    const Uuid first = receipt.tablePart("lines").addRow().id();
+    const Uuid second = receipt.tablePart("lines").addRow().id();
+    const Uuid third = receipt.tablePart("lines").addRow().id();
+    for (const Uuid& row : {first, second, third}) {
+        receipt.tablePart("lines").findRow(row)->set("product", bolt);
+    }
+    const Record version1 = save(receipt);
+
+    receipt = version1;
+    receipt.tablePart("lines").removeRow(first);
+    const Record version2 = save(receipt);
+
+    receipt = version2;
+    receipt.set("date", Date::parse("2026-12-18").value());
+    receipt.setDeleted(true);
+    receipt.tablePart("lines").findRow(second)->set("product", nut);
+    receipt.tablePart("lines").moveRow(third, 0);
+    receipt.tablePart("lines").addRow().set("product", nut);
+    save(receipt);
+
+    // Удаление первой строки не меняет номера остальных: в журнале только она сама.
+    EXPECT_EQ(history("trade_receipt", receipt.id()).at(1).values.size(), 2U);
+    EXPECT_EQ(loadVersion("trade_receipt", receipt.id(), 1).toSnapshot(), version1.toSnapshot());
+    EXPECT_EQ(loadVersion("trade_receipt", receipt.id(), 2).toSnapshot(), version2.toSnapshot());
+
+    // Вернуть версию - обычное сохранение: появляется версия 4 со старыми значениями.
+    Record current = load("trade_receipt", receipt.id()).value();
+    current.revertTo(version1.toSnapshot());
+    const Record reverted = save(current);
+    EXPECT_EQ(reverted.version(), 4);
+    EXPECT_EQ(reverted.toSnapshot().fields, version1.toSnapshot().fields);
+    EXPECT_EQ(reverted.toSnapshot().tableParts, version1.toSnapshot().tableParts);
+    EXPECT_EQ(load("trade_receipt", receipt.id())->toSnapshot(), reverted.toSnapshot());
 }

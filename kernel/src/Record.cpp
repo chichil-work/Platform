@@ -1,6 +1,8 @@
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/Record.hpp>
 
+#include <unordered_set>
+
 namespace platform::kernel {
 
 namespace {
@@ -224,6 +226,50 @@ void Record::applyChanges(const ChangeSet& changes) {
         }
         applied[index] = true;
         updated.tableParts_[index].applyChanges(change);
+    }
+    *this = std::move(updated);
+}
+
+void Record::revertTo(const RecordSnapshot& old) {
+    if (old.record != descriptor_->name || old.id != id_) {
+        throw KernelError("Record \"" + descriptor_->name + "\": снимок другой записи");
+    }
+    // Проверяет снимок так же, как при загрузке.
+    const Record target = fromSnapshot(descriptor_, old);
+
+    Record updated = *this;
+    updated.deleted_ = target.deleted_;
+    for (const FieldDescriptor& field : descriptor_->fields.all()) {
+        updated.values_.set(field.name, target.values_.get(field.name));
+    }
+    for (std::size_t i = 0; i < updated.tableParts_.size(); ++i) {
+        TablePart& part = updated.tableParts_[i];
+        const std::vector<Row>& wanted = target.tableParts_[i].rows();
+        std::unordered_set<Uuid> keep;
+        for (const Row& row : wanted) {
+            keep.insert(row.id());
+        }
+        std::vector<Uuid> extra;
+        for (const Row& row : part.rows()) {
+            if (keep.count(row.id()) == 0) {
+                extra.push_back(row.id());
+            }
+        }
+        for (const Uuid& id : extra) {
+            part.removeRow(id);
+        }
+        const FieldSet& fields = descriptor_->tableParts[i].fields;
+        for (std::size_t index = 0; index < wanted.size(); ++index) {
+            const Row& source = wanted[index];
+            Row* row = part.findRow(source.id());
+            if (row == nullptr) {
+                row = &part.addRow(source.id());
+            }
+            for (const FieldDescriptor& field : fields.all()) {
+                row->set(field.name, source.get(field.name));
+            }
+            part.moveRow(source.id(), index);
+        }
     }
     *this = std::move(updated);
 }

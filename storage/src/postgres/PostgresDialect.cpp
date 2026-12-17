@@ -261,6 +261,23 @@ std::string PostgresDialect::selectPartRows(const std::string& table,
            " WHERE \"record_id\" = $1 ORDER BY \"line_number\", \"id\"";
 }
 
+std::string PostgresDialect::selectChanges() const {
+    return std::string("SELECT \"version\", \"commit_id\", \"changed_by\", \"changed_at\" "
+                       "FROM ") +
+           quoteName(kChangeTable) +
+           " WHERE \"record\" = $1 AND \"record_id\" = $2 AND \"version\" >= $3 "
+           "ORDER BY \"version\"";
+}
+
+std::string PostgresDialect::selectChangeValues() const {
+    return std::string("SELECT c.\"version\", v.\"table_name\", v.\"row_id\", v.\"column_name\", "
+                       "v.\"old_value\", v.\"new_value\" FROM ") +
+           quoteName(kChangeValueTable) + " v JOIN " + quoteName(kChangeTable) +
+           " c ON c.\"id\" = v.\"change_id\""
+           " WHERE c.\"record\" = $1 AND c.\"record_id\" = $2 AND c.\"version\" >= $3"
+           " ORDER BY c.\"version\", v.\"table_name\", v.\"row_id\" NULLS FIRST, v.\"column_name\"";
+}
+
 std::optional<std::string> PostgresDialect::toText(const kernel::Value& value) const {
     using Text = std::optional<std::string>;
     return std::visit(detail::Overloaded{

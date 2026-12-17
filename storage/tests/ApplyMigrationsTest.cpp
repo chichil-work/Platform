@@ -260,3 +260,30 @@ TEST_F(DatabaseTest, SecondServerWaitsForFirst) {
     migrating->commit();
     EXPECT_NO_THROW(second->begin()->lockDatabase());
 }
+
+// История переименованного поля остаётся с ним, удалённое поле получает в журнале пометку шага.
+TEST_F(DatabaseTest, ChangeJournalFollowsColumns) {
+    const TemporaryDatabase database(server());
+    const auto connection = database.connect();
+    ModuleMigrations platform = platformModule();
+    addStep(platform, "create_change_journal", {CreateTables{changeJournalTables()}});
+    ModuleMigrations trade = tradeModule();
+    migrate(*connection, {platform, trade});
+
+    const std::string change = "'0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a03'";
+    connection->execute(
+        {"INSERT INTO platform_change VALUES (" + change + ", 'trade_product', " + kProduct +
+             ", 2, " + change + ", " + kSystem + ", now())",
+         "INSERT INTO platform_change_value (change_id, table_name, column_name, old_value, "
+         "new_value) VALUES (" +
+             change + ", 'trade_product', 'price', '10.00', '12.50'), (" + change +
+             ", 'trade_product', 'title', 'Болт', 'Болт М6')"});
+
+    addStep(trade, "change_fields",
+            {RenameColumn{"trade_product", "price", "base_price"},
+             DropColumn{"trade_product", "title"}});
+    migrate(*connection, {platform, trade});
+    EXPECT_EQ(queryValue(*connection, "SELECT string_agg(column_name, ', ' ORDER BY column_name) "
+                                      "FROM platform_change_value"),
+              "base_price, title (trade/0002)");
+}

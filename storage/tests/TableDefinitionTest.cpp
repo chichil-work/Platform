@@ -50,7 +50,7 @@ TEST(TableDefinition, EveryRecordAndTablePartHasTable) {
         names.push_back(table.name);
     }
     EXPECT_EQ(names, (Names{"platform_user", "trade_product", "trade_unit", "trade_receipt",
-                            "trade_receipt__lines"}));
+                            "trade_receipt__lines", "platform_change", "platform_change_value"}));
 }
 
 TEST(TableDefinition, RecordHasServiceColumnsFirst) {

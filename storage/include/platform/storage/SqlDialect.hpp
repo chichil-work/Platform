@@ -59,6 +59,13 @@ public:
     virtual std::string selectPartRows(const std::string& table,
                                        const std::vector<std::string>& columns) const = 0;
 
+    // Журнал изменений. Параметры обоих запросов: имя Record, id записи, наименьшая версия.
+    // Сохранения по возрастанию версии. Колонки: version, commit_id, changed_by, changed_at.
+    virtual std::string selectChanges() const = 0;
+    // Изменённые значения тех же сохранений по возрастанию версии.
+    // Колонки: version, table_name, row_id, column_name, old_value, new_value.
+    virtual std::string selectChangeValues() const = 0;
+
     // Значение параметра запроса. nullopt - NULL.
     virtual std::optional<std::string> toText(const kernel::Value& value) const = 0;
     // Значение колонки из результата запроса. StorageError, если текст не подходит к типу.

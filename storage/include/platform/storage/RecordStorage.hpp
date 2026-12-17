@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace platform::storage {
@@ -26,9 +27,34 @@ private:
     std::vector<kernel::ValidationError> errors_;
 };
 
-// Читает и сохраняет записи в пределах одной транзакции. Фиксирует её вызывающий: так можно
-// сохранить несколько связанных записей вместе. Права пользователя не проверяет.
-// Все аргументы конструктора должны жить дольше этого объекта.
+// Изменённое значение в журнале. Значения - текстом, который не зависит от СУБД.
+struct ValueChange {
+    // Таблица Record или табличной части.
+    std::string table;
+    // Только у строк табличной части.
+    std::optional<kernel::Uuid> rowId;
+    // Поле, deleted или line_number.
+    std::string column;
+    // nullopt - пусто.
+    std::optional<std::string> oldValue;
+    std::optional<std::string> newValue;
+
+    friend bool operator==(const ValueChange&, const ValueChange&) = default;
+};
+
+// Одно сохранение записи.
+struct RecordChange {
+    // Версия после сохранения.
+    std::int64_t version = 0;
+    kernel::Uuid commit;
+    kernel::Uuid user;
+    kernel::DateTime time;
+    // Пусто у создания: значения новой записи в журнал не пишутся.
+    std::vector<ValueChange> values = {};
+};
+
+// Читает и сохраняет записи в пределах одной транзакции. Фиксирует её вызывающий.
+// Права пользователя не проверяет. Все аргументы конструктора должны жить дольше этого объекта.
 class RecordStorage {
 public:
     RecordStorage(Transaction& transaction, const SqlDialect& dialect,
@@ -38,32 +64,66 @@ public:
     // nullopt, если её нет.
     std::optional<kernel::Record> load(std::string_view record, const kernel::Uuid& id);
 
-    // Применяет изменения к записи в базе и возвращает её новое состояние. Версию, автора и время
-    // ставит сама. Если изменений на самом деле нет, версия остаётся прежней.
+    // Применяет изменения пакета к записям в базе и возвращает их новое состояние в порядке
+    // пакета. Версии, автора и время ставит сама, время у всего пакета одно. Каждое сохранение
+    // пишет в журнал изменений. Если запись на самом деле не изменилась, её версия остаётся
+    // прежней.
     //   kernel::VersionConflict - запись уже другой версии, actual() == 0 - её нет в базе;
     //   ValidationFailed - не заполнены обязательные поля. Если меняется только пометка удаления,
     //   поля не проверяются;
     //   kernel::KernelError - изменения не подходят к описанию Record;
-    //   StorageError - ошибка СУБД. Ссылки на несуществующие записи находит commit().
+    //   StorageError - у пакета нет id, запись встречается в нём дважды или ошибка СУБД. Ссылки на
+    //   несуществующие записи находит commit().
     // После любой ошибки транзакцию нужно откатить.
-    kernel::Record save(const kernel::ChangeSet& changes, const kernel::Uuid& user);
+    std::vector<kernel::Record> save(const kernel::Commit& commit, const kernel::Uuid& user);
+
+    // Сохранения записи из журнала по возрастанию версии. Изменения, сделанные шагами миграций
+    // готовым SQL, сюда не попадают.
+    std::vector<RecordChange> history(std::string_view record, const kernel::Uuid& id);
+
+    // Запись в версии version: текущее состояние, в котором отменены более новые изменения.
+    // Поля, которых больше нет, пропускаются, значения разбираются по нынешнему типу поля.
+    // nullopt, если записи или версии нет или в журнале не хватает нужных сохранений.
+    std::optional<kernel::Record> loadVersion(std::string_view record, const kernel::Uuid& id,
+                                              std::int64_t version);
 
 private:
     using Descriptor = std::shared_ptr<const kernel::RecordDescriptor>;
+    // Номера строк в базе: id строки -> line_number, по табличным частям.
+    using PartLines = std::unordered_map<kernel::Uuid, std::int64_t>;
+    using LineNumbers = std::unordered_map<std::string, PartLines>;
 
+    struct Stored {
+        kernel::RecordSnapshot snapshot;
+        LineNumbers lines;
+    };
+
+    // Запись и строки одной версии, без блокировки.
+    std::optional<Stored> readConsistent(const kernel::RecordDescriptor& descriptor,
+                                         const kernel::Uuid& id);
     std::optional<kernel::RecordSnapshot> readRecord(const kernel::RecordDescriptor& descriptor,
                                                      const kernel::Uuid& id, RowLock lock);
     std::vector<kernel::TablePartSnapshot>
-    readTableParts(const kernel::RecordDescriptor& descriptor, const kernel::Uuid& id);
+    readTableParts(const kernel::RecordDescriptor& descriptor, const kernel::Uuid& id,
+                   LineNumbers& lines);
     // 0, если записи нет.
     std::int64_t readVersion(const kernel::RecordDescriptor& descriptor, const kernel::Uuid& id);
-    kernel::Record lockRecord(const Descriptor& descriptor, const kernel::Uuid& id);
+    kernel::Record lockRecord(const Descriptor& descriptor, const kernel::Uuid& id,
+                              LineNumbers& lines);
+    // Сохранения начиная с версии from.
+    std::vector<RecordChange> readChanges(const std::string& record, const kernel::Uuid& id,
+                                          std::int64_t from);
 
+    kernel::Record saveRecord(const kernel::ChangeSet& changes, const kernel::Uuid& commit,
+                              const kernel::Uuid& user, const kernel::DateTime& time);
     void insertRecord(const kernel::ChangeSet& changes, const kernel::SaveStamp& stamp);
     void updateRecord(const kernel::ChangeSet& changes, const kernel::SaveStamp& stamp);
-    // previousOrder - id строк до изменений.
+    // journal - куда записать изменённые значения, nullptr - не записывать.
     void saveTablePart(const kernel::ChangeSet& changes, const kernel::TablePartChange& part,
-                       const std::vector<kernel::Uuid>& previousOrder);
+                       const kernel::TablePart& original, const kernel::FieldSet& fields,
+                       const PartLines& previous, std::vector<ValueChange>* journal);
+    void writeJournal(const kernel::ChangeSet& changes, const kernel::SaveStamp& stamp,
+                      const kernel::Uuid& commit, const std::vector<ValueChange>& values);
 
     Transaction& transaction_;
     const SqlDialect& dialect_;

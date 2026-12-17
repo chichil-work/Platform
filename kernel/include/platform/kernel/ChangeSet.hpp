@@ -46,6 +46,13 @@ struct ChangeSet {
     friend bool operator==(const ChangeSet&, const ChangeSet&) = default;
 };
 
+// Изменения нескольких записей: сохраняются все вместе или ни одна.
+struct Commit {
+    // Создаёт клиент. По нему сервер узнает повторно присланный пакет.
+    Uuid id;
+    std::vector<ChangeSet> changes = {};
+};
+
 // Отметка сохранения: какую версию, кто и когда записал. Выдаёт сервер.
 struct SaveStamp {
     std::int64_t version = 0;

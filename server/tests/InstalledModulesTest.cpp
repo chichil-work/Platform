@@ -25,9 +25,10 @@ TEST(InstalledModules, ReleasedStepsNeverChange) {
     using Checksums = std::map<std::string, std::string>;
     EXPECT_EQ(stepChecksums(catalogMigrations(), DatabaseEngine::PostgreSql),
               (Checksums{{"catalog/0001", "2cefdd10537ceabb"}}));
-    EXPECT_EQ(
-        stepChecksums(installedModules().migrations, DatabaseEngine::PostgreSql),
-        (Checksums{{"platform/0001", "ff53688580f733eb"}, {"trade/0001", "97deb74c3ed59105"}}));
+    EXPECT_EQ(stepChecksums(installedModules().migrations, DatabaseEngine::PostgreSql),
+              (Checksums{{"platform/0001", "ff53688580f733eb"},
+                         {"platform/0002", "a4ab0367de672af0"},
+                         {"trade/0001", "97deb74c3ed59105"}}));
 }
 
 // Забытый шаг миграции любого модуля заметен здесь, а не при запуске сервера.

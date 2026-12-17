@@ -115,8 +115,37 @@ TableDefinition withServiceColumns(const TableDefinition& table) {
     return {table.name, std::move(columns)};
 }
 
+std::vector<TableDefinition> changeJournalTables() {
+    const auto column = [](std::string name, ColumnKind kind, bool notNull) {
+        ColumnDefinition result{std::move(name), {kind}};
+        result.notNull = notNull;
+        return result;
+    };
+    ColumnDefinition recordId = column("record_id", ColumnKind::Uuid, true);
+    recordId.indexed = true;
+    ColumnDefinition commitId = column("commit_id", ColumnKind::Uuid, true);
+    commitId.indexed = true;
+    TableDefinition changes{kChangeTable,
+                            {idColumn(), column("record", ColumnKind::Text, true), recordId,
+                             column("version", ColumnKind::Integer, true), commitId,
+                             userColumn("changed_by"),
+                             column("changed_at", ColumnKind::DateTime, true)}};
+
+    ColumnDefinition changeId = column("change_id", ColumnKind::Uuid, true);
+    changeId.indexed = true;
+    changeId.reference = ColumnReference{kChangeTable, true};
+    TableDefinition values{kChangeValueTable,
+                           {changeId, column("table_name", ColumnKind::Text, true),
+                            column("row_id", ColumnKind::Uuid, false),
+                            column("column_name", ColumnKind::Text, true),
+                            column("old_value", ColumnKind::Text, false),
+                            column("new_value", ColumnKind::Text, false)}};
+    return {std::move(changes), std::move(values)};
+}
+
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
-    if (!schema.records().empty() && !schema.find(kernel::PlatformUser::kRecordName)) {
+    const bool hasPlatform = schema.find(kernel::PlatformUser::kRecordName) != nullptr;
+    if (!schema.records().empty() && !hasPlatform) {
         throw StorageError("В схеме нет служебного модуля platform");
     }
     std::vector<TableDefinition> tables;
@@ -125,6 +154,11 @@ std::vector<TableDefinition> describeTables(const kernel::Schema& schema) {
         for (const kernel::TablePartDescriptor& part : record->tableParts) {
             tables.push_back(
                 withServiceColumns(tablePartTable(record->name, part.name, part.fields)));
+        }
+    }
+    if (hasPlatform) {
+        for (TableDefinition& table : changeJournalTables()) {
+            tables.push_back(std::move(table));
         }
     }
     return tables;

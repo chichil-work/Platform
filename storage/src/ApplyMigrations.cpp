@@ -138,11 +138,41 @@ void reportLoss(Transaction& transaction, const PendingStep& pending,
     }
 }
 
+// История переименованного поля остаётся с ним. Удалённое поле или таблица получают в журнале
+// пометку шага: новое поле с тем же именем не получит чужую историю.
+// Имена уже проверил validateMigrations, кавычек в них нет.
+void updateChangeJournal(Transaction& transaction, const PendingStep& pending,
+                         const MigrationOperation& operation) {
+    const std::string values = std::string("UPDATE ") + kChangeValueTable + " SET ";
+    const auto where = [](const std::string& table, const std::string& column) {
+        return " WHERE \"table_name\" = '" + table + "' AND \"column_name\" = '" + column + "'";
+    };
+    std::vector<std::string> statements;
+    if (const auto* rename = std::get_if<RenameColumn>(&operation)) {
+        statements.push_back(values + "\"column_name\" = '" + rename->newName + "'" +
+                             where(rename->table, rename->column));
+    } else if (const auto* column = std::get_if<DropColumn>(&operation)) {
+        statements.push_back(values + "\"column_name\" = '" + column->column + " (" + pending.id +
+                             ")'" + where(column->table, column->column));
+    } else if (const auto* table = std::get_if<DropTable>(&operation)) {
+        const std::string marked = "'" + table->table + " (" + pending.id + ")'";
+        statements.push_back(values + "\"table_name\" = " + marked + " WHERE \"table_name\" = '" +
+                             table->table + "'");
+        statements.push_back(std::string("UPDATE ") + kChangeTable + " SET \"record\" = " + marked +
+                             " WHERE \"record\" = '" + table->table + "'");
+    }
+    // В служебной базе журнала нет.
+    if (!statements.empty() && transaction.tableExists(kChangeValueTable)) {
+        executeAll(transaction, statements);
+    }
+}
+
 void applyStep(Transaction& transaction, const SqlDialect& dialect, const PendingStep& pending,
                std::vector<DataLoss>& losses) {
     for (const MigrationOperation& operation : pending.step->operations) {
         reportLoss(transaction, pending, operation, losses);
         executeAll(transaction, toSql(operation, dialect));
+        updateChangeJournal(transaction, pending, operation);
         // Пока ссылки новых строк не проверены, PostgreSQL не даёт менять их таблицу.
         transaction.checkReferences();
     }

@@ -84,7 +84,14 @@ ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
 // Владельца табличной части берёт из имени: trade_receipt__lines принадлежит trade_receipt.
 TableDefinition withServiceColumns(const TableDefinition& table);
 
+// Журнал изменений (D-045): строка на каждое сохранение записи и строки изменённых значений.
+inline constexpr const char* kChangeTable = "platform_change";
+inline constexpr const char* kChangeValueTable = "platform_change_value";
+// Таблицы журнала в нынешнем виде. Их создаёт шаг модуля platform, где они записаны буквально.
+std::vector<TableDefinition> changeJournalTables();
+
 // Полные таблицы вида Plain для всех Record схемы: у каждого своя, у каждой табличной части тоже.
+// Если в схеме есть модуль platform, в конце идут таблицы журнала изменений.
 // StorageError, если Record есть, а модуля platform нет: на его пользователей ссылаются все записи.
 std::vector<TableDefinition> describeTables(const kernel::Schema& schema);
 

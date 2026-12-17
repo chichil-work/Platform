@@ -24,6 +24,8 @@ add_library(platform_storage STATIC
     src/RecordStorage.cpp
     src/TableDefinition.cpp
     src/TranslateErrors.hpp
+    src/ValueText.cpp
+    src/ValueText.hpp
     src/ValidateMigrations.cpp
     src/ValidateMigrations.hpp
     src/postgres/PostgresConnection.cpp

@@ -158,6 +158,23 @@ TEST(Record, ChangesOnlyDeletionMark) {
     EXPECT_FALSE(receipt.changesOnlyDeletionMark());
 }
 
+TEST(Record, RevertToRestoresSnapshot) {
+    const RecordSnapshot original = receiptSnapshot();
+    Record receipt = Record::fromSnapshot(makeTestSchema().get(Receipt::kRecordName), original);
+    receipt.set(Receipt::kDate, std::nullopt);
+    receipt.setDeleted(false);
+    TablePart& lines = receipt.tablePart(Receipt::kLines);
+    const Uuid first = lines.rows()[0].id();
+    const Uuid second = lines.rows()[1].id();
+    lines.findRow(second)->set(Receipt::Line::kQuantity, Decimal(8));
+    lines.removeRow(first);
+    lines.addRow().set(Receipt::Line::kQuantity, Decimal(1));
+
+    receipt.revertTo(original);
+    EXPECT_FALSE(receipt.isModified());
+    EXPECT_EQ(receipt.toSnapshot(), original);
+}
+
 TEST(Record, ValidateFindsEmptyRequiredFields) {
     Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
     TablePart& lines = receipt.tablePart(Receipt::kLines);
