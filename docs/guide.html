@@ -187,6 +187,33 @@
   <pre>git restore modules/trade/shared/src/TradeModule.cpp
 cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server</pre>
+
+  <h3 id="full-cycle">Полный цикл: новый справочник, поле, мягкое и окончательное удаление</h3>
+  <p>Нужна база <code>demo</code>. После каждой правки <code>TradeModule.cpp</code> пересоберите сервер и реорганизуйте базу:</p>
+  <pre>cmake --build --preset release --target platform_server
+./build/release/bin/platform_server update-infobase demo</pre>
+  <p><b>1. Справочник складов.</b> В <code>addTradeModule</code> после поступления:</p>
+  <pre>builder.addRecord(kTradeModuleName, {"trade_warehouse", FieldSet({
+                                        {"title", FieldType::string(100), true},
+                                    })});</pre>
+  <p>Сервер напишет «создана таблица trade_warehouse». Посмотреть: <code>psql -d infobase_demo -c '\d trade_warehouse'</code> — служебные колонки (<code>id</code>, <code>version</code>, <code>deleted</code>, авторы и время) сервер добавил сам.</p>
+  <p><b>2. Поле «Организация».</b> В поля склада после <code>title</code>: <code>{"organization", FieldType::integer()},</code>. Сервер напишет «добавлена колонка trade_warehouse.organization».</p>
+  <p><b>3. Данные.</b> Клиента ещё нет, поэтому для опыта — SQL. Так записи не попадут в журнал изменений; в рабочей базе так не делают.</p>
+  <pre>psql -d infobase_demo -c "INSERT INTO trade_warehouse
+  (id, version, deleted, created_by, created_at, updated_by, updated_at, title, organization)
+  SELECT gen_random_uuid(), 1, false, u, now(), u, now(), t, o
+  FROM (VALUES ('Основной склад', 1), ('Склад №2', 2)) AS w (t, o),
+       (SELECT '00000000-0000-8000-8000-000000000001'::uuid AS u) AS a"</pre>
+  <p><b>4. Мягкое удаление.</b> Уберите строку <code>organization</code>. Сервер напишет «удалена колонка trade_warehouse.organization, данные в organization__deleted». Данные на месте:</p>
+  <pre>psql -d infobase_demo -c 'SELECT title, organization__deleted FROM trade_warehouse'
+./build/release/bin/platform_server purge-deleted demo</pre>
+  <p>Если вернуть строку <code>organization</code> в описание, сервер напишет «возвращена колонка … из organization__deleted», и значения снова в поле. Уберите её снова, чтобы идти дальше.</p>
+  <p><b>5. Окончательное удаление.</b> После копии (<a href="admin.html#deleted">удалённые колонки</a>):</p>
+  <pre>./build/release/bin/platform_server purge-deleted demo --allow-data-loss</pre>
+  <p>Сервер напишет «demo: удалено окончательно». Вернуть теперь можно только из копии.</p>
+  <p><b>6. Пустое поле удаляется сразу.</b> Добавьте <code>organization</code> ещё раз, реорганизуйте, ничего не записывая, и уберите: «удалена пустая колонка trade_warehouse.organization», без <code>__deleted</code>.</p>
+  <p><b>7. Весь справочник.</b> Верните файл (<code>git restore modules/trade/shared/src/TradeModule.cpp</code>): таблица с данными станет <code>trade_warehouse__deleted</code> — «удалена таблица trade_warehouse, данные в trade_warehouse__deleted». Её тоже показывает и удаляет <code>purge-deleted</code>.</p>
+  <div class="callout info">Настоящая ссылка на организацию — отдельный справочник <code>trade_organization</code> и поле <code>FieldType::reference("trade_organization")</code>. Если сменить тип прежнего поля <code>organization</code> с числа на ссылку, все значения станут пустыми, а прежние сервер сохранит копией (<a href="admin.html#data-loss">смена типа</a>).</div>
 </section>
 <!-- END:new-step -->
 
