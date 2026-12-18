@@ -99,7 +99,7 @@
 <header class="hero">
   <h1>Руководство администратора</h1>
   <p>Как установить сервер Platform, создавать и обновлять информационные базы, делать копии и разбираться с ошибками. Здесь описано только то, что сервер уже умеет; руководство растёт вместе с ним.</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-18</span><span class="chip">Соответствует подзадаче 2.11</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-18</span><span class="chip">Соответствует подзадаче 2.12</span></div>
 </header>
 <!-- END:hero -->
 
@@ -153,6 +153,7 @@ chmod 600 ~/.pgpass</pre>
     <tr><td><code>platform_server update-infobase ИМЯ --allow-data-loss</code></td><td>То же, но разрешает <a href="#data-loss">смену типа</a>, которая изменит значения, о которых предупредил сервер. Прежние значения остаются в удалённой колонке.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
     <tr><td><code>platform_server purge-deleted ИМЯ</code></td><td>Показывает <a href="#deleted">удалённые</a> колонки и таблицы базы: прежнее имя, когда удалено и сколько в них значений. Ничего не меняет.</td><td><code>0</code></td></tr>
     <tr><td><code>platform_server purge-deleted ИМЯ --allow-data-loss</code></td><td>Удаляет их окончательно.</td><td><code>0</code></td></tr>
+    <tr><td><code>platform_server add-demo-data ИМЯ</code></td><td>Реорганизует базу, как <code>update-infobase</code>, и добавляет <a href="#demo-data">демо-данные</a>: единицы, товары и поступления с историей. Если они уже есть, ничего не меняет.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
     <tr><td><code>platform_server help</code></td><td>Справка по командам.</td><td><code>0</code></td></tr>
   </table>
   <p>Неизвестная команда или лишние аргументы: сервер печатает «Неверная команда» и справку, код <code>1</code>.</p>
@@ -267,9 +268,23 @@ psql -d infobase_demo -c 'SELECT * FROM platform__module'
 psql -d infobase_demo -c 'SELECT * FROM platform__rename'
 psql -d infobase_demo -c 'SELECT * FROM platform__deleted'
 psql -d infobase_demo -c '\dt'</pre>
+  <h3 id="demo-data">Демо-данные</h3>
+  <p>С подзадачи 2.12. Чтобы было что смотреть, базу можно заполнить примером из модуля <code>trade</code>. Данные сохраняются так же, как их сохраняет пользователь, поэтому у них есть версии и история. Удалить их отдельно нельзя, поэтому для опытов лучше отдельная база.</p>
+  <pre>platform_server add-demo-data demo</pre>
+  <pre class="out">demo: готова
+demo: добавлены демо-данные, сохранений: 9
+    trade_unit: 3
+    trade_product: 5
+    trade_receipt: 3</pre>
+  <p>Повторно — «demo: демо-данные уже есть». Пользователь создал три поступления. Администратор переименовал гайку, поправил цену болта в первом поступлении и пометил третье на удаление; пользователь между ними изменил строки первого. Поступления со строками:</p>
+  <pre>psql -d infobase_demo -c "SELECT r.date, r.version, r.deleted, l.line_number, p.title, l.quantity, l.price
+  FROM trade_receipt r JOIN trade_receipt__lines l ON l.record_id = r.id
+  JOIN trade_product p ON p.id = l.product
+  ORDER BY r.date, l.line_number"</pre>
+  <p>История первого поступления — запрос из раздела <a href="#history">История изменений</a> с id <code>00000000-0000-7000-8000-00de00000301</code>.</p>
   <h3>Пользователи</h3>
   <pre>psql -d infobase_demo -c 'SELECT id, name, created_by FROM platform_user ORDER BY id'</pre>
-  <h3>История изменений</h3>
+  <h3 id="history">История изменений</h3>
   <p>С подзадачи 2.9. Последние 20 сохранений: что за запись, какая версия, кто и когда.</p>
   <pre>psql -d infobase_demo -c 'SELECT c.record, c.record_id, c.version, u.name AS changed_by, c.changed_at
   FROM platform_change c JOIN platform_user u ON u.id = c.changed_by
@@ -310,7 +325,6 @@ psql -d infobase_demo -c '\dt'</pre>
   <h2>Что появится позже</h2>
   <table>
     <tr><th>Возможность</th><th>Когда</th></tr>
-        <tr><td>Демо-данные в базе: команда <code>add-demo-data</code></td><td>Подзадача 2.12</td></tr>
     <tr><td>Перенос данных из удалённых колонок: команды <code>deleted-columns</code> и <code>move-column</code></td><td>Подзадача 2.13</td></tr>
     <tr><td>Команда удаления базы</td><td>Не запланирована, можно добавить на этапе 2</td></tr>
     <tr><td>Постоянная работа сервера, подключение клиентов, вход и права пользователей</td><td>Этап 3</td></tr>

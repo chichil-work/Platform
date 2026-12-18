@@ -56,6 +56,8 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"create-infobase", "a", "b"},
         {"update-infobase", "a", "--force"},
         {"purge-deleted", "a", "--force"},
+        {"add-demo-data"},
+        {"add-demo-data", "a", "b"},
         {"draft-migration"},
     };
     for (const auto& arguments : wrong) {

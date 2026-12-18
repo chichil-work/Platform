@@ -4,8 +4,10 @@
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/StorageError.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
+#include <string>
 #include <utility>
 
 namespace platform::server {
@@ -174,6 +176,51 @@ std::vector<storage::DeletedObject> InfobaseManager::purgeDeleted(const std::str
         storage::purgeDeleted(*transaction, connection->dialect());
     transaction->commit();
     return purged;
+}
+
+DemoDataReport InfobaseManager::addDemoData(const std::string& name) {
+    const std::vector<storage::AuthoredCommit> steps =
+        configuration_.demoData ? configuration_.demoData(configuration_.schema)
+                                : std::vector<storage::AuthoredCommit>{};
+    if (steps.empty() || steps.front().commit.changes.empty()) {
+        throw StorageError("У установленных модулей нет демо-данных");
+    }
+    const auto connection = server_->connect(existing(name).database);
+    const auto transaction = connection->begin();
+    // Чтобы два администратора не добавили демо-данные одновременно.
+    transaction->lockDatabase();
+    storage::RecordStorage records(*transaction, connection->dialect(), configuration_.schema);
+
+    DemoDataReport report;
+    const kernel::ChangeSet& first = steps.front().commit.changes.front();
+    if (records.load(first.record, first.id).has_value()) {
+        report.alreadyAdded = true;
+        return report;
+    }
+    std::vector<std::pair<std::string, std::size_t>> created;
+    for (const storage::AuthoredCommit& step : steps) {
+        records.save(step.commit, step.user);
+        for (const kernel::ChangeSet& changes : step.commit.changes) {
+            if (changes.baseVersion != 0) {
+                continue;
+            }
+            const auto found =
+                std::find_if(created.begin(), created.end(),
+                             [&changes](const auto& item) { return item.first == changes.record; });
+            if (found == created.end()) {
+                created.emplace_back(changes.record, 1);
+            } else {
+                ++found->second;
+            }
+        }
+    }
+    transaction->commit();
+
+    for (const auto& [record, count] : created) {
+        report.created.push_back(record + ": " + std::to_string(count));
+    }
+    report.commits = steps.size();
+    return report;
 }
 
 Infobase InfobaseManager::existing(const std::string& name) {

@@ -1,5 +1,6 @@
 #include "InstalledModules.hpp"
 
+#include "CommandLine.hpp"
 #include "InfobaseManager.hpp"
 #include "InfobaseTest.hpp"
 #include <platform/storage/Reorganization.hpp>
@@ -7,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,7 +17,9 @@ using platform::kernel::BuiltinUser;
 using platform::kernel::builtinUsers;
 using platform::kernel::kSystemUserId;
 using platform::server::Configuration;
+using platform::server::InfobaseManager;
 using platform::server::installedModules;
+using platform::server::runCommand;
 using platform::server::test::InfobaseTest;
 using platform::storage::ColumnDefinition;
 using platform::storage::ColumnKind;
@@ -84,4 +88,35 @@ TEST_F(InfobaseTest, NewInfobaseHasBuiltinUsers) {
         EXPECT_EQ(query(name_, "SELECT updated_by" + condition), kSystemUserId.toString());
         EXPECT_EQ(query(name_, "SELECT version" + condition), "1");
     }
+}
+
+// Демо-данные сохраняются обычным сохранением: с версиями и журналом от двух пользователей.
+TEST_F(InfobaseTest, DemoDataHasHistoryAndIsAddedOnce) {
+    manager(installedModules()).create(name_);
+    const auto addDemoData = [this] {
+        std::ostringstream output;
+        std::ostringstream errors;
+        InfobaseManager infobases = manager(installedModules());
+        EXPECT_EQ(runCommand({"add-demo-data", name_}, infobases, output, errors), 0)
+            << errors.str();
+        return output.str();
+    };
+
+    EXPECT_EQ(addDemoData(), name_ + ": готова\n" + name_ +
+                                 ": добавлены демо-данные, сохранений: 9\n"
+                                 "    trade_unit: 3\n    trade_product: 5\n    trade_receipt: 3\n");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_receipt__lines"), "6");
+    EXPECT_EQ(query(name_, "SELECT string_agg(version || ' ' || deleted, ', ' ORDER BY id) "
+                           "FROM trade_receipt"),
+              "3 false, 1 false, 2 true");
+    EXPECT_EQ(query(name_, "SELECT count(DISTINCT changed_by) FROM platform_change "
+                           "WHERE record = 'trade_receipt' AND version > 1"),
+              "2");
+    // Цена удалённой строки и новая цена болта.
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM platform_change_value "
+                           "WHERE table_name = 'trade_receipt__lines' AND column_name = 'price'"),
+              "2");
+
+    EXPECT_EQ(addDemoData(), name_ + ": готова\n" + name_ + ": демо-данные уже есть\n");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_product"), "5");
 }

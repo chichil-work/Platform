@@ -19,6 +19,7 @@ constexpr const char* kHelp =
     "                                          предупредил сервер\n"
     "  platform_server purge-deleted ИМЯ       показать удалённые колонки и таблицы\n"
     "      --allow-data-loss                   удалить их окончательно\n"
+    "  platform_server add-demo-data ИМЯ       добавить демо-данные модулей\n"
     "  platform_server help                    показать эту справку\n";
 
 void printLosses(const InfobaseStatus& status, std::ostream& output) {
@@ -135,6 +136,24 @@ int purgeDeleted(const std::string& name, DataLossPolicy policy, InfobaseManager
     return 0;
 }
 
+int addDemoData(const std::string& name, InfobaseManager& manager, std::ostream& output) {
+    const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
+    printStatus(status, output);
+    if (status.state != InfobaseState::Ready) {
+        return 1;
+    }
+    const DemoDataReport report = manager.addDemoData(name);
+    if (report.alreadyAdded) {
+        output << name << ": демо-данные уже есть\n";
+        return 0;
+    }
+    output << name << ": добавлены демо-данные, сохранений: " << report.commits << '\n';
+    for (const std::string& line : report.created) {
+        output << "    " << line << '\n';
+    }
+    return 0;
+}
+
 } // namespace
 
 int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manager,
@@ -166,6 +185,9 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         }
         if (command == "purge-deleted" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
             return purgeDeleted(arguments[1], DataLossPolicy::Allow, manager, output);
+        }
+        if (command == "add-demo-data" && arguments.size() == 2) {
+            return addDemoData(arguments[1], manager, output);
         }
         errors << "Неверная команда\n" << kHelp;
     } catch (const std::exception& error) {

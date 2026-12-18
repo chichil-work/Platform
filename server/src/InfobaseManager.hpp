@@ -2,8 +2,11 @@
 
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/DatabaseServer.hpp>
+#include <platform/storage/RecordStorage.hpp>
 #include <platform/storage/Reorganization.hpp>
 
+#include <cstddef>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -15,6 +18,9 @@ struct Configuration {
     kernel::Schema schema;
     // Версии и обработчики обновления. Модулю без них достаётся версия 1.
     std::vector<storage::ModuleUpdates> modules;
+    // Демо-данные модулей для команды add-demo-data: пакеты в порядке сохранения. Строятся
+    // только этой командой, чтобы ошибка в них не мешала запуску сервера. Пусто - их нет.
+    std::function<std::vector<storage::AuthoredCommit>(const kernel::Schema&)> demoData = {};
 };
 
 // Информационная база: отдельная база данных со своими пользователями и данными.
@@ -48,6 +54,15 @@ struct InfobaseStatus {
     std::string error = {};
 };
 
+// Что сделала команда add-demo-data.
+struct DemoDataReport {
+    // Демо-данные уже были, база не изменена.
+    bool alreadyAdded = false;
+    // Сколько записей создано, по Record в порядке первого сохранения: "trade_unit: 3".
+    std::vector<std::string> created = {};
+    std::size_t commits = 0;
+};
+
 // Таблицы служебной базы со списком информационных баз.
 storage::Target catalogTarget();
 
@@ -77,6 +92,11 @@ public:
     std::vector<storage::DeletedObject> deleted(const std::string& name);
     // Удаляет их окончательно. Возвращает, что удалено.
     std::vector<storage::DeletedObject> purgeDeleted(const std::string& name);
+
+    // Сохраняет демо-данные модулей обычным сохранением, все вместе или ничего. Уже есть ли они,
+    // узнаёт по первой записи. Таблицы должны быть приведены к описанию, см. update.
+    // StorageError, если у модулей нет демо-данных или сохранить не удалось.
+    DemoDataReport addDemoData(const std::string& name);
 
 private:
     // StorageError, если такой базы нет.

@@ -39,6 +39,11 @@ protected:
         return InfobaseManager(server(), {std::move(schema), std::move(updates)}, catalog_);
     }
 
+    // Готовая конфигурация, например installedModules().
+    InfobaseManager manager(Configuration configuration) {
+        return InfobaseManager(server(), std::move(configuration), catalog_);
+    }
+
     std::string query(const std::string& infobase, const std::string& sql) {
         const auto connection = server()->connect("infobase_" + infobase);
         return connection->begin()->query(sql).at(0).at(0).value_or("NULL");
