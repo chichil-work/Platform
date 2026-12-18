@@ -17,6 +17,14 @@ enum class RowLock {
     ForUpdate
 };
 
+// Как значение колонки переводится в другой тип.
+struct Conversion {
+    // Выражение SQL: значение в новом типе или NULL, если оно не переводится. Ошибок не даёт.
+    std::string value;
+    // Условие SQL для непустого значения: оно изменится или станет пустым.
+    std::string changed;
+};
+
 // Строит SQL для конкретной СУБД. Команды выполняются по порядку в одной транзакции.
 class SqlDialect {
 public:
@@ -40,12 +48,13 @@ public:
     virtual std::vector<std::string> renameColumn(const std::string& table,
                                                   const std::string& column,
                                                   const std::string& newName) const = 0;
-    // keepValues - значения приводятся к новому типу, иначе колонка становится пустой.
+    // value - Conversion::value для этой колонки; nullopt - колонка станет пустой.
     // Индекс и внешний ключ должны быть сняты заранее.
-    virtual std::vector<std::string> changeColumnType(const std::string& table,
-                                                      const std::string& column,
-                                                      const ColumnType& type,
-                                                      bool keepValues) const = 0;
+    virtual std::vector<std::string>
+    changeColumnType(const std::string& table, const std::string& column, const ColumnType& type,
+                     const std::optional<std::string>& value) const = 0;
+    virtual std::vector<std::string> dropNotNull(const std::string& table,
+                                                 const std::string& column) const = 0;
     virtual std::vector<std::string> dropColumn(const std::string& table,
                                                 const std::string& column) const = 0;
     // Индекс и внешний ключ одной колонки. Снятие того, чего нет, ничего не делает.
@@ -57,11 +66,10 @@ public:
                                                   const ColumnDefinition& column) const = 0;
     virtual std::vector<std::string> dropReference(const std::string& table,
                                                    const std::string& column) const = 0;
-    // Условие SQL: значение колонки изменится при смене типа from на to. Для подсчёта таких строк
-    // перед сменой типа. nullopt - так менять тип с данными нельзя.
-    virtual std::optional<std::string> changedValues(const std::string& column,
-                                                     const ColumnType& from,
-                                                     const ColumnType& to) const = 0;
+    // Перевод значений колонки из типа from в тип to (D-052). nullopt - значения этой пары типов
+    // не переводятся.
+    virtual std::optional<Conversion> conversion(const std::string& column, const ColumnType& from,
+                                                 const ColumnType& to) const = 0;
 
     // Запросы к записям. В комментарии - порядок параметров.
     // Значения columns.

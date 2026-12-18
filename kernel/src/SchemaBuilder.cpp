@@ -83,12 +83,32 @@ FieldSet withFields(const FieldSet& existing, const std::vector<FieldDescriptor>
     return result;
 }
 
+// "deleted", "deleted_2": так сервер называет удалённую таблицу Record (D-050), и таблица части
+// с таким именем совпала бы с ней.
+bool isDeletedMark(std::string_view name) noexcept {
+    constexpr std::string_view kMark = "deleted";
+    if (!name.starts_with(kMark)) {
+        return false;
+    }
+    const std::string_view number = name.substr(kMark.size());
+    return number.empty() || (number.size() > 1 && number.front() == '_' &&
+                              std::all_of(number.begin() + 1, number.end(), [](char symbol) {
+                                  return symbol >= '0' && symbol <= '9';
+                              }));
+}
+
 // Добавляет в record новую табличную часть модуля.
 void appendTablePart(RecordDescriptor& record, const TablePartDescriptor& part,
                      std::string_view module) {
     const std::string place = record.name + "." + part.name;
     if (!isValidName(part.name)) {
         fail(module, "неверное имя табличной части " + inQuotes(place));
+    }
+    if (isDeletedMark(part.name) ||
+        std::any_of(part.previousNames.begin(), part.previousNames.end(), isDeletedMark)) {
+        fail(module, "табличная часть " + inQuotes(place) +
+                         " не может называться deleted или deleted_N: так сервер называет "
+                         "удалённые таблицы");
     }
     if (tablePartTableName(record.name, part.name).size() > kMaxNameLength) {
         fail(module, "слишком длинное имя: " + inQuotes(place) +

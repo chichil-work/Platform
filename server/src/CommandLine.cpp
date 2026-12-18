@@ -15,18 +15,37 @@ constexpr const char* kHelp =
     "  platform_server create-infobase ИМЯ     создать информационную базу\n"
     "  platform_server list-infobases          показать информационные базы\n"
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
-    "      --allow-data-loss                   разрешить удаление данных, о котором\n"
+    "      --allow-data-loss                   разрешить изменение значений, о котором\n"
     "                                          предупредил сервер\n"
+    "  platform_server purge-deleted ИМЯ       показать удалённые колонки и таблицы\n"
+    "      --allow-data-loss                   удалить их окончательно\n"
     "  platform_server help                    показать эту справку\n";
 
 void printLosses(const InfobaseStatus& status, std::ostream& output) {
     for (const storage::DataLoss& loss : status.report.losses) {
-        output << "    таблица " << loss.table;
-        if (loss.column.empty()) {
-            output << " целиком, строк: " << loss.count << '\n';
+        output << "    " << loss.table << '.' << loss.column;
+        if (loss.kept.empty()) {
+            output << ": строк без записи-владельца: " << loss.count << '\n';
         } else {
-            output << ", колонка " << loss.column << ", заполнено значений: " << loss.count << '\n';
+            output << ": значений: " << loss.count << ", прежние в " << loss.table << '.'
+                   << loss.kept << '\n';
         }
+    }
+}
+
+void printDeleted(const std::vector<storage::DeletedObject>& objects, std::ostream& output) {
+    for (const storage::DeletedObject& object : objects) {
+        if (object.column.empty()) {
+            output << "    таблица " << object.table << " (была " << object.originalName << ")";
+        } else if (object.reason == storage::DeletionReason::TypeChange) {
+            output << "    колонка " << object.table << '.' << object.column << " (копия "
+                   << object.originalName << " до смены типа)";
+        } else {
+            output << "    колонка " << object.table << '.' << object.column << " (было "
+                   << object.originalName << ")";
+        }
+        output << ", удалена " << object.deletedAt.toString() << ", "
+               << (object.column.empty() ? "строк: " : "значений: ") << object.count << '\n';
     }
 }
 
@@ -39,14 +58,15 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
             output << "    " << action << '\n';
         }
         if (!status.report.losses.empty()) {
-            output << "  Удалены данные:\n";
+            output << "  Изменены значения:\n";
             printLosses(status, output);
         }
         return;
     case InfobaseState::NeedsConfirmation:
-        output << name << ": закрыта, реорганизация удалит данные\n";
+        output << name << ": закрыта, реорганизация изменит значения\n";
         printLosses(status, output);
-        output << "  База пока не изменена. Сделайте резервную копию и подтвердите:\n"
+        output << "  База пока не изменена. Прежние значения сохранятся в удалённых колонках.\n"
+               << "  Сделайте резервную копию и подтвердите:\n"
                << "    platform_server update-infobase " << name << ' ' << kAllowDataLoss << '\n';
         return;
     case InfobaseState::TablesDiffer:
@@ -95,6 +115,26 @@ int updateInfobase(const std::string& name, DataLossPolicy policy, InfobaseManag
     return status.state == InfobaseState::Ready ? 0 : 1;
 }
 
+int purgeDeleted(const std::string& name, DataLossPolicy policy, InfobaseManager& manager,
+                 std::ostream& output) {
+    const std::vector<storage::DeletedObject> objects =
+        policy == DataLossPolicy::Allow ? manager.purgeDeleted(name) : manager.deleted(name);
+    if (objects.empty()) {
+        output << name << ": удалённых данных нет\n";
+        return 0;
+    }
+    if (policy == DataLossPolicy::Allow) {
+        output << name << ": удалено окончательно\n";
+        printDeleted(objects, output);
+        return 0;
+    }
+    output << name << ": удалённые данные\n";
+    printDeleted(objects, output);
+    output << "  Удалить окончательно. Сделайте резервную копию и подтвердите:\n"
+           << "    platform_server purge-deleted " << name << ' ' << kAllowDataLoss << '\n';
+    return 0;
+}
+
 } // namespace
 
 int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manager,
@@ -120,6 +160,12 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         if (command == "update-infobase" && arguments.size() == 3 &&
             arguments[2] == kAllowDataLoss) {
             return updateInfobase(arguments[1], DataLossPolicy::Allow, manager, output);
+        }
+        if (command == "purge-deleted" && arguments.size() == 2) {
+            return purgeDeleted(arguments[1], DataLossPolicy::Ask, manager, output);
+        }
+        if (command == "purge-deleted" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
+            return purgeDeleted(arguments[1], DataLossPolicy::Allow, manager, output);
         }
         errors << "Неверная команда\n" << kHelp;
     } catch (const std::exception& error) {

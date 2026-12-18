@@ -151,12 +151,7 @@ void InfobaseManager::create(const std::string& name) {
 }
 
 InfobaseStatus InfobaseManager::update(const std::string& name, DataLossPolicy policy) {
-    const std::vector<Infobase> infobases = list();
-    const Infobase* infobase = findInfobase(infobases, name);
-    if (infobase == nullptr) {
-        throw StorageError("Нет информационной базы \"" + name + "\"");
-    }
-    return updateTables(*infobase, policy);
+    return updateTables(existing(name), policy);
 }
 
 std::vector<InfobaseStatus> InfobaseManager::updateAll() {
@@ -165,6 +160,29 @@ std::vector<InfobaseStatus> InfobaseManager::updateAll() {
         statuses.push_back(updateTables(infobase, DataLossPolicy::Ask));
     }
     return statuses;
+}
+
+std::vector<storage::DeletedObject> InfobaseManager::deleted(const std::string& name) {
+    const auto connection = server_->connect(existing(name).database);
+    return storage::deletedObjects(*connection->begin(), connection->dialect());
+}
+
+std::vector<storage::DeletedObject> InfobaseManager::purgeDeleted(const std::string& name) {
+    const auto connection = server_->connect(existing(name).database);
+    const auto transaction = connection->begin();
+    std::vector<storage::DeletedObject> purged =
+        storage::purgeDeleted(*transaction, connection->dialect());
+    transaction->commit();
+    return purged;
+}
+
+Infobase InfobaseManager::existing(const std::string& name) {
+    const std::vector<Infobase> infobases = list();
+    const Infobase* found = findInfobase(infobases, name);
+    if (found == nullptr) {
+        throw StorageError("Нет информационной базы \"" + name + "\"");
+    }
+    return *found;
 }
 
 std::unique_ptr<storage::Connection> InfobaseManager::openCatalog() {

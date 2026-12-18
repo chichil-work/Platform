@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/DatabaseEngine.hpp>
@@ -70,12 +71,15 @@ std::vector<RenameHint> renameHints(const kernel::Schema& schema);
 // StorageError, если в updates есть модуль, которого нет в схеме.
 Target targetOf(const kernel::Schema& schema, std::vector<ModuleUpdates> updates);
 
+// Значения колонки, которые изменит смена типа или новая ссылка (D-052).
 struct DataLoss {
     std::string table;
-    // Пусто - удаляется вся таблица.
     std::string column;
-    // Заполненных значений в колонке или строк в таблице, всегда больше нуля.
+    // Сколько значений изменится или станет пустыми, всегда больше нуля.
     std::int64_t count = 0;
+    // Удалённая колонка с прежними значениями. Пусто - удалятся строки табличной части без
+    // записи-владельца: так сделало бы каскадное удаление.
+    std::string kept;
 
     friend bool operator==(const DataLoss&, const DataLoss&) = default;
 };
@@ -88,16 +92,48 @@ struct ReorganizationReport {
     std::vector<TableDifference> differences;
 };
 
-// Служебные таблицы реорганизации: версии модулей и прежние имена. Их устройство только растёт:
-// база, которую открыла новая сборка, должна открываться и старой.
+// Служебные таблицы реорганизации: версии модулей, прежние имена и удалённое (D-050). Их
+// устройство только растёт: база, которую открыла новая сборка, должна открываться и старой.
 inline constexpr const char* kModuleTable = "platform__module";
 inline constexpr const char* kRenameTable = "platform__rename";
+inline constexpr const char* kDeletedTable = "platform__deleted";
 std::vector<TableDefinition> reorganizationTables();
 
-// Приводит базу к target. Транзакцию фиксирует вызывающий: если losses не пуст, можно сначала
-// спросить администратора (D-040).
+// Приводит базу к target. Лишнее с данными не удаляет, а переименовывает (D-050). Транзакцию
+// фиксирует вызывающий: если losses не пуст, можно сначала спросить администратора (D-040).
 // StorageError, если target составлен неверно или реорганизация невозможна.
 ReorganizationReport reorganize(Transaction& transaction, const SqlDialect& dialect,
                                 const Target& target);
+
+// Имя удалённой колонки или таблицы: "price__deleted", если занято - "price__deleted_2" и дальше.
+// Длинное name укорачивается так, чтобы имя с суффиксом было не длиннее 63 символов.
+std::string deletedName(const std::string& name,
+                        const std::function<bool(const std::string&)>& isTaken);
+
+enum class DeletionReason {
+    // Нет в описании.
+    Removed,
+    // Копия прежних значений до смены типа (D-052).
+    TypeChange
+};
+
+// Колонка или таблица, удалённая реорганизацией (D-050).
+struct DeletedObject {
+    // Таблица, где лежит колонка, или сама удалённая таблица.
+    std::string table;
+    // Пусто - удалена таблица.
+    std::string column;
+    std::string originalName;
+    DeletionReason reason = DeletionReason::Removed;
+    kernel::DateTime deletedAt;
+    // Заполненных значений в колонке или строк в таблице.
+    std::int64_t count = 0;
+};
+
+// Удалённое, по возрастанию времени.
+std::vector<DeletedObject> deletedObjects(Transaction& transaction, const SqlDialect& dialect);
+// Удаляет удалённое окончательно, в журнале изменений имя получает пометку времени.
+// Возвращает, что удалено. Транзакцию фиксирует вызывающий.
+std::vector<DeletedObject> purgeDeleted(Transaction& transaction, const SqlDialect& dialect);
 
 } // namespace platform::storage

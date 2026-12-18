@@ -55,6 +55,7 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"create-infobase"},
         {"create-infobase", "a", "b"},
         {"update-infobase", "a", "--force"},
+        {"purge-deleted", "a", "--force"},
         {"draft-migration"},
     };
     for (const auto& arguments : wrong) {
@@ -81,21 +82,48 @@ TEST_F(InfobaseTest, CommandsCreateAndListInfobases) {
 TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     manager(firstVersion()).create(name_);
     addBolt(name_);
-    const auto dropPrice = productSchema({{"title", FieldType::text()}});
+    const auto shortPrice =
+        productSchema({{"title", FieldType::text()}, {"price", FieldType::string(3)}});
 
-    const Result started = run({}, manager(dropPrice));
+    const Result started = run({}, manager(shortPrice));
     EXPECT_EQ(started.code, 0);
-    EXPECT_TRUE(contains(started.output, "колонка price, заполнено значений: 1")) << started.output;
+    EXPECT_TRUE(contains(started.output, "trade_product.price: значений: 1, прежние в "
+                                         "trade_product.price__deleted"))
+        << started.output;
     const std::string confirmation = "update-infobase " + name_ + " --allow-data-loss";
     EXPECT_TRUE(contains(started.output, confirmation)) << started.output;
 
-    EXPECT_EQ(run({"update-infobase", name_}, manager(dropPrice)).code, 1);
+    EXPECT_EQ(run({"update-infobase", name_}, manager(shortPrice)).code, 1);
     EXPECT_EQ(query(name_, "SELECT price FROM trade_product"), "12.50");
 
     const Result confirmed =
-        run({"update-infobase", name_, "--allow-data-loss"}, manager(dropPrice));
+        run({"update-infobase", name_, "--allow-data-loss"}, manager(shortPrice));
     EXPECT_EQ(confirmed.code, 0);
-    EXPECT_TRUE(contains(confirmed.output, "Удалены данные")) << confirmed.output;
+    EXPECT_TRUE(contains(confirmed.output, "Изменены значения")) << confirmed.output;
+}
+
+TEST_F(InfobaseTest, PurgeDeletedAsksThenDeletes) {
+    manager(firstVersion()).create(name_);
+    addBolt(name_);
+    const auto noPrice = productSchema({{"title", FieldType::text()}});
+    EXPECT_EQ(run({"purge-deleted", name_}, manager(noPrice)).output,
+              name_ + ": удалённых данных нет\n");
+    EXPECT_EQ(run({}, manager(noPrice)).code, 0);
+
+    const Result asked = run({"purge-deleted", name_}, manager(noPrice));
+    EXPECT_EQ(asked.code, 0);
+    EXPECT_TRUE(contains(asked.output, "колонка trade_product.price__deleted (было price)"))
+        << asked.output;
+    EXPECT_TRUE(contains(asked.output, "purge-deleted " + name_ + " --allow-data-loss"))
+        << asked.output;
+    EXPECT_EQ(query(name_, "SELECT price__deleted FROM trade_product"), "12.50");
+
+    const Result purged = run({"purge-deleted", name_, "--allow-data-loss"}, manager(noPrice));
+    EXPECT_EQ(purged.code, 0);
+    EXPECT_TRUE(contains(purged.output, "удалено окончательно")) << purged.output;
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM information_schema.columns "
+                           "WHERE table_name = 'trade_product' AND column_name LIKE 'price%'"),
+              "0");
 }
 
 TEST_F(InfobaseTest, StartPrintsWhatChanged) {

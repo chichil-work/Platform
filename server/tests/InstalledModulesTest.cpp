@@ -46,6 +46,10 @@ TEST(InstalledModules, ReleasedFormatStays) {
         {"platform__rename",
          {required("scope", name), required("old_name", name), required("new_name", name),
           required("recorded_at", moment)}},
+        {"platform__deleted",
+         {required("table_name", name), required("column_name", name),
+          required("original_name", name), required("reason", {ColumnKind::String, 0, 0, 20}),
+          required("deleted_at", moment)}},
     };
     const std::vector<TableDefinition> tables = platform::storage::reorganizationTables();
     for (const TableDefinition& table : released) {

@@ -28,7 +28,7 @@ struct Infobase {
 enum class InfobaseState {
     // Таблицы в порядке, с базой можно работать.
     Ready,
-    // Реорганизация удалит данные и ждёт подтверждения. База не изменена.
+    // Смена типа изменит значения и ждёт подтверждения (D-052). База не изменена.
     NeedsConfirmation,
     // После реорганизации таблицы не совпали с описанием Record: ошибка платформы.
     // База не изменена.
@@ -51,7 +51,7 @@ struct InfobaseStatus {
 // Таблицы служебной базы со списком информационных баз.
 storage::Target catalogTarget();
 
-// Удалять ли данные, если этого требует реорганизация.
+// Менять ли значения, если этого требует смена типа или новая ссылка (D-052).
 enum class DataLossPolicy { Ask, Allow };
 
 // Создаёт информационные базы, ведёт их список и реорганизует таблицы.
@@ -73,7 +73,14 @@ public:
     // Все базы. Неудача одной не мешает остальным.
     std::vector<InfobaseStatus> updateAll();
 
+    // Удалённые колонки и таблицы базы (D-050). База не меняется.
+    std::vector<storage::DeletedObject> deleted(const std::string& name);
+    // Удаляет их окончательно. Возвращает, что удалено.
+    std::vector<storage::DeletedObject> purgeDeleted(const std::string& name);
+
 private:
+    // StorageError, если такой базы нет.
+    Infobase existing(const std::string& name);
     std::unique_ptr<storage::Connection> openCatalog();
     InfobaseStatus updateTables(const Infobase& infobase, DataLossPolicy policy);
 

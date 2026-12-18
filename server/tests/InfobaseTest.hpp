@@ -30,7 +30,11 @@ protected:
             std::none_of(updates.begin(), updates.end(), [](const storage::ModuleUpdates& module) {
                 return module.module == "platform";
             })) {
-            updates.insert(updates.begin(), platformUpdates());
+            // Без insert: GCC 13 видит в его перераспределении памяти мнимый нулевой указатель.
+            Updates all(updates.size() + 1);
+            all.front() = platformUpdates();
+            std::move(updates.begin(), updates.end(), all.begin() + 1);
+            updates = std::move(all);
         }
         return InfobaseManager(server(), {std::move(schema), std::move(updates)}, catalog_);
     }

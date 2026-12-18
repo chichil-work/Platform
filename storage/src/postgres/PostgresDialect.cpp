@@ -171,6 +171,53 @@ std::optional<bool> parseBoolean(const std::string& text) {
     return std::nullopt;
 }
 
+bool isTextual(ColumnKind kind) noexcept {
+    return kind == ColumnKind::String || kind == ColumnKind::Text;
+}
+
+// Тип для разбора текста pg_input_is_valid. Размер не указан: укорачивание и переполнение
+// проверяются так же, как у других пар.
+std::optional<std::string> parsedType(ColumnKind kind) {
+    switch (kind) {
+    case ColumnKind::Boolean:
+        return "boolean";
+    case ColumnKind::Integer:
+        return "bigint";
+    case ColumnKind::Date:
+        return "date";
+    case ColumnKind::DateTime:
+        return "timestamptz";
+    case ColumnKind::Uuid:
+        return "uuid";
+    case ColumnKind::Decimal:
+    case ColumnKind::String:
+    case ColumnKind::Text:
+    case ColumnKind::Other:
+        break;
+    }
+    return std::nullopt;
+}
+
+// Значение текстом, для перевода в строку или текст.
+std::optional<std::string> asText(const std::string& value, ColumnKind kind) {
+    switch (kind) {
+    case ColumnKind::Boolean:
+    case ColumnKind::Integer:
+    case ColumnKind::Decimal:
+    case ColumnKind::Date:
+    case ColumnKind::Uuid:
+        return value + "::text";
+    case ColumnKind::DateTime:
+        // Как DateTime::toString.
+        return "to_char(" + value + " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')";
+    case ColumnKind::String:
+    case ColumnKind::Text:
+    case ColumnKind::Other:
+        break;
+    }
+    return std::nullopt;
+}
+
 template <typename T>
 kernel::Value requireParsed(const std::optional<T>& value, const std::string& text) {
     if (!value) {
@@ -261,13 +308,19 @@ std::vector<std::string> PostgresDialect::renameColumn(const std::string& table,
     };
 }
 
-std::vector<std::string> PostgresDialect::changeColumnType(const std::string& table,
-                                                           const std::string& column,
-                                                           const ColumnType& type,
-                                                           bool keepValues) const {
+std::vector<std::string>
+PostgresDialect::changeColumnType(const std::string& table, const std::string& column,
+                                  const ColumnType& type,
+                                  const std::optional<std::string>& value) const {
     const std::string name = typeName(type);
     return {"ALTER TABLE " + quoteName(table) + " ALTER COLUMN " + quoteName(column) + " TYPE " +
-            name + " USING " + (keepValues ? quoteName(column) : "NULL") + "::" + name};
+            name + " USING (" + value.value_or("NULL") + ")::" + name};
+}
+
+std::vector<std::string> PostgresDialect::dropNotNull(const std::string& table,
+                                                      const std::string& column) const {
+    return {"ALTER TABLE " + quoteName(table) + " ALTER COLUMN " + quoteName(column) +
+            " DROP NOT NULL"};
 }
 
 std::vector<std::string> PostgresDialect::createIndex(const std::string& table,
@@ -291,29 +344,90 @@ std::vector<std::string> PostgresDialect::dropReference(const std::string& table
             quoteName(objectName("fk", table, column))};
 }
 
-std::optional<std::string> PostgresDialect::changedValues(const std::string& column,
-                                                          const ColumnType& from,
-                                                          const ColumnType& to) const {
+// Каждое выражение определено для любого значения: ALTER TABLE ... USING не должен падать на
+// середине таблицы. Ветви CASE вычисляются по порядку, поэтому приведение после проверки
+// pg_input_is_valid ошибки не даёт.
+std::optional<Conversion> PostgresDialect::conversion(const std::string& column,
+                                                      const ColumnType& from,
+                                                      const ColumnType& to) const {
+    constexpr const char* kMaxInteger = "9223372036854775807";
     const std::string value = quoteName(column);
+    const std::string length = std::to_string(to.maxLength);
+    const std::string scale = std::to_string(to.scale);
     // Наименьшее по модулю число, которое в тип уже не помещается: 10 в степени числа целых цифр.
     const std::string limit =
         "1" + std::string(static_cast<std::size_t>(std::max(to.precision - to.scale, 0)), '0');
-    const bool isTextual = from.kind == ColumnKind::String || from.kind == ColumnKind::Text;
-    if (isTextual && to.kind == ColumnKind::Text) {
-        return "FALSE";
+    const auto fitting = [&length](const std::string& text) {
+        return Conversion{"CASE WHEN length(" + text + ") <= " + length + " THEN " + text + " END",
+                          "length(" + text + ") > " + length};
+    };
+
+    if (isTextual(from.kind)) {
+        const std::string text = "btrim(" + value + ")";
+        if (to.kind == ColumnKind::Text) {
+            return Conversion{value, "FALSE"};
+        }
+        if (to.kind == ColumnKind::String) {
+            return Conversion{"left(" + value + ", " + length + ")",
+                              "length(" + value + ") > " + length};
+        }
+        if (to.kind == ColumnKind::Decimal) {
+            const std::string valid = "pg_input_is_valid(" + text + ", 'numeric')";
+            const std::string number = text + "::numeric";
+            return Conversion{"CASE WHEN NOT " + valid + " THEN NULL WHEN abs(" + number + ") < " +
+                                  limit + " THEN trunc(" + number + ", " + scale + ") END",
+                              "CASE WHEN " + valid + " THEN " + number + " <> trunc(" + number +
+                                  ", " + scale + ") OR abs(" + number + ") >= " + limit +
+                                  " ELSE TRUE END"};
+        }
+        const std::optional<std::string> parsed = parsedType(to.kind);
+        if (!parsed) {
+            return std::nullopt;
+        }
+        const std::string valid = "pg_input_is_valid(" + text + ", '" + *parsed + "')";
+        return Conversion{"CASE WHEN " + valid + " THEN " + text + "::" + *parsed + " END",
+                          "NOT " + valid};
     }
-    if (isTextual && to.kind == ColumnKind::String) {
-        return "length(" + value + ") > " + std::to_string(to.maxLength);
+    if (isTextual(to.kind)) {
+        const std::optional<std::string> text = asText(value, from.kind);
+        if (!text) {
+            return std::nullopt;
+        }
+        return to.kind == ColumnKind::Text ? Conversion{*text, "FALSE"} : fitting(*text);
     }
-    if (from.kind == ColumnKind::Decimal && to.kind == ColumnKind::Decimal) {
-        return value + " <> round(" + value + ", " + std::to_string(to.scale) + ") OR abs(" +
-               value + ") >= " + limit;
+
+    const auto is = [&from, &to](ColumnKind source, ColumnKind target) {
+        return from.kind == source && to.kind == target;
+    };
+    if (is(ColumnKind::Decimal, ColumnKind::Decimal)) {
+        const std::string cut = "trunc(" + value + ", " + scale + ")";
+        return Conversion{"CASE WHEN abs(" + value + ") < " + limit + " THEN " + cut + " END",
+                          value + " <> " + cut + " OR abs(" + value + ") >= " + limit};
     }
-    if (from.kind == ColumnKind::Integer && to.kind == ColumnKind::Decimal) {
-        return "abs(" + value + ") >= " + limit;
+    if (is(ColumnKind::Integer, ColumnKind::Decimal)) {
+        // Без numeric abs наименьшего целого переполнился бы.
+        const std::string number = "abs(" + value + "::numeric)";
+        return Conversion{"CASE WHEN " + number + " < " + limit + " THEN " + value + " END",
+                          number + " >= " + limit};
     }
-    if (from.kind == ColumnKind::Decimal && to.kind == ColumnKind::Integer) {
-        return value + " <> trunc(" + value + ") OR abs(" + value + ") > 9223372036854775807";
+    if (is(ColumnKind::Decimal, ColumnKind::Integer)) {
+        const std::string whole = "trunc(" + value + ")";
+        const std::string size = "abs(" + value + ")";
+        return Conversion{"CASE WHEN " + size + " <= " + kMaxInteger + " THEN " + whole + " END",
+                          value + " <> " + whole + " OR " + size + " > " + kMaxInteger};
+    }
+    if (is(ColumnKind::Integer, ColumnKind::Boolean)) {
+        return Conversion{value + " <> 0", value + " NOT IN (0, 1)"};
+    }
+    if (is(ColumnKind::Boolean, ColumnKind::Integer)) {
+        return Conversion{"CASE WHEN " + value + " THEN 1 ELSE 0 END", "FALSE"};
+    }
+    if (is(ColumnKind::Date, ColumnKind::DateTime)) {
+        return Conversion{"(" + value + "::timestamp AT TIME ZONE 'UTC')", "FALSE"};
+    }
+    if (is(ColumnKind::DateTime, ColumnKind::Date)) {
+        const std::string local = "(" + value + " AT TIME ZONE 'UTC')";
+        return Conversion{local + "::date", local + "::time <> '00:00'"};
     }
     return std::nullopt;
 }

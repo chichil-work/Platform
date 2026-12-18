@@ -300,6 +300,12 @@ TEST(SchemaBuilder, LimitsTablePartTableName) {
     EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {longest, FieldSet()}));
     expectError([&] { builder.addTablePart("trade", "trade_unit", {longest + "a", FieldSet()}); },
                 "trade", longest + "a");
+    // Так называются удалённые таблицы (D-050).
+    for (const char* name : {"deleted", "deleted_2"}) {
+        expectError([&] { builder.addTablePart("trade", "trade_unit", {name, FieldSet()}); },
+                    "trade", name);
+    }
+    EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {"deleted_rows", FieldSet()}));
 }
 
 // Прежние имена (D-051) подчиняются тем же правилам, что и текущие.

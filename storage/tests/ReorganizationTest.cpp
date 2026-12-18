@@ -30,6 +30,7 @@ constexpr const char* kSystem = "'00000000-0000-8000-8000-000000000003'";
 constexpr const char* kGoods = "'00000000-0000-7000-8000-000000000001'";
 constexpr const char* kUnit = "'00000000-0000-7000-8000-000000000002'";
 constexpr const char* kChange = "'00000000-0000-7000-8000-000000000003'";
+constexpr const char* kNut = "'00000000-0000-7000-8000-000000000004'";
 
 // Модуль platform и Record модуля trade.
 Schema schemaOf(std::vector<RecordDescriptor> records) {
@@ -89,6 +90,14 @@ protected:
     }
 
     void insertSystem() { insertRecord("platform_user", kSystem, "name", "'Система'"); }
+
+    // Окончательное удаление в своей транзакции.
+    std::vector<DeletedObject> purge() {
+        const auto transaction = connection_->begin();
+        std::vector<DeletedObject> purged = purgeDeleted(*transaction, connection_->dialect());
+        transaction->commit();
+        return purged;
+    }
 
 private:
     std::optional<TemporaryDatabase> database_;
@@ -184,48 +193,114 @@ TEST_F(ReorganizationTest, AmbiguousRenameChangesNothing) {
               "2");
 }
 
-TEST_F(ReorganizationTest, ChangesTypeOnlyWithoutChangingValues) {
-    const auto goods = [](std::size_t titleLength, FieldType price) {
+// Поместится ли значение, решает таблица преобразований D-052. Что изменится, остаётся в копии.
+TEST_F(ReorganizationTest, ChangingTypeKeepsPreviousValues) {
+    const auto goods = [](std::size_t titleLength, FieldType price, FieldType code) {
         return targetOf(schemaOf({{"trade_goods", FieldSet({
                                                       {"title", FieldType::string(titleLength)},
                                                       {"price", price},
+                                                      {"code", code},
                                                   })}}),
                         {});
     };
-    reorganizeTo(goods(10, FieldType::decimal(15, 2)));
+    reorganizeTo(goods(10, FieldType::decimal(15, 2), FieldType::text()));
     insertSystem();
-    insertRecord("trade_goods", kGoods, "title, price", "'Болт М8х40', 12.00");
+    insertRecord("trade_goods", kGoods, "title, price, code", "'Болт М8х40', 12.00, ' 42 '");
+    insertRecord("trade_goods", kNut, "title, price, code", "'Гайка', 3.00, 'М8'");
 
-    const ReorganizationReport widened = reorganizeTo(goods(50, FieldType::integer()));
+    const ReorganizationReport widened =
+        reorganizeTo(goods(50, FieldType::integer(), FieldType::text()));
     EXPECT_TRUE(widened.differences.empty());
+    EXPECT_TRUE(widened.losses.empty());
     EXPECT_TRUE(
         contains(widened.actions, "изменена колонка trade_goods.title: string(10) → string(50)"));
-    EXPECT_EQ(value("SELECT title || ' ' || price FROM trade_goods"), "Болт М8х40 12");
+    EXPECT_EQ(value("SELECT string_agg(title || ' ' || price, ', ' ORDER BY price) "
+                    "FROM trade_goods"),
+              "Гайка 3, Болт М8х40 12");
 
-    EXPECT_THROW(reorganizeTo(goods(5, FieldType::integer())), StorageError);
-    EXPECT_EQ(value("SELECT title FROM trade_goods"), "Болт М8х40");
+    const Target narrow = goods(5, FieldType::integer(), FieldType::integer());
+    const ReorganizationReport narrowed = reorganizeTo(narrow);
+    EXPECT_TRUE(narrowed.differences.empty());
+    EXPECT_EQ(narrowed.losses,
+              (std::vector<DataLoss>{{"trade_goods", "title", 1, "title__deleted"},
+                                     {"trade_goods", "code", 1, "code__deleted"}}));
+    EXPECT_EQ(value("SELECT string_agg(title || '|' || coalesce(code::text, '-') || '|' || "
+                    "title__deleted || '|' || code__deleted, ', ' ORDER BY price) "
+                    "FROM trade_goods"),
+              "Гайка|-|Гайка|М8, Болт |42|Болт М8х40| 42 ");
+    EXPECT_EQ(reorganizeTo(narrow).actions, Lines{});
 }
 
-TEST_F(ReorganizationTest, DropsUndescribedColumnsAndTables) {
-    reorganizeTo(targetOf(schemaOf({{"trade_goods", FieldSet({
-                                                        {"title", FieldType::text()},
-                                                        {"price", FieldType::decimal(15, 2)},
-                                                    })},
-                                    {"trade_unit", FieldSet({{"title", FieldType::text()}})}}),
-                          {}));
+TEST(Reorganization, DeletedNamesFitAndDoNotRepeat) {
+    const auto none = [](const std::string&) { return false; };
+    EXPECT_EQ(deletedName("price", none), "price__deleted");
+    EXPECT_EQ(
+        deletedName("price", [](const std::string& name) { return name == "price__deleted"; }),
+        "price__deleted_2");
+
+    const std::string longest(63, 'a');
+    const std::string first = std::string(54, 'a') + "__deleted";
+    EXPECT_EQ(deletedName(longest, none), first);
+    EXPECT_EQ(deletedName(longest, [&first](const std::string& name) { return name == first; }),
+              std::string(52, 'a') + "__deleted_2");
+}
+
+// Поле и таблица с данными переименовываются в __deleted, пустое поле удаляется. Описание прежней
+// версии возвращает их с данными и ссылками, purgeDeleted удаляет окончательно.
+TEST_F(ReorganizationTest, SoftDeletesRestoresAndPurges) {
+    const auto goods = [](bool full) {
+        std::vector<RecordDescriptor> records;
+        if (full) {
+            records.push_back({"trade_unit", FieldSet({{"title", FieldType::text()}})});
+            records.push_back({"trade_goods", FieldSet({
+                                                  {"title", FieldType::text()},
+                                                  {"price", FieldType::decimal(15, 2)},
+                                                  {"note", FieldType::text()},
+                                                  {"unit", FieldType::reference("trade_unit")},
+                                              })});
+        } else {
+            records.push_back({"trade_goods", FieldSet({{"title", FieldType::text()}})});
+        }
+        return targetOf(schemaOf(std::move(records)), {});
+    };
+    reorganizeTo(goods(true));
     insertSystem();
-    insertRecord("trade_goods", kGoods, "title, price", "'Болт', 12.50");
     insertRecord("trade_unit", kUnit, "title", "'шт'");
+    insertRecord("trade_goods", kGoods, "title, price, unit",
+                 std::string("'Болт', 12.50, ") + kUnit);
     insertChange("trade_goods", "price");
 
-    const ReorganizationReport dropped = reorganizeTo(
-        targetOf(schemaOf({{"trade_goods", FieldSet({{"title", FieldType::text()}})}}), {}));
-    EXPECT_TRUE(dropped.differences.empty());
-    EXPECT_EQ(dropped.losses,
-              (std::vector<DataLoss>{{"trade_goods", "price", 1}, {"trade_unit", "", 1}}));
-    EXPECT_TRUE(contains(dropped.actions, "удалена таблица trade_unit"));
-    EXPECT_EQ(value("SELECT title FROM trade_goods"), "Болт");
-    EXPECT_EQ(value("SELECT to_regclass('trade_unit')"), "NULL");
+    const ReorganizationReport removed = reorganizeTo(goods(false));
+    EXPECT_TRUE(removed.differences.empty());
+    EXPECT_TRUE(removed.losses.empty());
+    EXPECT_TRUE(contains(removed.actions, "удалена пустая колонка trade_goods.note"));
+    EXPECT_TRUE(
+        contains(removed.actions, "удалена таблица trade_unit, данные в trade_unit__deleted"));
+    EXPECT_EQ(value("SELECT price__deleted || ' ' || (SELECT title FROM trade_unit__deleted "
+                    "WHERE id = unit__deleted) FROM trade_goods"),
+              "12.50 шт");
+    EXPECT_EQ(value("SELECT column_name FROM platform_change_value"), "price__deleted");
+    EXPECT_EQ(reorganizeTo(goods(false)).actions, Lines{});
+
+    const ReorganizationReport restored = reorganizeTo(goods(true));
+    EXPECT_TRUE(restored.differences.empty());
+    EXPECT_TRUE(restored.losses.empty());
+    EXPECT_TRUE(contains(restored.actions, "возвращена таблица trade_unit из trade_unit__deleted"));
+    EXPECT_TRUE(
+        contains(restored.actions, "возвращена колонка trade_goods.price из price__deleted"));
+    EXPECT_EQ(value("SELECT g.price || ' ' || u.title FROM trade_goods g "
+                    "JOIN trade_unit u ON u.id = g.unit"),
+              "12.50 шт");
+    EXPECT_EQ(value("SELECT column_name FROM platform_change_value"), "price");
+    EXPECT_EQ(value("SELECT count(*) FROM platform__deleted"), "0");
+
+    reorganizeTo(goods(false));
+    EXPECT_EQ(purge().size(), 3U);
+    EXPECT_EQ(value("SELECT count(*) FROM information_schema.columns WHERE table_name = "
+                    "'trade_goods' AND column_name IN ('price__deleted', 'unit__deleted')"),
+              "0");
+    EXPECT_EQ(value("SELECT to_regclass('trade_unit__deleted')"), "NULL");
+    EXPECT_EQ(value("SELECT count(*) FROM platform__deleted"), "0");
     // Новое поле price не получит историю удалённого.
     EXPECT_EQ(value("SELECT column_name LIKE 'price (удалено %)' FROM platform_change_value"), "t");
 }

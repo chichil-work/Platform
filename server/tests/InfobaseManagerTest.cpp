@@ -77,20 +77,24 @@ TEST_F(InfobaseTest, UpdatesTablesOnStart) {
     EXPECT_TRUE(updated.updateAll().at(0).report.actions.empty());
 }
 
+// Смена типа: "12.50" в строку из трёх символов не помещается.
 TEST_F(InfobaseTest, DataLossNeedsConfirmation) {
     manager(firstVersion()).create(name_);
     addBolt(name_);
-    auto updated = manager(productSchema({{"title", FieldType::text()}}));
+    auto updated =
+        manager(productSchema({{"title", FieldType::text()}, {"price", FieldType::string(3)}}));
 
     const InfobaseStatus asked = updated.updateAll().at(0);
     EXPECT_EQ(asked.state, InfobaseState::NeedsConfirmation);
-    ASSERT_EQ(asked.report.losses.size(), 1U);
-    EXPECT_EQ(asked.report.losses[0].column, "price");
-    EXPECT_EQ(asked.report.losses[0].count, 1);
+    EXPECT_EQ(asked.report.losses, (std::vector<platform::storage::DataLoss>{
+                                       {"trade_product", "price", 1, "price__deleted"}}));
     EXPECT_EQ(query(name_, "SELECT price FROM trade_product"), "12.50");
 
     EXPECT_EQ(updated.update(name_, DataLossPolicy::Allow).state, InfobaseState::Ready);
-    EXPECT_EQ(query(name_, "SELECT title FROM trade_product"), "Болт");
+    // Число, которое в строку не помещается, не обрезается: колонка пустеет, прежнее - в копии.
+    EXPECT_EQ(query(name_, "SELECT coalesce(price, '-') || ' ' || price__deleted "
+                           "FROM trade_product"),
+              "- 12.50");
     EXPECT_EQ(updated.updateAll().at(0).state, InfobaseState::Ready);
 }
 

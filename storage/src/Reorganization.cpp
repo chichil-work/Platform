@@ -7,9 +7,11 @@
 #include <algorithm>
 #include <exception>
 #include <map>
+#include <optional>
 #include <set>
 #include <string_view>
 #include <utility>
+#include <variant>
 
 namespace platform::storage {
 
@@ -17,6 +19,10 @@ namespace {
 
 // Журнал шагов миграций сборок до 2.10.
 constexpr const char* kStepJournalTable = "platform__migration";
+
+// Причины в platform__deleted: поля нет в описании или копия прежних значений до смены типа.
+constexpr const char* kRemoved = "removed";
+constexpr const char* kTypeChange = "type_change";
 
 // Строковая константа SQL.
 std::string quoteText(std::string_view text) {
@@ -101,6 +107,16 @@ void validate(const Target& target) {
     }
 }
 
+// Строка platform__deleted.
+struct Deleted {
+    std::string table;
+    // Пусто - удалена таблица.
+    std::string column;
+    std::string original;
+    std::string reason;
+    kernel::DateTime deletedAt = {};
+};
+
 // Реорганизация одной базы. Таблицы базы перечитываются после каждого этапа.
 class Reorganizer {
 public:
@@ -111,22 +127,57 @@ public:
         ensureServiceTables();
         recordHints();
         hasJournal_ = transaction_.tableExists(kChangeValueTable);
+        loadDeleted();
         renameTables();
+        restoreTables();
         createTables();
         // Изменения колонок одной таблицы не трогают колонки других.
         const std::vector<TableDefinition> actual = transaction_.readTables();
         for (const TableDefinition& table : target_.tables) {
             reorganizeColumns(table, *findByName(actual, table.name));
         }
-        dropTables();
+        removeTables();
         runHandlers();
 
         std::vector<std::string> modules;
         for (const ModuleUpdates& module : target_.modules) {
             modules.push_back(module.module);
         }
-        report_.differences = compareTables(target_.tables, modules, transaction_.readTables());
+        report_.differences =
+            compareTables(target_.tables, modules, withoutDeleted(transaction_.readTables()));
         return std::move(report_);
+    }
+
+    std::vector<DeletedObject> listDeleted() {
+        loadDeleted();
+        return describeDeleted();
+    }
+
+    // Колонки удалённых таблиц уходят вместе с таблицами.
+    std::vector<DeletedObject> purge() {
+        hasJournal_ = transaction_.tableExists(kChangeValueTable);
+        loadDeleted();
+        std::vector<DeletedObject> purged = describeDeleted();
+        std::vector<std::string> tables;
+        for (const Deleted& item : deleted_) {
+            if (item.column.empty()) {
+                tables.push_back(item.table);
+            } else if (!isDeletedTable(item.table)) {
+                execute(dialect_.dropColumn(item.table, item.column));
+                renameInJournal(item.table, item.column, item.original + deletedMark());
+            }
+        }
+        execute(dialect_.dropTables(tables));
+        for (const Deleted& item : deleted_) {
+            if (item.column.empty()) {
+                moveInJournal(item.table, item.original + deletedMark());
+            }
+        }
+        if (!deleted_.empty()) {
+            transaction_.execute(std::string("DELETE FROM ") + kDeletedTable);
+        }
+        deleted_.clear();
+        return purged;
     }
 
 private:
@@ -204,6 +255,117 @@ private:
         }
     }
 
+    // Строки без колонки или таблицы (их могла удалить сборка 2.10) забываются.
+    void loadDeleted() {
+        if (!transaction_.tableExists(kDeletedTable)) {
+            return;
+        }
+        const std::vector<TableDefinition> actual = transaction_.readTables();
+        const auto rows = transaction_.query(
+            std::string("SELECT table_name, column_name, original_name, reason, deleted_at FROM ") +
+            kDeletedTable + " ORDER BY deleted_at, table_name, column_name");
+        for (const Transaction::Row& row : rows) {
+            Deleted item{row.at(0).value(), row.at(1).value(), row.at(2).value(),
+                         row.at(3).value()};
+            item.deletedAt =
+                std::get<kernel::DateTime>(dialect_.fromText(row.at(4), ColumnKind::DateTime));
+            const TableDefinition* table = findByName(actual, item.table);
+            if (table != nullptr &&
+                (item.column.empty() || findByName(table->columns, item.column) != nullptr)) {
+                deleted_.push_back(std::move(item));
+            } else {
+                forget(item);
+            }
+        }
+    }
+
+    std::vector<DeletedObject> describeDeleted() {
+        std::vector<DeletedObject> objects;
+        for (const Deleted& item : deleted_) {
+            const std::int64_t amount =
+                item.column.empty() ? count(item.table, {}) : countValues(item.table, item.column);
+            const DeletionReason reason =
+                item.reason == kTypeChange ? DeletionReason::TypeChange : DeletionReason::Removed;
+            objects.push_back(
+                {item.table, item.column, item.original, reason, item.deletedAt, amount});
+        }
+        return objects;
+    }
+
+    bool isDeletedTable(const std::string& table) const {
+        return std::any_of(deleted_.begin(), deleted_.end(), [&table](const Deleted& item) {
+            return item.column.empty() && item.table == table;
+        });
+    }
+
+    bool isDeletedColumn(const std::string& table, const std::string& column) const {
+        return std::any_of(deleted_.begin(), deleted_.end(), [&](const Deleted& item) {
+            return !item.column.empty() && item.table == table && item.column == column;
+        });
+    }
+
+    // Последняя по времени удалённая таблица (table пустое) или колонка таблицы table, чьё
+    // прежнее имя среди names. Копии до смены типа сами не возвращаются.
+    std::optional<Deleted> lastRemoved(const std::string& table,
+                                       const std::set<std::string>& names) const {
+        for (auto item = deleted_.rbegin(); item != deleted_.rend(); ++item) {
+            const bool place = table.empty() ? item->column.empty()
+                                             : !item->column.empty() && item->table == table;
+            if (place && item->reason == kRemoved && names.count(item->original) > 0) {
+                return *item;
+            }
+        }
+        return std::nullopt;
+    }
+
+    void remember(Deleted item) {
+        transaction_.execute(std::string("INSERT INTO ") + kDeletedTable +
+                             " (table_name, column_name, original_name, reason, deleted_at) "
+                             "VALUES (" +
+                             quoteText(item.table) + ", " + quoteText(item.column) + ", " +
+                             quoteText(item.original) + ", " + quoteText(item.reason) +
+                             ", CURRENT_TIMESTAMP)");
+        item.deletedAt = kernel::DateTime::now();
+        deleted_.push_back(std::move(item));
+    }
+
+    void forget(const Deleted& item) {
+        transaction_.execute(std::string("DELETE FROM ") + kDeletedTable +
+                             " WHERE table_name = " + quoteText(item.table) +
+                             " AND column_name = " + quoteText(item.column));
+        std::erase_if(deleted_, [&item](const Deleted& other) {
+            return other.table == item.table && other.column == item.column;
+        });
+    }
+
+    // Таблица сменила имя: за ней идут журнал изменений и удалённые колонки в ней.
+    void moveTable(const std::string& from, const std::string& to) {
+        moveInJournal(from, to);
+        bool moved = false;
+        for (Deleted& item : deleted_) {
+            if (item.table == from) {
+                item.table = to;
+                moved = true;
+            }
+        }
+        if (moved) {
+            transaction_.execute(std::string("UPDATE ") + kDeletedTable + " SET table_name = " +
+                                 quoteText(to) + " WHERE table_name = " + quoteText(from));
+        }
+    }
+
+    // Без удалённых таблиц и колонок: их сверка лишними не считает.
+    std::vector<TableDefinition> withoutDeleted(std::vector<TableDefinition> tables) const {
+        std::erase_if(tables,
+                      [this](const TableDefinition& table) { return isDeletedTable(table.name); });
+        for (TableDefinition& table : tables) {
+            std::erase_if(table.columns, [this, &table](const ColumnDefinition& column) {
+                return isDeletedColumn(table.name, column.name);
+            });
+        }
+        return tables;
+    }
+
     // name и все имена, связанные с ним подсказками, у которых scope входит в scopes.
     std::set<std::string> sameAs(const std::string& name,
                                  const std::set<std::string>& scopes) const {
@@ -271,14 +433,31 @@ private:
             wanted, "Таблица ", [this](const std::string& name) { return sameAs(name, {""}); },
             [this, &actual](const std::string& name) {
                 return findByName(actual, name) != nullptr &&
-                       findByName(target_.tables, name) == nullptr && isOwned(name);
+                       findByName(target_.tables, name) == nullptr && isOwned(name) &&
+                       !isDeletedTable(name);
             });
         for (const auto& [from, to] : renames) {
             execute(dialect_.renameTable(*findByName(actual, from), to));
-            updateJournal("\"table_name\" = " + quoteText(to),
-                          "\"table_name\" = " + quoteText(from), "\"record\" = " + quoteText(to),
-                          "\"record\" = " + quoteText(from));
+            moveTable(from, to);
             act("таблица " + from + " переименована в " + to);
+        }
+    }
+
+    // Таблица, которой нет в базе, возвращается из удалённых с данными (D-050).
+    void restoreTables() {
+        const std::vector<TableDefinition> actual = transaction_.readTables();
+        for (const TableDefinition& table : target_.tables) {
+            if (findByName(actual, table.name) != nullptr) {
+                continue;
+            }
+            const std::optional<Deleted> item = lastRemoved({}, sameAs(table.name, {""}));
+            if (!item) {
+                continue;
+            }
+            execute(dialect_.renameTable(*findByName(actual, item->table), table.name));
+            forget(*item);
+            moveTable(item->table, table.name);
+            act("возвращена таблица " + table.name + " из " + item->table);
         }
     }
 
@@ -298,18 +477,23 @@ private:
 
     void reorganizeColumns(const TableDefinition& table, TableDefinition actual) {
         renameColumns(table, actual);
+        restoreColumns(table, actual);
         for (const ColumnDefinition& column : table.columns) {
             const ColumnDefinition* existing = findByName(actual.columns, column.name);
             if (existing == nullptr) {
                 execute(dialect_.addColumn(table.name, column));
                 act("добавлена колонка " + table.name + "." + column.name);
             } else if (*existing != column) {
-                changeColumn(table.name, *existing, column);
+                // Копия: changeColumn добавляет колонки в actual.
+                const ColumnDefinition current = *existing;
+                changeColumn(table.name, actual, current, column);
             }
         }
-        for (const ColumnDefinition& column : actual.columns) {
-            if (findByName(table.columns, column.name) == nullptr) {
-                dropColumn(table.name, column.name);
+        const std::vector<ColumnDefinition> columns = actual.columns;
+        for (const ColumnDefinition& column : columns) {
+            if (findByName(table.columns, column.name) == nullptr &&
+                !isDeletedColumn(table.name, column.name)) {
+                removeColumn(table.name, actual, column);
             }
         }
     }
@@ -326,61 +510,110 @@ private:
         const auto renames = findRenames(
             wanted, "Колонка " + table.name + ".",
             [this, &scopes](const std::string& name) { return sameAs(name, scopes); },
-            [&table, &actual](const std::string& name) {
+            [this, &table, &actual](const std::string& name) {
                 return findByName(actual.columns, name) != nullptr &&
-                       findByName(table.columns, name) == nullptr;
+                       findByName(table.columns, name) == nullptr &&
+                       !isDeletedColumn(table.name, name);
             });
         for (const auto& [from, to] : renames) {
             execute(dialect_.renameColumn(table.name, from, to));
-            updateJournal("\"column_name\" = " + quoteText(to),
-                          "\"table_name\" = " + quoteText(table.name) +
-                              " AND \"column_name\" = " + quoteText(from),
-                          {}, {});
-            for (ColumnDefinition& column : actual.columns) {
-                if (column.name == from) {
-                    column.name = to;
-                }
-            }
+            renameInJournal(table.name, from, to);
+            renameIn(actual, from, to);
             act("колонка " + table.name + "." + from + " переименована в " + to);
         }
     }
 
-    // Значения не должны измениться: смену типа с потерями решает подзадача 2.11 (D-052).
-    void changeColumn(const std::string& table, const ColumnDefinition& actual,
-                      const ColumnDefinition& expected) {
+    // Колонка, которой нет в таблице, возвращается из удалённых с данными (D-050). Ссылку и
+    // индекс ей вернёт changeColumn.
+    void restoreColumns(const TableDefinition& table, TableDefinition& actual) {
+        const std::set<std::string> scopes = sameAs(table.name, {""});
+        for (const ColumnDefinition& column : table.columns) {
+            if (findByName(actual.columns, column.name) != nullptr) {
+                continue;
+            }
+            const std::optional<Deleted> item =
+                lastRemoved(table.name, sameAs(column.name, scopes));
+            if (!item) {
+                continue;
+            }
+            execute(dialect_.renameColumn(table.name, item->column, column.name));
+            forget(*item);
+            renameInJournal(table.name, item->column, column.name);
+            renameIn(actual, item->column, column.name);
+            act("возвращена колонка " + table.name + "." + column.name + " из " + item->column);
+        }
+    }
+
+    static void renameIn(TableDefinition& table, const std::string& from, const std::string& to) {
+        for (ColumnDefinition& column : table.columns) {
+            if (column.name == from) {
+                column.name = to;
+            }
+        }
+    }
+
+    // Значения, которые изменятся, сначала копируются в удалённую колонку (D-052). Ссылке, которая
+    // добавляется заново или ведёт в другую таблицу, не подходят значения без строки в её таблице.
+    void changeColumn(const std::string& table, TableDefinition& actualTable,
+                      const ColumnDefinition& actual, const ColumnDefinition& expected) {
         const std::string place = "Колонка " + table + "." + actual.name + ": ";
-        const std::string change =
+        std::string change =
             detail::describeColumn(actual) + " → " + detail::describeColumn(expected);
         if (actual.primaryKey != expected.primaryKey || actual.notNull != expected.notNull) {
             throw StorageError(place + "нельзя изменить " + change);
         }
+        const std::string value = quoteName(actual.name);
         const bool typeChanged = actual.type != expected.type;
-        const bool sameTarget =
-            actual.reference.has_value() == expected.reference.has_value() &&
-            (!actual.reference || actual.reference->table == expected.reference->table);
-        const std::int64_t values = countValues(table, actual.name);
-        if (values > 0 && !sameTarget) {
-            throw StorageError(place +
-                               "ссылки нельзя перевести на другую таблицу, пока в колонке есть " +
-                               "значения: " + change);
+        const std::optional<ColumnReference>& reference = expected.reference;
+        const bool linking =
+            reference && (!actual.reference || actual.reference->table != reference->table);
+        std::optional<Conversion> conversion;
+        if (typeChanged && !linking) {
+            conversion = dialect_.conversion(actual.name, actual.type, expected.type);
         }
-        if (values > 0 && typeChanged) {
-            const auto condition = dialect_.changedValues(actual.name, actual.type, expected.type);
-            if (!condition) {
-                throw StorageError(place +
-                                   "тип нельзя сменить, пока в колонке есть значения: " + change);
-            }
-            const std::int64_t changed =
-                count(table, quoteName(actual.name) + " IS NOT NULL AND (" + *condition + ")");
-            if (changed > 0) {
-                throw StorageError(place + "при смене типа изменятся значения в " +
-                                   std::to_string(changed) + " строках: " + change);
-            }
+        std::string dangling;
+        if (reference && linking) {
+            dangling = value + " IS NOT NULL AND NOT EXISTS (SELECT 1 FROM " +
+                       quoteName(reference->table) + " WHERE \"id\" = " + value + ")";
         }
+
+        std::int64_t changed = 0;
+        if (typeChanged && conversion) {
+            changed = count(table, value + " IS NOT NULL AND (" + conversion->changed + ")");
+        } else if (typeChanged) {
+            changed = countValues(table, actual.name);
+        } else if (linking) {
+            changed = count(table, dangling);
+        }
+        // Строки табличной части без записи-владельца удалило бы каскадное удаление.
+        const bool deletesRows =
+            reference && linking && !typeChanged && changed > 0 && reference->cascade;
+        if (changed > 0 && !deletesRows && expected.notNull) {
+            throw StorageError(
+                place + "в " + std::to_string(changed) +
+                " строках значение стало бы пустым, а колонка обязательная: " + change);
+        }
+        if (changed > 0 && !deletesRows) {
+            const std::string kept = keepCopy(table, actualTable, actual);
+            report_.losses.push_back({table, actual.name, changed, kept});
+            change += ", прежние значения в " + table + "." + kept;
+        }
+        if (deletesRows) {
+            report_.losses.push_back({table, actual.name, changed, {}});
+            change += ", удалено строк без записи-владельца: " + std::to_string(changed);
+        }
+
         execute(dialect_.dropReference(table, actual.name));
         execute(dialect_.dropIndex(table, actual.name));
+        if (deletesRows) {
+            execute({"DELETE FROM " + quoteName(table) + " WHERE " + dangling});
+        } else if (!typeChanged && changed > 0) {
+            execute({"UPDATE " + quoteName(table) + " SET " + value + " = NULL WHERE " + dangling});
+        }
         if (typeChanged) {
-            execute(dialect_.changeColumnType(table, actual.name, expected.type, values > 0));
+            execute(dialect_.changeColumnType(
+                table, actual.name, expected.type,
+                conversion ? std::optional<std::string>(conversion->value) : std::nullopt));
         }
         if (expected.indexed) {
             execute(dialect_.createIndex(table, expected));
@@ -391,40 +624,96 @@ private:
         act("изменена колонка " + table + "." + actual.name + ": " + change);
     }
 
-    // До подзадачи 2.11 удаление окончательное, поэтому потери идут в отчёт (D-040).
-    void dropColumn(const std::string& table, const std::string& column) {
-        const std::int64_t values = countValues(table, column);
-        if (values > 0) {
-            report_.losses.push_back({table, column, values});
-        }
-        execute(dialect_.dropColumn(table, column));
-        updateJournal("\"column_name\" = " + quoteText(column + deletedMark()),
-                      "\"table_name\" = " + quoteText(table) +
-                          " AND \"column_name\" = " + quoteText(column),
-                      {}, {});
-        act("удалена колонка " + table + "." + column);
+    // Копия значений до смены типа: удалённая колонка с прежним типом.
+    std::string keepCopy(const std::string& table, TableDefinition& actualTable,
+                         const ColumnDefinition& column) {
+        const ColumnDefinition copy{deletedName(column.name,
+                                                [&actualTable](const std::string& name) {
+                                                    return findByName(actualTable.columns, name) !=
+                                                           nullptr;
+                                                }),
+                                    column.type};
+        execute(dialect_.addColumn(table, copy));
+        execute({"UPDATE " + quoteName(table) + " SET " + quoteName(copy.name) + " = " +
+                 quoteName(column.name)});
+        actualTable.columns.push_back(copy);
+        remember({table, copy.name, column.name, kTypeChange});
+        return copy.name;
     }
 
-    void dropTables() {
-        std::vector<std::string> extra;
-        for (const TableDefinition& table : transaction_.readTables()) {
-            if (findByName(target_.tables, table.name) == nullptr && isOwned(table.name)) {
-                extra.push_back(table.name);
+    // Колонка с данными только переименовывается (D-050), пустая удаляется сразу.
+    void removeColumn(const std::string& table, TableDefinition& actualTable,
+                      const ColumnDefinition& column) {
+        if (countValues(table, column.name) == 0) {
+            execute(dialect_.dropColumn(table, column.name));
+            renameInJournal(table, column.name, column.name + deletedMark());
+            act("удалена пустая колонка " + table + "." + column.name);
+            return;
+        }
+        const std::string name = deletedName(column.name, [&actualTable](const std::string& item) {
+            return findByName(actualTable.columns, item) != nullptr;
+        });
+        execute(dialect_.dropReference(table, column.name));
+        execute(dialect_.dropIndex(table, column.name));
+        if (column.notNull) {
+            execute(dialect_.dropNotNull(table, column.name));
+        }
+        execute(dialect_.renameColumn(table, column.name, name));
+        renameInJournal(table, column.name, name);
+        renameIn(actualTable, column.name, name);
+        remember({table, name, column.name, kRemoved});
+        act("удалена колонка " + table + "." + column.name + ", данные в " + name);
+    }
+
+    // Таблицы с данными только переименовываются (D-050), пустые удаляются сразу.
+    void removeTables() {
+        const std::vector<TableDefinition> actual = transaction_.readTables();
+        std::vector<std::string> empty;
+        for (const TableDefinition& table : actual) {
+            if (findByName(target_.tables, table.name) != nullptr || !isOwned(table.name) ||
+                isDeletedTable(table.name)) {
+                continue;
+            }
+            if (count(table.name, {}) == 0) {
+                empty.push_back(table.name);
+            } else {
+                softDeleteTable(table, actual);
             }
         }
-        for (const std::string& table : extra) {
-            const std::int64_t rows = count(table, {});
-            if (rows > 0) {
-                report_.losses.push_back({table, {}, rows});
+        execute(dialect_.dropTables(empty));
+        for (const std::string& table : empty) {
+            moveInJournal(table, table + deletedMark());
+            const std::vector<Deleted> inside = deleted_;
+            for (const Deleted& item : inside) {
+                if (item.table == table) {
+                    forget(item);
+                }
             }
+            act("удалена пустая таблица " + table);
         }
-        execute(dialect_.dropTables(extra));
-        for (const std::string& table : extra) {
-            const std::string marked = quoteText(table + deletedMark());
-            updateJournal("\"table_name\" = " + marked, "\"table_name\" = " + quoteText(table),
-                          "\"record\" = " + marked, "\"record\" = " + quoteText(table));
-            act("удалена таблица " + table);
+    }
+
+    // Ссылки и индексы снимаются, NOT NULL и первичный ключ остаются.
+    void softDeleteTable(const TableDefinition& table, const std::vector<TableDefinition>& actual) {
+        TableDefinition stripped = table;
+        for (ColumnDefinition& column : stripped.columns) {
+            if (column.reference) {
+                execute(dialect_.dropReference(table.name, column.name));
+            }
+            if (column.indexed) {
+                execute(dialect_.dropIndex(table.name, column.name));
+            }
+            column.reference.reset();
+            column.indexed = false;
         }
+        const std::string name = deletedName(table.name, [this, &actual](const std::string& item) {
+            return findByName(actual, item) != nullptr ||
+                   findByName(target_.tables, item) != nullptr || isDeletedTable(item);
+        });
+        execute(dialect_.renameTable(stripped, name));
+        moveTable(table.name, name);
+        remember({name, {}, table.name, kRemoved});
+        act("удалена таблица " + table.name + ", данные в " + name);
     }
 
     // Пометка в журнале изменений: новое поле с тем же именем не получит чужую историю.
@@ -448,6 +737,18 @@ private:
                                  " WHERE " + changeWhere);
         }
         execute(statements);
+    }
+
+    void moveInJournal(const std::string& from, const std::string& to) {
+        updateJournal("\"table_name\" = " + quoteText(to), "\"table_name\" = " + quoteText(from),
+                      "\"record\" = " + quoteText(to), "\"record\" = " + quoteText(from));
+    }
+
+    void renameInJournal(const std::string& table, const std::string& from, const std::string& to) {
+        updateJournal("\"column_name\" = " + quoteText(to),
+                      "\"table_name\" = " + quoteText(table) +
+                          " AND \"column_name\" = " + quoteText(from),
+                      {}, {});
     }
 
     // Обработчики нужны только при повышении версии. При понижении запоминается меньшая версия,
@@ -514,6 +815,8 @@ private:
     ReorganizationReport report_;
     // Рёбра графа имён: все подсказки, записанные в базу.
     std::vector<RenameHint> hints_;
+    // Удалённое по platform__deleted, по возрастанию времени.
+    std::vector<Deleted> deleted_;
     bool hasJournal_ = false;
     std::string deletedMark_;
 };
@@ -588,6 +891,7 @@ std::vector<TableDefinition> reorganizationTables() {
         column.notNull = true;
         return column;
     };
+    constexpr std::size_t kReasonLength = 20;
     const ColumnType identifier{ColumnKind::String, 0, 0, kernel::kMaxNameLength};
     const ColumnType moment{ColumnKind::DateTime};
     ColumnDefinition module = required("module", identifier);
@@ -598,6 +902,11 @@ std::vector<TableDefinition> reorganizationTables() {
         {kRenameTable,
          {required("scope", identifier), required("old_name", identifier),
           required("new_name", identifier), required("recorded_at", moment)}},
+        {kDeletedTable,
+         {required("table_name", identifier), required("column_name", identifier),
+          required("original_name", identifier),
+          required("reason", {ColumnKind::String, 0, 0, kReasonLength}),
+          required("deleted_at", moment)}},
     };
 }
 
@@ -607,6 +916,30 @@ ReorganizationReport reorganize(Transaction& transaction, const SqlDialect& dial
     // Таблицы читаются под блокировкой: иначе два сервера реорганизовали бы базу одновременно.
     transaction.lockDatabase();
     return Reorganizer(transaction, dialect, target).run();
+}
+
+std::string deletedName(const std::string& name,
+                        const std::function<bool(const std::string&)>& isTaken) {
+    for (int number = 1;; ++number) {
+        const std::string suffix =
+            number == 1 ? std::string("__deleted") : "__deleted_" + std::to_string(number);
+        const std::string candidate =
+            name.substr(0, std::min(name.size(), kernel::kMaxNameLength - suffix.size())) + suffix;
+        if (!isTaken(candidate)) {
+            return candidate;
+        }
+    }
+}
+
+std::vector<DeletedObject> deletedObjects(Transaction& transaction, const SqlDialect& dialect) {
+    const Target none{};
+    return Reorganizer(transaction, dialect, none).listDeleted();
+}
+
+std::vector<DeletedObject> purgeDeleted(Transaction& transaction, const SqlDialect& dialect) {
+    transaction.lockDatabase();
+    const Target none{};
+    return Reorganizer(transaction, dialect, none).purge();
 }
 
 } // namespace platform::storage
