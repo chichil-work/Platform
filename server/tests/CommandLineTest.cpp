@@ -56,6 +56,10 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"create-infobase", "a", "b"},
         {"update-infobase", "a", "--force"},
         {"purge-deleted", "a", "--force"},
+        {"deleted-columns"},
+        {"move-column", "a", "t", "c"},
+        {"move-column", "a", "t", "c", "f", "--force"},
+        {"move-column", "a", "t", "c", "f", "--overwrite", "--overwrite"},
         {"add-demo-data"},
         {"add-demo-data", "a", "b"},
         {"draft-migration"},
@@ -126,6 +130,55 @@ TEST_F(InfobaseTest, PurgeDeletedAsksThenDeletes) {
     EXPECT_EQ(query(name_, "SELECT count(*) FROM information_schema.columns "
                            "WHERE table_name = 'trade_product' AND column_name LIKE 'price%'"),
               "0");
+}
+
+TEST_F(InfobaseTest, MoveColumnAsksSavesAndOverwrites) {
+    manager(firstVersion()).create(name_);
+    addBolt(name_);
+    const auto cost =
+        productSchema({{"title", FieldType::text()}, {"cost", FieldType::decimal(15, 2)}});
+    EXPECT_EQ(run({}, manager(cost)).code, 0);
+
+    const Result listed = run({"deleted-columns", name_}, manager(cost));
+    EXPECT_EQ(listed.code, 0);
+    EXPECT_TRUE(contains(listed.output, "trade_product.price__deleted (было price), значений: 1"))
+        << listed.output;
+    EXPECT_TRUE(contains(listed.output, "cost: пусто")) << listed.output;
+    const std::vector<std::string> move = {"move-column", name_, "trade_product", "price__deleted",
+                                           "cost"};
+    EXPECT_TRUE(contains(listed.output, "move-column " + name_ +
+                                            " trade_product price__deleted "
+                                            "cost"))
+        << listed.output;
+
+    const Result asked = run(move, manager(cost));
+    EXPECT_EQ(asked.code, 0);
+    EXPECT_TRUE(contains(asked.output, "перенесутся как есть: 1")) << asked.output;
+    EXPECT_EQ(query(name_, "SELECT cost FROM trade_product"), "NULL");
+
+    std::vector<std::string> confirmed = move;
+    confirmed.emplace_back("--allow-data-loss");
+    const Result moved = run(confirmed, manager(cost));
+    EXPECT_EQ(moved.code, 0);
+    EXPECT_TRUE(contains(moved.output, "перенесено значений: 1, изменено записей: 1"))
+        << moved.output;
+    EXPECT_EQ(query(name_, "SELECT cost || ' ' || version FROM trade_product"), "12.50 2");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM platform_change_value WHERE column_name = 'cost'"),
+              "1");
+
+    const Result again = run(move, manager(cost));
+    EXPECT_TRUE(contains(again.output, "поле уже заполнено, не трогается: 1")) << again.output;
+    EXPECT_TRUE(contains(again.output, "Переносить нечего")) << again.output;
+
+    execute(name_, "UPDATE trade_product SET cost = 99");
+    std::vector<std::string> overwrite = move;
+    overwrite.emplace_back("--overwrite");
+    const Result overwriteAsked = run(overwrite, manager(cost));
+    EXPECT_TRUE(contains(overwriteAsked.output, "из них перезапишут заполненное поле: 1"))
+        << overwriteAsked.output;
+    overwrite.emplace_back("--allow-data-loss");
+    EXPECT_EQ(run(overwrite, manager(cost)).code, 0);
+    EXPECT_EQ(query(name_, "SELECT cost || ' ' || version FROM trade_product"), "12.50 3");
 }
 
 TEST_F(InfobaseTest, StartPrintsWhatChanged) {

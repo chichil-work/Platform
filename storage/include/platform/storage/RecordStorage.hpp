@@ -53,6 +53,14 @@ struct RecordChange {
     std::vector<ValueChange> values = {};
 };
 
+// Проверять ли обязательные поля при сохранении.
+enum class RequiredFields {
+    Check,
+    // Для переноса значений администратором (D-057): запись могла быть неполной и раньше, перенос
+    // одного поля этого не исправит и не должен из-за этого отказывать.
+    Skip
+};
+
 // Пакет от имени пользователя. Так модуль описывает демо-данные: сервер сохраняет их через save.
 struct AuthoredCommit {
     kernel::Uuid user;
@@ -75,13 +83,14 @@ public:
     // пишет в журнал изменений. Если запись на самом деле не изменилась, её версия остаётся
     // прежней.
     //   kernel::VersionConflict - запись уже другой версии, actual() == 0 - её нет в базе;
-    //   ValidationFailed - не заполнены обязательные поля. Если меняется только пометка удаления,
-    //   поля не проверяются;
+    //   ValidationFailed - не заполнены обязательные поля. Если меняется только пометка удаления
+    //   или required - Skip, поля не проверяются;
     //   kernel::KernelError - изменения не подходят к описанию Record;
     //   StorageError - у пакета нет id, запись встречается в нём дважды или ошибка СУБД. Ссылки на
     //   несуществующие записи находит commit().
     // После любой ошибки транзакцию нужно откатить.
-    std::vector<kernel::Record> save(const kernel::Commit& commit, const kernel::Uuid& user);
+    std::vector<kernel::Record> save(const kernel::Commit& commit, const kernel::Uuid& user,
+                                     RequiredFields required = RequiredFields::Check);
 
     // Сохранения записи из журнала по возрастанию версии. Изменения, сделанные шагами миграций
     // готовым SQL, сюда не попадают.
@@ -121,7 +130,8 @@ private:
                                           std::int64_t from);
 
     kernel::Record saveRecord(const kernel::ChangeSet& changes, const kernel::Uuid& commit,
-                              const kernel::Uuid& user, const kernel::DateTime& time);
+                              const kernel::Uuid& user, const kernel::DateTime& time,
+                              RequiredFields required);
     void insertRecord(const kernel::ChangeSet& changes, const kernel::SaveStamp& stamp);
     void updateRecord(const kernel::ChangeSet& changes, const kernel::SaveStamp& stamp);
     // journal - куда записать изменённые значения, nullptr - не записывать.

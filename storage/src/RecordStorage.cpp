@@ -256,7 +256,8 @@ std::optional<kernel::Record> RecordStorage::load(std::string_view record, const
     return kernel::Record::fromSnapshot(descriptor, stored->snapshot);
 }
 
-std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, const Uuid& user) {
+std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, const Uuid& user,
+                                                RequiredFields required) {
     if (user.isNil()) {
         throw StorageError("Не указан пользователь, сохраняющий запись");
     }
@@ -283,7 +284,7 @@ std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, co
     const kernel::DateTime time = kernel::DateTime::now();
     std::vector<std::optional<kernel::Record>> saved(changes.size());
     for (const std::size_t index : order) {
-        saved[index] = saveRecord(changes[index], commit.id, user, time);
+        saved[index] = saveRecord(changes[index], commit.id, user, time, required);
     }
     std::vector<kernel::Record> result;
     result.reserve(saved.size());
@@ -344,7 +345,8 @@ std::optional<kernel::Record> RecordStorage::loadVersion(std::string_view record
 }
 
 kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const Uuid& commit,
-                                         const Uuid& user, const kernel::DateTime& time) {
+                                         const Uuid& user, const kernel::DateTime& time,
+                                         RequiredFields required) {
     const Descriptor descriptor = schema_.get(changes.record);
     LineNumbers lines;
     kernel::Record record = lockRecord(descriptor, changes.id, lines);
@@ -354,7 +356,7 @@ kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const
     if (!record.isModified()) {
         return record;
     }
-    if (!record.changesOnlyDeletionMark()) {
+    if (required == RequiredFields::Check && !record.changesOnlyDeletionMark()) {
         if (std::vector<kernel::ValidationError> errors = record.validate(); !errors.empty()) {
             throw ValidationFailed(changes.record, std::move(errors));
         }

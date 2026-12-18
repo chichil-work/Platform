@@ -1,13 +1,18 @@
 #include "CommandLine.hpp"
 
+#include <cstddef>
 #include <exception>
+#include <optional>
 #include <ostream>
+#include <string>
+#include <vector>
 
 namespace platform::server {
 
 namespace {
 
 constexpr const char* kAllowDataLoss = "--allow-data-loss";
+constexpr const char* kOverwrite = "--overwrite";
 
 constexpr const char* kHelp =
     "Использование:\n"
@@ -19,6 +24,11 @@ constexpr const char* kHelp =
     "                                          предупредил сервер\n"
     "  platform_server purge-deleted ИМЯ       показать удалённые колонки и таблицы\n"
     "      --allow-data-loss                   удалить их окончательно\n"
+    "  platform_server deleted-columns ИМЯ     показать удалённые колонки и поля для переноса\n"
+    "  platform_server move-column ИМЯ ТАБЛИЦА КОЛОНКА ПОЛЕ\n"
+    "                                          показать, что перенесётся из колонки в поле\n"
+    "      --overwrite                         и в заполненные поля, где значение другое\n"
+    "      --allow-data-loss                   перенести\n"
     "  platform_server add-demo-data ИМЯ       добавить демо-данные модулей\n"
     "  platform_server help                    показать эту справку\n";
 
@@ -136,6 +146,115 @@ int purgeDeleted(const std::string& name, DataLossPolicy policy, InfobaseManager
     return 0;
 }
 
+std::string moveCommand(const std::string& name, const storage::ColumnMove& move) {
+    return "platform_server move-column " + name + ' ' + move.table + ' ' + move.column + ' ' +
+           move.field + (move.overwrite ? std::string(" ") + kOverwrite : std::string());
+}
+
+void printCandidates(const storage::DeletedColumn& item, const std::string& name,
+                     std::ostream& output) {
+    const storage::DeletedObject& column = item.column;
+    output << "    " << column.table << '.' << column.column
+           << (column.reason == storage::DeletionReason::TypeChange
+                   ? " (копия " + column.originalName + " до смены типа)"
+                   : " (было " + column.originalName + ")")
+           << ", значений: " << column.count << '\n';
+    if (item.fields.empty()) {
+        output << "        подходящих полей нет\n";
+        return;
+    }
+    for (const storage::FieldCandidate& field : item.fields) {
+        output << "        " << field.field << ": "
+               << (field.filled == 0 ? "пусто" : "заполнено " + std::to_string(field.filled))
+               << '\n';
+    }
+    const storage::FieldCandidate& best = item.fields.front();
+    output << "      перенести: "
+           << moveCommand(name, {column.table, column.column, best.field, best.filled != 0})
+           << '\n';
+}
+
+int deletedColumns(const std::string& name, InfobaseManager& manager, std::ostream& output) {
+    const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
+    printStatus(status, output);
+    if (status.state != InfobaseState::Ready) {
+        return 1;
+    }
+    const std::vector<storage::DeletedColumn> columns = manager.deletedColumns(name);
+    if (columns.empty()) {
+        output << name << ": удалённых колонок нет\n";
+        return 0;
+    }
+    output << name << ": удалённые колонки\n";
+    for (const storage::DeletedColumn& item : columns) {
+        printCandidates(item, name, output);
+    }
+    return 0;
+}
+
+struct MoveOptions {
+    bool overwrite = false;
+    bool confirmed = false;
+};
+
+// Флаги move-column после четырёх аргументов, в любом порядке, каждый не больше раза.
+// nullopt - аргументов не столько или флаг неизвестен.
+std::optional<MoveOptions> moveOptions(const std::vector<std::string>& arguments) {
+    if (arguments.size() < 5) {
+        return std::nullopt;
+    }
+    MoveOptions options;
+    for (std::size_t i = 5; i < arguments.size(); ++i) {
+        bool& flag = arguments[i] == kOverwrite ? options.overwrite : options.confirmed;
+        if ((arguments[i] != kOverwrite && arguments[i] != kAllowDataLoss) || flag) {
+            return std::nullopt;
+        }
+        flag = true;
+    }
+    return options;
+}
+
+int moveColumn(const std::string& name, const storage::ColumnMove& move, DataLossPolicy policy,
+               InfobaseManager& manager, std::ostream& output) {
+    const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
+    printStatus(status, output);
+    if (status.state != InfobaseState::Ready) {
+        return 1;
+    }
+    const storage::MoveCounts counts = manager.moveColumn(name, move, policy);
+    const std::string column = move.table + "." + move.column;
+    if (policy == DataLossPolicy::Allow) {
+        output << name << ": перенесено значений: " << counts.asIs + counts.changed
+               << ", изменено записей: " << counts.records << '\n'
+               << "  Колонка " << column << " осталась, удалить: platform_server purge-deleted "
+               << name << '\n';
+        return 0;
+    }
+    output << name << ": перенос " << column << " → " << move.field << '\n'
+           << "    перенесутся как есть: " << counts.asIs << '\n'
+           << "    изменятся при переводе типа: " << counts.changed << '\n';
+    if (move.overwrite) {
+        output << "    из них перезапишут заполненное поле: " << counts.overwritten << '\n';
+    }
+    output << "    не переводятся, не переносятся: " << counts.notConverted << '\n'
+           << (move.overwrite ? "    в поле то же значение, не трогается: "
+                              : "    поле уже заполнено, не трогается: ")
+           << counts.filled << '\n';
+    if (!move.overwrite && counts.filled > 0) {
+        output << "  Перезаписать заполненные: добавьте " << kOverwrite << '\n';
+    }
+    if (counts.asIs + counts.changed == 0) {
+        output << "  Переносить нечего\n";
+        return 0;
+    }
+    output << "  Записи сохранятся от имени Системы: вырастут версии, изменения попадут в журнал";
+    if (counts.overwritten > 0) {
+        output << ",\n  прежние значения полей останутся в истории записей";
+    }
+    output << ".\n  Подтвердите:\n    " << moveCommand(name, move) << ' ' << kAllowDataLoss << '\n';
+    return 0;
+}
+
 int addDemoData(const std::string& name, InfobaseManager& manager, std::ostream& output) {
     const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
     printStatus(status, output);
@@ -185,6 +304,15 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         }
         if (command == "purge-deleted" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
             return purgeDeleted(arguments[1], DataLossPolicy::Allow, manager, output);
+        }
+        if (command == "deleted-columns" && arguments.size() == 2) {
+            return deletedColumns(arguments[1], manager, output);
+        }
+        if (const std::optional<MoveOptions> options = moveOptions(arguments);
+            command == "move-column" && options) {
+            return moveColumn(
+                arguments[1], {arguments[2], arguments[3], arguments[4], options->overwrite},
+                options->confirmed ? DataLossPolicy::Allow : DataLossPolicy::Ask, manager, output);
         }
         if (command == "add-demo-data" && arguments.size() == 2) {
             return addDemoData(arguments[1], manager, output);

@@ -1,5 +1,6 @@
 #include "InfobaseManager.hpp"
 
+#include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/StorageError.hpp>
@@ -176,6 +177,28 @@ std::vector<storage::DeletedObject> InfobaseManager::purgeDeleted(const std::str
         storage::purgeDeleted(*transaction, connection->dialect());
     transaction->commit();
     return purged;
+}
+
+std::vector<storage::DeletedColumn> InfobaseManager::deletedColumns(const std::string& name) {
+    const auto connection = server_->connect(existing(name).database);
+    return storage::deletedColumns(*connection->begin(), connection->dialect(),
+                                   configuration_.schema);
+}
+
+storage::MoveCounts InfobaseManager::moveColumn(const std::string& name,
+                                                const storage::ColumnMove& move,
+                                                DataLossPolicy policy) {
+    const auto connection = server_->connect(existing(name).database);
+    const auto transaction = connection->begin();
+    if (policy == DataLossPolicy::Ask) {
+        return storage::planMove(*transaction, connection->dialect(), configuration_.schema, move);
+    }
+    // Чтобы два администратора не переносили одновременно.
+    transaction->lockDatabase();
+    const storage::MoveCounts counts = storage::moveColumn(
+        *transaction, connection->dialect(), configuration_.schema, move, kernel::kSystemUserId);
+    transaction->commit();
+    return counts;
 }
 
 DemoDataReport InfobaseManager::addDemoData(const std::string& name) {

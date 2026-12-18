@@ -1,4 +1,5 @@
 add_library(platform_storage STATIC
+    include/platform/storage/ColumnMove.hpp
     include/platform/storage/CompareTables.hpp
     include/platform/storage/Connection.hpp
     include/platform/storage/DatabaseEngine.hpp
@@ -10,6 +11,7 @@ add_library(platform_storage STATIC
     include/platform/storage/StorageError.hpp
     include/platform/storage/TableDefinition.hpp
     include/platform/storage/Transaction.hpp
+    src/ColumnMove.cpp
     src/CompareTables.cpp
     src/DatabaseServer.cpp
     src/FieldTypeText.cpp

@@ -99,7 +99,7 @@
 <header class="hero">
   <h1>Руководство администратора</h1>
   <p>Как установить сервер Platform, создавать и обновлять информационные базы, делать копии и разбираться с ошибками. Здесь описано только то, что сервер уже умеет; руководство растёт вместе с ним.</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-18</span><span class="chip">Соответствует подзадаче 2.12</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-18</span><span class="chip">Соответствует подзадаче 2.13</span></div>
 </header>
 <!-- END:hero -->
 
@@ -153,6 +153,10 @@ chmod 600 ~/.pgpass</pre>
     <tr><td><code>platform_server update-infobase ИМЯ --allow-data-loss</code></td><td>То же, но разрешает <a href="#data-loss">смену типа</a>, которая изменит значения, о которых предупредил сервер. Прежние значения остаются в удалённой колонке.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
     <tr><td><code>platform_server purge-deleted ИМЯ</code></td><td>Показывает <a href="#deleted">удалённые</a> колонки и таблицы базы: прежнее имя, когда удалено и сколько в них значений. Ничего не меняет.</td><td><code>0</code></td></tr>
     <tr><td><code>platform_server purge-deleted ИМЯ --allow-data-loss</code></td><td>Удаляет их окончательно.</td><td><code>0</code></td></tr>
+    <tr><td><code>platform_server deleted-columns ИМЯ</code></td><td>Реорганизует базу, как <code>update-infobase</code>, и показывает <a href="#move-column">удалённые колонки</a> с полями, куда их можно перенести. Ничего не переносит.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
+    <tr><td><code>platform_server move-column ИМЯ ТАБЛИЦА КОЛОНКА ПОЛЕ</code></td><td>Показывает, сколько значений удалённой колонки перенесётся в поле как есть, сколько изменится, сколько не переведётся и сколько строк уже заполнено. Ничего не меняет.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
+    <tr><td><code>platform_server move-column ИМЯ ТАБЛИЦА КОЛОНКА ПОЛЕ --allow-data-loss</code></td><td>Переносит значения в пустые поля: записи сохраняются от имени Системы, растут версии, изменения попадают в историю.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
+    <tr><td><code>platform_server move-column ИМЯ ТАБЛИЦА КОЛОНКА ПОЛЕ --overwrite</code></td><td>Переносит и в заполненные поля, где значение другое. Без <code>--allow-data-loss</code> только показывает, сколько полей перезапишется.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
     <tr><td><code>platform_server add-demo-data ИМЯ</code></td><td>Реорганизует базу, как <code>update-infobase</code>, и добавляет <a href="#demo-data">демо-данные</a>: единицы, товары и поступления с историей. Если они уже есть, ничего не меняет.</td><td><code>0</code>, если база готова, иначе <code>1</code></td></tr>
     <tr><td><code>platform_server help</code></td><td>Справка по командам.</td><td><code>0</code></td></tr>
   </table>
@@ -226,7 +230,34 @@ platform_server update-infobase demo --allow-data-loss</pre>
   <p>Удалить окончательно — всё сразу, после копии. <b>Вернуть потом можно только из копии.</b></p>
   <pre>pg_dump -d infobase_demo -F c -f demo.dump
 platform_server purge-deleted demo --allow-data-loss</pre>
-  <p>Копия значений до смены типа сама не возвращается; перенести её в поле можно будет командой <code>move-column</code> (подзадача 2.13).</p>
+  <h3 id="move-column">Перенести значения из удалённой колонки</h3>
+  <p>С подзадачи 2.13. Если поле переименовали без подсказки, сменили тип или завели вместо него новое, значения остались в удалённой колонке. Посмотреть, куда их можно перенести:</p>
+  <pre>platform_server deleted-columns demo</pre>
+  <pre class="out">demo: готова
+demo: удалённые колонки
+    trade_product.price__deleted (было price), значений: 12
+        cost: пусто
+        title: заполнено 12
+      перенести: platform_server move-column demo trade_product price__deleted cost</pre>
+  <p>Подходят поля той же таблицы, в тип которых значения переводятся (<a href="#data-loss">как при смене типа</a>); первым — поле, копией которого служит колонка, затем пустые и похожие по имени. Колонки табличных частей тоже переносятся, например <code>trade_receipt__lines</code>. Что получится:</p>
+  <pre>platform_server move-column demo trade_product price__deleted cost</pre>
+  <pre class="out">demo: готова
+demo: перенос trade_product.price__deleted → cost
+    перенесутся как есть: 12
+    изменятся при переводе типа: 0
+    не переводятся, не переносятся: 0
+    поле уже заполнено, не трогается: 0
+  Записи сохранятся от имени Системы: вырастут версии, изменения попадут в журнал.
+  Подтвердите:
+    platform_server move-column demo trade_product price__deleted cost --allow-data-loss</pre>
+  <p>Перенос пишет только в пустые поля: то, что пользователи ввели после реорганизации, не затирается. Если поле заполнено, сервер подскажет «Перезаписать заполненные: добавьте --overwrite». Значения, которые не переводятся, и ссылки на записи, которых нет, остаются только в удалённой колонке. Обязательные поля записей при переносе не проверяются. Колонка остаётся, пока её не удалит <code>purge-deleted</code>; повторный перенос ничего не меняет. Кто и когда перенёс, видно в <a href="#history">истории записей</a>: автор — Система.</p>
+  <pre class="out">demo: готова
+demo: перенесено значений: 12, изменено записей: 12
+  Колонка trade_product.price__deleted осталась, удалить: platform_server purge-deleted demo</pre>
+  <p>Вернуть значения после неудачной смены типа: верните прежний тип в описании модуля, запустите сервер и перенесите копию в своё поле с перезаписью. Сначала посмотрите, сколько полей перезапишется, и сделайте копию базы. Прежние значения полей останутся в истории записей.</p>
+  <pre>platform_server move-column demo trade_product code__deleted code --overwrite
+pg_dump -d infobase_demo -F c -f demo.dump
+platform_server move-column demo trade_product code__deleted code --overwrite --allow-data-loss</pre>
   <h3>Удалить базу</h3>
   <p>Команды удаления пока нет. Удалить одну базу аккуратно можно двумя командами: убрать её из списка и удалить саму базу. <b>Восстановить её потом можно только из копии.</b></p>
   <pre>psql -d platform_catalog -c "DELETE FROM catalog_infobase WHERE name = 'demo'"
@@ -325,7 +356,6 @@ demo: добавлены демо-данные, сохранений: 9
   <h2>Что появится позже</h2>
   <table>
     <tr><th>Возможность</th><th>Когда</th></tr>
-    <tr><td>Перенос данных из удалённых колонок: команды <code>deleted-columns</code> и <code>move-column</code></td><td>Подзадача 2.13</td></tr>
     <tr><td>Команда удаления базы</td><td>Не запланирована, можно добавить на этапе 2</td></tr>
     <tr><td>Постоянная работа сервера, подключение клиентов, вход и права пользователей</td><td>Этап 3</td></tr>
     <tr><td>Файл настроек и удалённое управление сервером (D-038)</td><td>Этап 3</td></tr>

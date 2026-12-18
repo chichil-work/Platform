@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/Schema.hpp>
+#include <platform/storage/ColumnMove.hpp>
 #include <platform/storage/DatabaseServer.hpp>
 #include <platform/storage/RecordStorage.hpp>
 #include <platform/storage/Reorganization.hpp>
@@ -92,6 +93,13 @@ public:
     std::vector<storage::DeletedObject> deleted(const std::string& name);
     // Удаляет их окончательно. Возвращает, что удалено.
     std::vector<storage::DeletedObject> purgeDeleted(const std::string& name);
+
+    // Удалённые колонки базы с полями для переноса (D-052). База не меняется.
+    std::vector<storage::DeletedColumn> deletedColumns(const std::string& name);
+    // Перенос значений удалённой колонки в поле (D-052, D-057): Ask - только посчитать, Allow -
+    // перенести от имени Системы. Таблицы должны быть приведены к описанию, см. update.
+    storage::MoveCounts moveColumn(const std::string& name, const storage::ColumnMove& move,
+                                   DataLossPolicy policy);
 
     // Сохраняет демо-данные модулей обычным сохранением, все вместе или ничего. Уже есть ли они,
     // узнаёт по первой записи. Таблицы должны быть приведены к описанию, см. update.
