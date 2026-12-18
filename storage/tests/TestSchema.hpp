@@ -13,7 +13,7 @@ inline kernel::Schema makeTestSchema() {
     using kernel::FieldType;
 
     kernel::SchemaBuilder builder;
-    kernel::addPlatformModule(builder);
+    kernel::addModule(builder, kernel::PlatformModule());
     builder.addModule({"trade", {"platform"}});
     // Ссылается на Record, который добавлен позже: порядок таблиц не должен иметь значения.
     builder.addRecord("trade", {"trade_product", FieldSet({

@@ -1,6 +1,7 @@
 #include <platform/kernel/PlatformModule.hpp>
 
 #include <algorithm>
+#include <string>
 
 namespace platform::kernel {
 
@@ -19,12 +20,12 @@ bool isBuiltinUser(const Uuid& id) noexcept {
                        [&id](const BuiltinUser& user) { return user.id == id; });
 }
 
-void addPlatformModule(SchemaBuilder& builder) {
-    builder.addModule({std::string(kPlatformModuleName), {}});
-    builder.addRecord(
-        kPlatformModuleName,
-        {std::string(PlatformUser::kRecordName),
-         FieldSet({{std::string(PlatformUser::kName.name), FieldType::string(100), true}})});
+ModuleDescriptor PlatformModule::descriptor() const {
+    return {std::string(kPlatformModuleName), {}};
+}
+
+std::vector<RecordDescriptor> PlatformModule::records() const {
+    return {PlatformUser::describe()};
 }
 
 } // namespace platform::kernel

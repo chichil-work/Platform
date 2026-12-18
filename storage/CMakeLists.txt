@@ -5,6 +5,7 @@ add_library(platform_storage STATIC
     include/platform/storage/DatabaseServer.hpp
     include/platform/storage/RecordStorage.hpp
     include/platform/storage/Reorganization.hpp
+    include/platform/storage/ServerModule.hpp
     include/platform/storage/SqlDialect.hpp
     include/platform/storage/StorageError.hpp
     include/platform/storage/TableDefinition.hpp

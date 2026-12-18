@@ -1,5 +1,9 @@
 #include "PlatformUpdates.hpp"
 
+#include <platform/kernel/PlatformModule.hpp>
+
+#include <string>
+
 namespace platform::server {
 
 namespace {
@@ -22,10 +26,19 @@ ON CONFLICT (id) DO NOTHING
 } // namespace
 
 storage::ModuleUpdates platformUpdates() {
-    return {"platform",
+    return {std::string(kernel::kPlatformModuleName),
             1,
             {storage::sqlHandler(1, "create_builtin_users",
                                  {{storage::DatabaseEngine::PostgreSql, kInsertBuiltinUsers}})}};
+}
+
+const kernel::Module& PlatformServerModule::shared() const {
+    static const kernel::PlatformModule instance{};
+    return instance;
+}
+
+storage::ModuleUpdates PlatformServerModule::updates() const {
+    return platformUpdates();
 }
 
 } // namespace platform::server

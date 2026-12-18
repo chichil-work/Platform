@@ -7,7 +7,9 @@ add_library(platform_kernel STATIC
     include/platform/kernel/FieldKey.hpp
     include/platform/kernel/FieldType.hpp
     include/platform/kernel/FieldValues.hpp
+    include/platform/kernel/Module.hpp
     include/platform/kernel/PlatformModule.hpp
+    include/platform/kernel/PlatformUser.hpp
     include/platform/kernel/Record.hpp
     include/platform/kernel/RecordDescriptor.hpp
     include/platform/kernel/RecordSnapshot.hpp
@@ -24,7 +26,9 @@ add_library(platform_kernel STATIC
     src/Decimal.cpp
     src/FieldType.cpp
     src/FieldValues.cpp
+    src/Module.cpp
     src/PlatformModule.cpp
+    src/PlatformUser.cpp
     src/Record.cpp
     src/RecordDescriptor.cpp
     src/Schema.cpp

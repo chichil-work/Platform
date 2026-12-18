@@ -169,7 +169,8 @@
 <!-- BEGIN:new-step -->
 <section id="new-step">
   <h2>Изменить Record</h2>
-  <p>Для разработчика модулей. Описания Record демо-модуля — в <code>modules/trade/shared/src/TradeModule.cpp</code>. Таблицы под них сервер строит сам, сравнивая описание с базой (D-049): шагов миграций больше нет.</p>
+  <p>Для разработчика модулей. Каждый Record демо-модуля — в своих файлах (D-055): в <code>modules/trade/shared/include/platform/trade/records/Product.hpp</code> имя и ключи полей, в <code>modules/trade/shared/src/records/Product.cpp</code> описание полей — функция <code>describe()</code>. Список Record модуля сборка собирает сама по этим папкам (D-056). Таблицы под них сервер строит сам, сравнивая описание с базой (D-049): шагов миграций больше нет.</p>
+  <p><b>Добавить Record</b> — два новых файла с одним именем по образцу <code>records/Unit.hpp</code> и <code>records/Unit.cpp</code>, больше ничего; пример — в <a href="#full-cycle">полном цикле</a>. <b>Убрать Record</b> — удалить оба файла.</p>
   <p><b>Добавить поле</b> — допишите его в описание. <b>Удалить</b> — уберите; колонку с данными сервер не удалит, а переименует в <code>имя__deleted</code> и вернёт, если поле снова появится (<a href="admin.html#deleted">удалённые колонки</a>). <b>Сменить тип</b> — поменяйте; если ни одно значение не изменится (строка станет длиннее, дробное без дробной части станет целым), сервер сменит тип сам, иначе спросит администратора и сохранит прежние значения копией (<a href="admin.html#data-loss">смена типа</a>).</p>
   <p><b>Переименовать</b> поле, табличную часть или Record — поменяйте имя и перечислите прежние в <code>previousNames</code>. Прежние имена не удаляйте: по ним базы, которые ещё не обновлены, найдут колонку с данными, а прежняя сборка сервера вернёт имя обратно.</p>
   <pre>{.name = "base_price", .type = FieldType::decimal(15, 2), .previousNames = {"price"}},</pre>
@@ -178,26 +179,56 @@
   <pre>return {"trade", 2, {storage::sqlHandler(2, "fill_codes", {{storage::DatabaseEngine::PostgreSql,
     "UPDATE trade_product SET code = 'P-' || left(id::text, 8) WHERE code IS NULL"}})}};</pre>
   <h3>Попробовать, ничего не меняя насовсем</h3>
-  <p>Нужна база <code>demo</code>. Добавьте в <code>TradeModule.cpp</code> строку в поля товара, после <code>unit</code>:</p>
+  <p>Нужна база <code>demo</code>. Добавьте в <code>records/Product.cpp</code> строку в поля товара, после <code>unit</code>:</p>
   <pre>{"weight", FieldType::decimal(10, 3)},</pre>
   <p>Соберите и запустите сервер:</p>
   <pre>cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server</pre>
   <p>Сервер напишет «demo: готова» и «добавлена колонка trade_product.weight». Потом верните файл, соберите и запустите сервер снова: он напишет «удалена пустая колонка trade_product.weight» — данных в ней нет, откладывать нечего.</p>
-  <pre>git restore modules/trade/shared/src/TradeModule.cpp
+  <pre>git restore modules/trade/shared/src/records/Product.cpp
 cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server</pre>
 
   <h3 id="full-cycle">Полный цикл: новый справочник, поле, мягкое и окончательное удаление</h3>
-  <p>Нужна база <code>demo</code>. После каждой правки <code>TradeModule.cpp</code> пересоберите сервер и реорганизуйте базу:</p>
+  <p>Нужна база <code>demo</code>. После каждой правки файлов модуля пересоберите сервер и реорганизуйте базу:</p>
   <pre>cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server update-infobase demo</pre>
-  <p><b>1. Справочник складов.</b> В <code>addTradeModule</code> после поступления:</p>
-  <pre>builder.addRecord(kTradeModuleName, {"trade_warehouse", FieldSet({
-                                        {"title", FieldType::string(100), true},
-                                    })});</pre>
+  <p><b>1. Справочник складов.</b> Новый файл <code>modules/trade/shared/include/platform/trade/records/Warehouse.hpp</code>:</p>
+  <pre>#pragma once
+
+#include &lt;platform/kernel/FieldKey.hpp&gt;
+#include &lt;platform/kernel/RecordDescriptor.hpp&gt;
+
+#include &lt;string&gt;
+#include &lt;string_view&gt;
+
+namespace platform::trade {
+
+// Склад.
+struct Warehouse {
+    static constexpr std::string_view kRecordName = "trade_warehouse";
+    static constexpr kernel::FieldKey&lt;std::string&gt; kTitle{"title"};
+
+    static kernel::RecordDescriptor describe();
+};
+
+} // namespace platform::trade</pre>
+  <p>И <code>modules/trade/shared/src/records/Warehouse.cpp</code>:</p>
+  <pre>#include &lt;platform/trade/records/Warehouse.hpp&gt;
+
+namespace platform::trade {
+
+kernel::RecordDescriptor Warehouse::describe() {
+    using kernel::FieldType;
+    return {std::string(kRecordName), kernel::FieldSet({
+                                          {std::string(kTitle.name), FieldType::string(100), true},
+                                      })};
+}
+
+} // namespace platform::trade</pre>
+  <p>Больше ничего: сборка найдёт новые файлы сама. Имя файлов и имя <code>struct</code> должны совпадать.</p>
   <p>Сервер напишет «создана таблица trade_warehouse». Посмотреть: <code>psql -d infobase_demo -c '\d trade_warehouse'</code> — служебные колонки (<code>id</code>, <code>version</code>, <code>deleted</code>, авторы и время) сервер добавил сам.</p>
-  <p><b>2. Поле «Организация».</b> В поля склада после <code>title</code>: <code>{"organization", FieldType::integer()},</code>. Сервер напишет «добавлена колонка trade_warehouse.organization».</p>
+  <p><b>2. Поле «Организация».</b> В <code>Warehouse.cpp</code>, в поля склада после <code>title</code>: <code>{"organization", FieldType::integer()},</code>. Сервер напишет «добавлена колонка trade_warehouse.organization».</p>
   <p><b>3. Данные.</b> Клиента ещё нет, поэтому для опыта — SQL. Так записи не попадут в журнал изменений; в рабочей базе так не делают.</p>
   <pre>psql -d infobase_demo -c "INSERT INTO trade_warehouse
   (id, version, deleted, created_by, created_at, updated_by, updated_at, title, organization)
@@ -212,7 +243,7 @@ cmake --build --preset release --target platform_server
   <pre>./build/release/bin/platform_server purge-deleted demo --allow-data-loss</pre>
   <p>Сервер напишет «demo: удалено окончательно». Вернуть теперь можно только из копии.</p>
   <p><b>6. Пустое поле удаляется сразу.</b> Добавьте <code>organization</code> ещё раз, реорганизуйте, ничего не записывая, и уберите: «удалена пустая колонка trade_warehouse.organization», без <code>__deleted</code>.</p>
-  <p><b>7. Весь справочник.</b> Верните файл (<code>git restore modules/trade/shared/src/TradeModule.cpp</code>): таблица с данными станет <code>trade_warehouse__deleted</code> — «удалена таблица trade_warehouse, данные в trade_warehouse__deleted». Её тоже показывает и удаляет <code>purge-deleted</code>.</p>
+  <p><b>7. Весь справочник.</b> Удалите <code>records/Warehouse.hpp</code> и <code>records/Warehouse.cpp</code>. Таблица с данными станет <code>trade_warehouse__deleted</code> — «удалена таблица trade_warehouse, данные в trade_warehouse__deleted». Её тоже показывает и удаляет <code>purge-deleted</code>.</p>
   <div class="callout info">Настоящая ссылка на организацию — отдельный справочник <code>trade_organization</code> и поле <code>FieldType::reference("trade_organization")</code>. Если сменить тип прежнего поля <code>organization</code> с числа на ссылку, все значения станут пустыми, а прежние сервер сохранит копией (<a href="admin.html#data-loss">смена типа</a>).</div>
 </section>
 <!-- END:new-step -->

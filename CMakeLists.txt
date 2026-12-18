@@ -30,6 +30,7 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
 include(PlatformWarnings)
 include(PlatformSanitizers)
+include(PlatformRecords)
 
 if(PLATFORM_BUILD_TESTS)
     enable_testing()

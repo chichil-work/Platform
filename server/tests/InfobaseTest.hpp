@@ -75,7 +75,7 @@ protected:
     // Record trade_product с такими полями и служебный модуль platform.
     static kernel::Schema productSchema(std::vector<kernel::FieldDescriptor> fields) {
         kernel::SchemaBuilder builder;
-        kernel::addPlatformModule(builder);
+        kernel::addModule(builder, kernel::PlatformModule());
         builder.addModule({"trade", {"platform"}});
         builder.addRecord("trade", {"trade_product", kernel::FieldSet(std::move(fields))});
         return std::move(builder).build();

@@ -1,11 +1,12 @@
 #pragma once
 
-#include <platform/kernel/FieldKey.hpp>
-#include <platform/kernel/SchemaBuilder.hpp>
+#include <platform/kernel/Module.hpp>
+#include <platform/kernel/PlatformUser.hpp>
+#include <platform/kernel/Uuid.hpp>
 
 #include <array>
-#include <string>
 #include <string_view>
+#include <vector>
 
 namespace platform::kernel {
 
@@ -21,12 +22,6 @@ inline constexpr Uuid kRegularUserId{
 inline constexpr Uuid kSystemUserId{
     Uuid::Bytes{0, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0, 0, 3}};
 
-// Паролей здесь нет и быть не должно: поля Record попадают в кэш клиентов.
-struct PlatformUser {
-    static constexpr std::string_view kRecordName = "platform_user";
-    static constexpr FieldKey<std::string> kName{"name"};
-};
-
 struct BuiltinUser {
     Uuid id;
     std::string_view name;
@@ -36,7 +31,11 @@ const std::array<BuiltinUser, 3>& builtinUsers() noexcept;
 // Встроенных пользователей нельзя удалить.
 bool isBuiltinUser(const Uuid& id) noexcept;
 
-// Вызывается до добавления остальных модулей.
-void addPlatformModule(SchemaBuilder& builder);
+// Служебный модуль: добавляется раньше остальных, все они от него зависят.
+class PlatformModule final : public Module {
+public:
+    ModuleDescriptor descriptor() const override;
+    std::vector<RecordDescriptor> records() const override;
+};
 
 } // namespace platform::kernel

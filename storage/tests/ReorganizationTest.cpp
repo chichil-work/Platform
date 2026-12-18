@@ -35,7 +35,7 @@ constexpr const char* kNut = "'00000000-0000-7000-8000-000000000004'";
 // Модуль platform и Record модуля trade.
 Schema schemaOf(std::vector<RecordDescriptor> records) {
     SchemaBuilder builder;
-    platform::kernel::addPlatformModule(builder);
+    platform::kernel::addModule(builder, platform::kernel::PlatformModule());
     builder.addModule({"trade", {"platform"}});
     for (RecordDescriptor& record : records) {
         builder.addRecord("trade", std::move(record));
