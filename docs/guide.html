@@ -110,7 +110,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-18</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-19</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -193,7 +193,7 @@ cmake --build --preset release --target platform_server
   <p>Нужна база <code>demo</code>. После каждой правки файлов модуля пересоберите сервер и реорганизуйте базу:</p>
   <pre>cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server update-infobase demo</pre>
-  <p><b>1. Справочник складов.</b> Новый файл <code>modules/trade/shared/include/platform/trade/records/Warehouse.hpp</code>:</p>
+  <p><b>1. Справочник поставщиков.</b> Новый файл <code>modules/trade/shared/include/platform/trade/records/Supplier.hpp</code>:</p>
   <pre>#pragma once
 
 #include &lt;platform/kernel/FieldKey.hpp&gt;
@@ -204,21 +204,21 @@ cmake --build --preset release --target platform_server
 
 namespace platform::trade {
 
-// Склад.
-struct Warehouse {
-    static constexpr std::string_view kRecordName = "trade_warehouse";
+// Поставщик.
+struct Supplier {
+    static constexpr std::string_view kRecordName = "trade_supplier";
     static constexpr kernel::FieldKey&lt;std::string&gt; kTitle{"title"};
 
     static kernel::RecordDescriptor describe();
 };
 
 } // namespace platform::trade</pre>
-  <p>И <code>modules/trade/shared/src/records/Warehouse.cpp</code>:</p>
-  <pre>#include &lt;platform/trade/records/Warehouse.hpp&gt;
+  <p>И <code>modules/trade/shared/src/records/Supplier.cpp</code>:</p>
+  <pre>#include &lt;platform/trade/records/Supplier.hpp&gt;
 
 namespace platform::trade {
 
-kernel::RecordDescriptor Warehouse::describe() {
+kernel::RecordDescriptor Supplier::describe() {
     using kernel::FieldType;
     return {std::string(kRecordName), kernel::FieldSet({
                                           {std::string(kTitle.name), FieldType::string(100), true},
@@ -227,25 +227,39 @@ kernel::RecordDescriptor Warehouse::describe() {
 
 } // namespace platform::trade</pre>
   <p>Больше ничего: сборка найдёт новые файлы сама. Имя файлов и имя <code>struct</code> должны совпадать.</p>
-  <p>Сервер напишет «создана таблица trade_warehouse». Посмотреть: <code>psql -d infobase_demo -c '\d trade_warehouse'</code> — служебные колонки (<code>id</code>, <code>version</code>, <code>deleted</code>, авторы и время) сервер добавил сам.</p>
-  <p><b>2. Поле «Организация».</b> В <code>Warehouse.cpp</code>, в поля склада после <code>title</code>: <code>{"organization", FieldType::integer()},</code>. Сервер напишет «добавлена колонка trade_warehouse.organization».</p>
+  <p>Сервер напишет «создана таблица trade_supplier». Посмотреть: <code>psql -d infobase_demo -c '\d trade_supplier'</code> — служебные колонки (<code>id</code>, <code>version</code>, <code>deleted</code>, авторы и время) сервер добавил сам.</p>
+  <p><b>2. Поле «Организация».</b> В <code>Supplier.cpp</code>, в поля поставщика после <code>title</code>: <code>{"organization", FieldType::integer()},</code>. Сервер напишет «добавлена колонка trade_supplier.organization».</p>
   <p><b>3. Данные.</b> Клиента ещё нет, поэтому для опыта — SQL. Так записи не попадут в журнал изменений; в рабочей базе так не делают.</p>
-  <pre>psql -d infobase_demo -c "INSERT INTO trade_warehouse
+  <pre>psql -d infobase_demo -c "INSERT INTO trade_supplier
   (id, version, deleted, created_by, created_at, updated_by, updated_at, title, organization)
   SELECT gen_random_uuid(), 1, false, u, now(), u, now(), t, o
-  FROM (VALUES ('Основной склад', 1), ('Склад №2', 2)) AS w (t, o),
+  FROM (VALUES ('ООО Метиз', 1), ('ИП Петров', 2)) AS w (t, o),
        (SELECT '00000000-0000-8000-8000-000000000001'::uuid AS u) AS a"</pre>
-  <p><b>4. Мягкое удаление.</b> Уберите строку <code>organization</code>. Сервер напишет «удалена колонка trade_warehouse.organization, данные в organization__deleted». Данные на месте:</p>
-  <pre>psql -d infobase_demo -c 'SELECT title, organization__deleted FROM trade_warehouse'
+  <p><b>4. Мягкое удаление.</b> Уберите строку <code>organization</code>. Сервер напишет «удалена колонка trade_supplier.organization, данные в organization__deleted». Данные на месте:</p>
+  <pre>psql -d infobase_demo -c 'SELECT title, organization__deleted FROM trade_supplier'
 ./build/release/bin/platform_server purge-deleted demo</pre>
   <p>Если вернуть строку <code>organization</code> в описание, сервер напишет «возвращена колонка … из organization__deleted», и значения снова в поле. Уберите её снова, чтобы идти дальше.</p>
   <p><b>5. Окончательное удаление.</b> После копии (<a href="admin.html#deleted">удалённые колонки</a>):</p>
   <pre>./build/release/bin/platform_server purge-deleted demo --allow-data-loss</pre>
   <p>Сервер напишет «demo: удалено окончательно». Вернуть теперь можно только из копии.</p>
-  <p><b>6. Пустое поле удаляется сразу.</b> Добавьте <code>organization</code> ещё раз, реорганизуйте, ничего не записывая, и уберите: «удалена пустая колонка trade_warehouse.organization», без <code>__deleted</code>.</p>
-  <p><b>7. Весь справочник.</b> Удалите <code>records/Warehouse.hpp</code> и <code>records/Warehouse.cpp</code>. Таблица с данными станет <code>trade_warehouse__deleted</code> — «удалена таблица trade_warehouse, данные в trade_warehouse__deleted». Её тоже показывает и удаляет <code>purge-deleted</code>.</p>
+  <p><b>6. Пустое поле удаляется сразу.</b> Добавьте <code>organization</code> ещё раз, реорганизуйте, ничего не записывая, и уберите: «удалена пустая колонка trade_supplier.organization», без <code>__deleted</code>.</p>
+  <p><b>7. Весь справочник.</b> Удалите <code>records/Supplier.hpp</code> и <code>records/Supplier.cpp</code>. Таблица с данными станет <code>trade_supplier__deleted</code> — «удалена таблица trade_supplier, данные в trade_supplier__deleted». Её тоже показывает и удаляет <code>purge-deleted</code>.</p>
   <div class="callout info">Настоящая ссылка на организацию — отдельный справочник <code>trade_organization</code> и поле <code>FieldType::reference("trade_organization")</code>. Если сменить тип прежнего поля <code>organization</code> с числа на ссылку, все значения станут пустыми, а прежние сервер сохранит копией (<a href="admin.html#data-loss">смена типа</a>).</div>
+  <h3 id="rollback-check">Проверить возврат на прежнюю сборку</h3>
+  <p>Новая сборка должна открывать базу без потерь, а прежняя — открывать базу, которую уже открыла новая (D-049). Проверяется на базе <code>demo</code>, до того как прежняя сборка исчезнет.</p>
+  <p><b>1. Сохранить прежнюю сборку</b> — до сборки новой версии:</p>
+  <pre>cp build/release/bin/platform_server ~/platform_server_prev</pre>
+  <p><b>2. Собрать новую и открыть ей базу.</b> Посмотреть вывод и записи:</p>
+  <pre>cmake --build --preset release --target platform_server
+./build/release/bin/platform_server update-infobase demo</pre>
+  <p><b>3. Открыть базу прежней сборкой</b> и снова посмотреть записи и историю. То, чего прежняя сборка не знает, она отложит в <code>__deleted</code>, переименованное вернёт под прежнее имя:</p>
+  <pre>~/platform_server_prev update-infobase demo</pre>
+  <p><b>4. Снова новой сборкой.</b> Отложенное вернётся с данными, <code>purge-deleted demo</code> покажет «удалённых данных нет», если их не было до шага 2:</p>
+  <pre>./build/release/bin/platform_server update-infobase demo
+./build/release/bin/platform_server purge-deleted demo</pre>
+  <p>Записи и историю смотрите запросами из руководства администратора: <a href="admin.html#demo-data">демо-данные</a> и <a href="admin.html#history">история изменений</a>.</p>
 </section>
+
 <!-- END:new-step -->
 
 <!-- BEGIN:commit -->

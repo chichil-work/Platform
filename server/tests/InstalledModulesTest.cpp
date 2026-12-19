@@ -68,7 +68,9 @@ TEST(InstalledModules, ReleasedFormatStays) {
         }
     }
 
-    const std::vector<RenameHint> releasedHints = {};
+    const std::vector<RenameHint> releasedHints = {
+        {"trade_receipt__lines", "price", "purchase_price"},
+    };
     const std::vector<RenameHint> hints = platform::storage::renameHints(installedModules().schema);
     for (const RenameHint& hint : releasedHints) {
         EXPECT_NE(std::find(hints.begin(), hints.end(), hint), hints.end())
@@ -104,7 +106,8 @@ TEST_F(InfobaseTest, DemoDataHasHistoryAndIsAddedOnce) {
 
     EXPECT_EQ(addDemoData(), name_ + ": готова\n" + name_ +
                                  ": добавлены демо-данные, сохранений: 9\n"
-                                 "    trade_unit: 3\n    trade_product: 5\n    trade_receipt: 3\n");
+                                 "    trade_unit: 3\n    trade_warehouse: 2\n    trade_product: 5\n"
+                                 "    trade_receipt: 3\n");
     EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_receipt__lines"), "6");
     EXPECT_EQ(query(name_, "SELECT string_agg(version || ' ' || deleted, ', ' ORDER BY id) "
                            "FROM trade_receipt"),
@@ -114,7 +117,8 @@ TEST_F(InfobaseTest, DemoDataHasHistoryAndIsAddedOnce) {
               "2");
     // Цена удалённой строки и новая цена болта.
     EXPECT_EQ(query(name_, "SELECT count(*) FROM platform_change_value "
-                           "WHERE table_name = 'trade_receipt__lines' AND column_name = 'price'"),
+                           "WHERE table_name = 'trade_receipt__lines' "
+                           "AND column_name = 'purchase_price'"),
               "2");
 
     EXPECT_EQ(addDemoData(), name_ + ": готова\n" + name_ + ": демо-данные уже есть\n");

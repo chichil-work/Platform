@@ -4,8 +4,10 @@ platform_add_test(
         CommandLineTest.cpp
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
+        TradeUpgradeTest.cpp
     LIBS
         platform::server_core
+        platform::trade
 )
 
 # Временные базы для тестов: TestDatabase.hpp.

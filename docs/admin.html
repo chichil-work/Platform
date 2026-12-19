@@ -99,7 +99,7 @@
 <header class="hero">
   <h1>Руководство администратора</h1>
   <p>Как установить сервер Platform, создавать и обновлять информационные базы, делать копии и разбираться с ошибками. Здесь описано только то, что сервер уже умеет; руководство растёт вместе с ним.</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-18</span><span class="chip">Соответствует подзадаче 2.13</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-19</span><span class="chip">Соответствует подзадаче 2.15</span></div>
 </header>
 <!-- END:hero -->
 
@@ -198,9 +198,11 @@ platform_server list-infobases</pre>
   </ol>
   <p>Пример вывода после обновления:</p>
   <pre class="out">demo: готова
-    колонка trade_product.price переименована в base_price
-    добавлена колонка trade_product.weight
+    создана таблица trade_warehouse
+    колонка trade_receipt__lines.price переименована в purchase_price
+    добавлена колонка trade_receipt.warehouse
     версия модуля trade: 1 → 2</pre>
+  <p>Так выглядит переход модуля <code>trade</code> на версию 2 (подзадача 2.15): справочник складов, склад в поступлении, цена строки поступления называется <code>purchase_price</code>. В поступлениях, созданных раньше, склад пуст: его укажут при следующем изменении поступления, без склада изменение не сохранится.</p>
   <h3>Вернуться на прежнюю сборку</h3>
   <p>Если новая сборка работает плохо, верните прежнюю программу сервера и запустите её так же, без команды. Она приведёт базы к своему описанию: переименованные поля получат прежние имена с данными, а поля, которых она не знает, <a href="#deleted">отложит</a> в <code>__deleted</code>. Когда снова запустите новую сборку, она вернёт их с данными.</p>
   <div class="callout warn"><b>Сборка 2.10</b> отложенного не знает: колонки и таблицы <code>…__deleted</code> для неё лишние, и она предложит удалить их с <code>--allow-data-loss</code>. Не подтверждайте — вернитесь на сборку 2.11 или новее. Сборка 2.9 и старше базу после 2.10 не откроет вовсе: для неё нужна копия, сделанная до обновления.</div>
@@ -305,12 +307,14 @@ psql -d infobase_demo -c '\dt'</pre>
   <pre class="out">demo: готова
 demo: добавлены демо-данные, сохранений: 9
     trade_unit: 3
+    trade_warehouse: 2
     trade_product: 5
     trade_receipt: 3</pre>
-  <p>Повторно — «demo: демо-данные уже есть». Пользователь создал три поступления. Администратор переименовал гайку, поправил цену болта в первом поступлении и пометил третье на удаление; пользователь между ними изменил строки первого. Поступления со строками:</p>
-  <pre>psql -d infobase_demo -c "SELECT r.date, r.version, r.deleted, l.line_number, p.title, l.quantity, l.price
+  <p>Повторно — «demo: демо-данные уже есть». Склады — «Основной склад» и «Магазин». Пользователь создал три поступления. Администратор переименовал гайку, поправил цену болта в первом поступлении и пометил третье на удаление; пользователь между ними изменил строки первого. Поступления со строками:</p>
+  <pre>psql -d infobase_demo -c "SELECT r.date, r.version, r.deleted, w.title AS warehouse, l.line_number, p.title,
+  l.quantity, l.purchase_price
   FROM trade_receipt r JOIN trade_receipt__lines l ON l.record_id = r.id
-  JOIN trade_product p ON p.id = l.product
+  JOIN trade_product p ON p.id = l.product LEFT JOIN trade_warehouse w ON w.id = r.warehouse
   ORDER BY r.date, l.line_number"</pre>
   <p>История первого поступления — запрос из раздела <a href="#history">История изменений</a> с id <code>00000000-0000-7000-8000-00de00000301</code>.</p>
   <h3>Пользователи</h3>
