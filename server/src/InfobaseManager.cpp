@@ -1,5 +1,6 @@
 #include "InfobaseManager.hpp"
 
+#include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/CompareTables.hpp>
@@ -20,6 +21,8 @@ using storage::StorageError;
 // Отделяет информационные базы от остальных баз в той же СУБД.
 constexpr const char* kDatabasePrefix = "infobase_";
 constexpr const char* kPostgreSqlName = "postgresql";
+// Список информационных баз в служебной базе.
+constexpr const char* kInfobaseTable = "catalog_infobase";
 
 std::string engineName(storage::DatabaseEngine engine) {
     switch (engine) {
@@ -53,7 +56,7 @@ storage::Target catalogTarget() {
     storage::ColumnDefinition createdAt{"created_at", {storage::ColumnKind::DateTime}};
     createdAt.notNull = true;
     const storage::TableDefinition infobases{
-        "catalog_infobase",
+        kInfobaseTable,
         {
             name,
             requiredString("engine", kEngineLength),
@@ -65,10 +68,11 @@ storage::Target catalogTarget() {
 
 namespace {
 
-std::vector<Infobase> readInfobases(storage::Transaction& transaction) {
+std::vector<Infobase> readInfobases(storage::Transaction& transaction,
+                                    const storage::SqlDialect& dialect) {
     std::vector<Infobase> infobases;
     for (const storage::Transaction::Row& row : transaction.query(
-             "SELECT name, engine, database_name FROM catalog_infobase ORDER BY name")) {
+             dialect.selectRows(kInfobaseTable, {"name", "engine", "database_name"}, {"name"}))) {
         infobases.push_back({row.at(0).value(), parseEngine(row.at(1).value()), row.at(2).value()});
     }
     return infobases;
@@ -115,7 +119,7 @@ InfobaseManager::InfobaseManager(std::unique_ptr<storage::DatabaseServer> server
 
 std::vector<Infobase> InfobaseManager::list() {
     const auto catalog = openCatalog();
-    return readInfobases(*catalog->begin());
+    return readInfobases(*catalog->begin(), catalog->dialect());
 }
 
 void InfobaseManager::create(const std::string& name) {
@@ -125,7 +129,7 @@ void InfobaseManager::create(const std::string& name) {
     const auto transaction = catalog->begin();
     // Чтобы два администратора не создали одну и ту же базу одновременно.
     transaction->lockDatabase();
-    if (findInfobase(readInfobases(*transaction), name) != nullptr) {
+    if (findInfobase(readInfobases(*transaction, catalog->dialect()), name) != nullptr) {
         throw StorageError("Информационная база \"" + name + "\" уже есть");
     }
     if (server_->databaseExists(infobase.database)) {
@@ -141,11 +145,11 @@ void InfobaseManager::create(const std::string& name) {
         if (status.state != InfobaseState::Ready) {
             throw StorageError(describeFailure(status));
         }
-        // Имена проверены, кавычек в них нет.
-        transaction->execute(
-            "INSERT INTO catalog_infobase (name, engine, database_name, created_at) VALUES ('" +
-            infobase.name + "', '" + engineName(infobase.engine) + "', '" + infobase.database +
-            "', CURRENT_TIMESTAMP)");
+        const storage::SqlDialect& dialect = catalog->dialect();
+        transaction->query(
+            dialect.insertRow(kInfobaseTable, {"name", "engine", "database_name", "created_at"}),
+            {infobase.name, engineName(infobase.engine), infobase.database,
+             dialect.toText(kernel::DateTime::now())});
         transaction->commit();
     } catch (const std::exception&) {
         server_->dropDatabase(infobase.database);

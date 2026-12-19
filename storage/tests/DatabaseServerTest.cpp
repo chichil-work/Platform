@@ -59,7 +59,7 @@ TEST_F(DatabaseTest, ReportsVersion) {
     EXPECT_EQ(server()->version().find("PostgreSQL "), 0U);
 }
 
-TEST_F(DatabaseTest, CreatesConnectsAndDrops) {
+TEST_F(DatabaseTest, CreatesConnectsAndDropsOnce) {
     const auto postgres = server();
     const std::string name = uniqueDatabaseName();
     EXPECT_FALSE(postgres->databaseExists(name));
@@ -68,19 +68,12 @@ TEST_F(DatabaseTest, CreatesConnectsAndDrops) {
     EXPECT_TRUE(postgres->databaseExists(name));
     EXPECT_FALSE(postgres->connect(name)->serverVersion().empty());
 
+    EXPECT_THROW(postgres->createDatabase(name), StorageError);
+
     postgres->dropDatabase(name);
     EXPECT_FALSE(postgres->databaseExists(name));
-}
-
-TEST_F(DatabaseTest, RejectsDuplicateDatabase) {
-    const TemporaryDatabase database(server());
-    EXPECT_THROW(server()->createDatabase(database.name()), StorageError);
-}
-
-TEST_F(DatabaseTest, ReportsMissingDatabase) {
-    const std::string name = uniqueDatabaseName();
-    EXPECT_THROW(server()->dropDatabase(name), StorageError);
-    EXPECT_THROW(server()->connect(name), StorageError);
+    EXPECT_THROW(postgres->dropDatabase(name), StorageError);
+    EXPECT_THROW(postgres->connect(name), StorageError);
 }
 
 TEST_F(DatabaseTest, UsesUtf8AndUtc) {

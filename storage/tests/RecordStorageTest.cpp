@@ -1,3 +1,4 @@
+#include "TemplateDatabase.hpp"
 #include "TestDatabase.hpp"
 #include "TestSchema.hpp"
 #include <platform/kernel/PlatformModule.hpp>
@@ -12,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -31,7 +33,7 @@ using platform::kernel::VersionConflict;
 
 namespace {
 
-// База с таблицами тестовой схемы и двумя встроенными пользователями.
+// Копия шаблона с таблицами тестовой схемы и двумя встроенными пользователями.
 class RecordStorageTest : public test::DatabaseTest {
 protected:
     const Schema schema_ = test::makeTestSchema();
@@ -41,11 +43,10 @@ protected:
         if (IsSkipped()) {
             return;
         }
-        database_.emplace(server());
-        const auto connection = database_->connect();
-        connection->execute(connection->dialect().createTables(describeTables(schema_)));
-        saveUser(kSystemUserId, "Система");
-        saveUser(kAdministratorUserId, "Администратор");
+        const auto postgres = server();
+        database_.emplace(server(),
+                          test::templateDatabase(*postgres, describeTables(schema_), "two users",
+                                                 [this](Connection& base) { saveUsers(base); }));
     }
 
     Record newRecord(std::string_view name) const { return Record::create(schema_.get(name)); }
@@ -97,10 +98,16 @@ protected:
     }
 
 private:
-    void saveUser(const Uuid& id, const std::string& name) {
-        Record user = Record::create(schema_.get("platform_user"), id);
-        user.set("name", name);
-        save(user);
+    void saveUsers(Connection& base) const {
+        const auto transaction = base.begin();
+        RecordStorage records(*transaction, base.dialect(), schema_);
+        for (const auto& [id, name] : {std::pair<Uuid, std::string>{kSystemUserId, "Система"},
+                                       {kAdministratorUserId, "Администратор"}}) {
+            Record user = Record::create(schema_.get("platform_user"), id);
+            user.set("name", name);
+            records.save(Commit{Uuid::generateV7(), {user.collectChanges()}}, kSystemUserId);
+        }
+        transaction->commit();
     }
 
     std::optional<test::TemporaryDatabase> database_;
@@ -193,21 +200,50 @@ TEST_F(RecordStorageTest, SavesTablePartRowsAndOrder) {
     EXPECT_EQ(loaded->toSnapshot(), saved.toSnapshot());
 }
 
-TEST_F(RecordStorageTest, RejectsOutdatedChanges) {
-    Record mine = savedProduct("Болт");
-    Record other = load("trade_product", mine.id()).value();
-    other.set("title", std::string("Болт М6"));
-    save(other);
+// Версия записи: чужие изменения не затираются, создание не повторяется, пустые
+// изменения версию не меняют.
+TEST_F(RecordStorageTest, ChecksVersions) {
+    {
+        SCOPED_TRACE("чужие изменения");
+        Record mine = savedProduct("Болт");
+        Record other = load("trade_product", mine.id()).value();
+        other.set("title", std::string("Болт М6"));
+        save(other);
 
-    mine.set("title", std::string("Болт М8"));
-    try {
-        save(mine);
-        FAIL() << "чужие изменения затёрты";
-    } catch (const VersionConflict& conflict) {
-        EXPECT_EQ(conflict.expected(), 1);
-        EXPECT_EQ(conflict.actual(), 2);
+        mine.set("title", std::string("Болт М8"));
+        try {
+            save(mine);
+            FAIL() << "чужие изменения затёрты";
+        } catch (const VersionConflict& conflict) {
+            EXPECT_EQ(conflict.expected(), 1);
+            EXPECT_EQ(conflict.actual(), 2);
+        }
+        EXPECT_EQ(load("trade_product", mine.id())->get("title"), Value(std::string("Болт М6")));
     }
-    EXPECT_EQ(load("trade_product", mine.id())->get("title"), Value(std::string("Болт М6")));
+    {
+        SCOPED_TRACE("повторное создание и записи нет");
+        Record unit = newRecord("trade_unit");
+        unit.set("title", std::string("шт"));
+        save(unit);
+        EXPECT_THROW(save(unit), VersionConflict);
+
+        ChangeSet changes = unit.collectChanges();
+        changes.id = Uuid::generateV7();
+        changes.baseVersion = 5;
+        try {
+            save(changes);
+            FAIL() << "сохранена запись, которой нет";
+        } catch (const VersionConflict& conflict) {
+            EXPECT_EQ(conflict.actual(), 0);
+        }
+    }
+    {
+        SCOPED_TRACE("пустые изменения");
+        Record unit = savedUnit("шт");
+        unit.set("title", std::string("шт"));
+        EXPECT_EQ(save(unit, kAdministratorUserId).version(), 1);
+        EXPECT_EQ(load("trade_unit", unit.id())->audit()->updatedBy, kSystemUserId);
+    }
 }
 
 TEST_F(RecordStorageTest, OnlyOneOfSimultaneousSavesWins) {
@@ -230,60 +266,40 @@ TEST_F(RecordStorageTest, OnlyOneOfSimultaneousSavesWins) {
     EXPECT_EQ(load("trade_product", product.id())->version(), 2);
 }
 
-TEST_F(RecordStorageTest, DetectsRepeatedCreationAndMissingRecord) {
-    Record unit = newRecord("trade_unit");
-    unit.set("title", std::string("шт"));
-    save(unit);
-    EXPECT_THROW(save(unit), VersionConflict);
-
-    ChangeSet changes = unit.collectChanges();
-    changes.id = Uuid::generateV7();
-    changes.baseVersion = 5;
-    try {
-        save(changes);
-        FAIL() << "сохранена запись, которой нет";
-    } catch (const VersionConflict& conflict) {
-        EXPECT_EQ(conflict.actual(), 0);
+// Обязательные поля. Обязательное поле могло появиться, когда запись уже была: пометить
+// её на удаление можно и так.
+TEST_F(RecordStorageTest, RequiresMandatoryFieldsExceptForDeletionMark) {
+    {
+        SCOPED_TRACE("новая запись");
+        Record receipt = newRecord("trade_receipt");
+        receipt.tablePart("lines").addRow();
+        try {
+            save(receipt);
+            FAIL() << "сохранена незаполненная запись";
+        } catch (const ValidationFailed& failure) {
+            ASSERT_EQ(failure.errors().size(), 2U);
+            EXPECT_EQ(failure.errors()[0].path, "date");
+            EXPECT_EQ(failure.errors()[1].path, "lines[1].product");
+        }
+        EXPECT_FALSE(load("trade_receipt", receipt.id()));
     }
-}
+    {
+        SCOPED_TRACE("пометка на удаление");
+        const Uuid id = savedProduct("Болт").id();
+        connect()->execute(
+            {"UPDATE trade_product SET title = NULL WHERE id = '" + id.toString() + "'"});
 
-TEST_F(RecordStorageTest, EmptyChangesKeepVersion) {
-    Record unit = savedUnit("шт");
-    unit.set("title", std::string("шт"));
-    EXPECT_EQ(save(unit, kAdministratorUserId).version(), 1);
-    EXPECT_EQ(load("trade_unit", unit.id())->audit()->updatedBy, kSystemUserId);
-}
+        Record product = load("trade_product", id).value();
+        product.setDeleted(true);
+        product = save(product);
+        EXPECT_TRUE(load("trade_product", id)->isDeleted());
+        product.setDeleted(false);
+        product = save(product);
+        EXPECT_FALSE(load("trade_product", id)->isDeleted());
 
-TEST_F(RecordStorageTest, RequiresMandatoryFields) {
-    Record receipt = newRecord("trade_receipt");
-    receipt.tablePart("lines").addRow();
-    try {
-        save(receipt);
-        FAIL() << "сохранена незаполненная запись";
-    } catch (const ValidationFailed& failure) {
-        ASSERT_EQ(failure.errors().size(), 2U);
-        EXPECT_EQ(failure.errors()[0].path, "date");
-        EXPECT_EQ(failure.errors()[1].path, "lines[1].product");
+        product.set("price", Decimal(1250, 2));
+        EXPECT_THROW(save(product), ValidationFailed);
     }
-    EXPECT_FALSE(load("trade_receipt", receipt.id()));
-}
-
-// Обязательное поле могло появиться, когда запись уже была. Пометить её на удаление можно и так.
-TEST_F(RecordStorageTest, DeletionMarkIgnoresEmptyRequiredFields) {
-    const Uuid id = savedProduct("Болт").id();
-    connect()->execute(
-        {"UPDATE trade_product SET title = NULL WHERE id = '" + id.toString() + "'"});
-
-    Record product = load("trade_product", id).value();
-    product.setDeleted(true);
-    product = save(product);
-    EXPECT_TRUE(load("trade_product", id)->isDeleted());
-    product.setDeleted(false);
-    product = save(product);
-    EXPECT_FALSE(load("trade_product", id)->isDeleted());
-
-    product.set("price", Decimal(1250, 2));
-    EXPECT_THROW(save(product), ValidationFailed);
 }
 
 // Пока документ со ссылкой на товар не сохранён до конца, сам товар можно менять.

@@ -262,6 +262,35 @@ kernel::RecordDescriptor Supplier::describe() {
 
 <!-- END:new-step -->
 
+<!-- BEGIN:new-module -->
+<section id="new-module">
+  <h2>Новый модуль</h2>
+  <p>С подзадачи 2.17 (D-058) модуль подключается без правки файлов платформы. Модуль в <code>modules/</code> сборка находит сама; модуль в своём репозитории подключается опцией <code>PLATFORM_MODULE_DIRS</code>.</p>
+  <p><b>1. Каталог модуля</b>, например <code>~/Work/acme</code>, по образцу <code>modules/trade</code>:</p>
+  <pre>acme/
+  CMakeLists.txt
+  shared/include/platform/acme/AcmeModule.hpp      class AcmeModule : public kernel::Module
+  shared/include/platform/acme/records/*.hpp      ключи полей Record
+  shared/src/AcmeModule.cpp                       descriptor(): имя "acme", зависимости
+  shared/src/records/*.cpp                        describe() каждого Record
+  server/include/platform/acme/AcmeServerModule.hpp
+  server/src/AcmeServerModule.cpp                 shared(), updates(), точка входа</pre>
+  <p><b>2. Точка входа</b> — в конце <code>AcmeServerModule.cpp</code>, вне пространств имён:</p>
+  <pre>#include &lt;platform/storage/ModuleEntry.hpp&gt;
+...
+PLATFORM_SERVER_MODULE(acme, platform::acme::AcmeServerModule)</pre>
+  <p><b>3. CMakeLists.txt модуля</b> — как <code>modules/trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>, последней строкой:</p>
+  <pre>platform_add_module(acme SERVER_TARGET platform_acme_server)</pre>
+  <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер вычислит сам.</p>
+  <p><b>4. Собрать платформу с модулем.</b> Путь — абсолютный, несколько каталогов — через <code>;</code>:</p>
+  <pre>cmake --preset release -DPLATFORM_MODULE_DIRS=$HOME/Work/acme
+cmake --build --preset release
+./build/release/bin/platform_server update-infobase demo</pre>
+  <p>Сервер создаст таблицы модуля и напишет «версия модуля acme: 1». Опция хранится в кэше сборки: при следующих сборках её повторять не нужно, убрать — <code>-DPLATFORM_MODULE_DIRS=</code>.</p>
+</section>
+<!-- END:new-module -->
+
+
 <!-- BEGIN:commit -->
 <section id="commit">
   <h2>Перед коммитом</h2>
@@ -328,6 +357,8 @@ psql -d "$DB" -c 'SELECT l.line_number, p.title
   <pre>dropdb "$DB"</pre>
   <p>Удалить все оставленные тестами базы сразу:</p>
   <pre>psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'platform_test_%'" | xargs -r -n1 dropdb</pre>
+  <p>Шаблоны тестов (D-060) — базы <code>platform_template_…</code>. Тест не создаёт таблицы с нуля, а копирует такой шаблон. Шаблон строится при первом запуске и остаётся на сервере. После изменения тестовой схемы появляется новый шаблон, а прежний больше не нужен. Удалять шаблоны можно только когда тесты не идут; при следующем запуске нужный построится заново:</p>
+  <pre>psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'platform_template_%'" | xargs -r -n1 dropdb</pre>
   <h3>Работа внутри psql</h3>
   <p>Войти в базу можно командой <code>psql -d "$DB"</code>. Внутри: <code>\dt</code> — таблицы, <code>\d имя</code> — устройство таблицы, <code>\x</code> — показывать записи столбиком, <code>\l</code> — список баз, <code>\q</code> — выход. Запросы SQL заканчиваются точкой с запятой.</p>
 </section>

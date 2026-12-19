@@ -90,23 +90,6 @@ TEST(TableDefinition, MapsFieldTypes) {
     EXPECT_TRUE(unit.indexed);
 }
 
-// Служебные колонки добавляет сервер, в шаг модуля попадают только поля.
-TEST(TableDefinition, StepTablesHaveOnlyModuleFields) {
-    using platform::kernel::FieldSet;
-    using platform::kernel::FieldType;
-
-    const TableDefinition unit =
-        recordTable("trade_unit", FieldSet({{"title", FieldType::string(50)}}));
-    EXPECT_EQ(columnNames(unit), Names{"title"});
-    EXPECT_EQ(unit.kind, TableKind::Record);
-
-    const TableDefinition lines = tablePartTable(
-        "trade_receipt", "lines", FieldSet({{"product", FieldType::reference("trade_product")}}));
-    EXPECT_EQ(lines.name, "trade_receipt__lines");
-    EXPECT_EQ(columnNames(lines), Names{"product"});
-    EXPECT_EQ(lines.kind, TableKind::TablePart);
-}
-
 TEST(TableDefinition, RequiresPlatformModule) {
     platform::kernel::SchemaBuilder builder;
     builder.addModule({"trade", {}});

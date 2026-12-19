@@ -17,38 +17,14 @@ namespace platform::storage {
 
 namespace {
 
-// Журнал шагов миграций сборок до 2.10.
-constexpr const char* kStepJournalTable = "platform__migration";
+// Колонки служебных таблиц, которые читаются целиком.
+const std::vector<std::string> kHintColumns = {"scope", "old_name", "new_name"};
+const std::vector<std::string> kDeletedColumns = {"table_name", "column_name", "original_name",
+                                                  "reason", "deleted_at"};
 
 // Причины в platform__deleted: поля нет в описании или копия прежних значений до смены типа.
 constexpr const char* kRemoved = "removed";
 constexpr const char* kTypeChange = "type_change";
-
-// Строковая константа SQL.
-std::string quoteText(std::string_view text) {
-    std::string result = "'";
-    for (const char symbol : text) {
-        if (symbol == '\'') {
-            result += '\'';
-        }
-        result += symbol;
-    }
-    result += '\'';
-    return result;
-}
-
-// Имя таблицы или колонки в SQL. Имена из базы могут быть любыми.
-std::string quoteName(std::string_view name) {
-    std::string result = "\"";
-    for (const char symbol : name) {
-        if (symbol == '"') {
-            result += '"';
-        }
-        result += symbol;
-    }
-    result += '"';
-    return result;
-}
 
 template <typename Item>
 const Item* findByName(const std::vector<Item>& items, std::string_view name) {
@@ -174,7 +150,7 @@ public:
             }
         }
         if (!deleted_.empty()) {
-            transaction_.execute(std::string("DELETE FROM ") + kDeletedTable);
+            transaction_.execute(dialect_.deleteByKeys(kDeletedTable, {}));
         }
         deleted_.clear();
         return purged;
@@ -195,14 +171,16 @@ private:
     void act(std::string action) { report_.actions.push_back(std::move(action)); }
 
     std::int64_t count(const std::string& table, const std::string& condition) {
-        const auto rows = transaction_.query("SELECT count(*) FROM " + quoteName(table) +
-                                             (condition.empty() ? "" : " WHERE " + condition));
+        const auto rows = transaction_.query(dialect_.countRows(table, condition));
         return std::stoll(rows.at(0).at(0).value());
     }
 
     std::int64_t countValues(const std::string& table, const std::string& column) {
-        return count(table, quoteName(column) + " IS NOT NULL");
+        return count(table, dialect_.filled(column));
     }
+
+    // Время записи в служебную таблицу: одно на всю реорганизацию.
+    std::optional<std::string> now() const { return dialect_.toText(startedAt_); }
 
     // Таблица модулей target, кроме служебных: только такие реорганизация трогает.
     bool isOwned(const std::string& table) const {
@@ -230,16 +208,11 @@ private:
             }
         }
         execute(dialect_.createTables(missing));
-        if (findByName(actual, kStepJournalTable) != nullptr) {
-            execute(dialect_.dropTables({kStepJournalTable}));
-            act(std::string("удалён журнал шагов ") + kStepJournalTable);
-        }
     }
 
     // Все подсказки описания остаются в базе (D-053): по ним старая сборка вернёт прежние имена.
     void recordHints() {
-        const auto rows = transaction_.query(std::string("SELECT scope, old_name, new_name FROM ") +
-                                             kRenameTable);
+        const auto rows = transaction_.query(dialect_.selectRows(kRenameTable, kHintColumns, {}));
         for (const Transaction::Row& row : rows) {
             hints_.push_back({row.at(0).value(), row.at(1).value(), row.at(2).value()});
         }
@@ -247,10 +220,9 @@ private:
             if (std::find(hints_.begin(), hints_.end(), hint) != hints_.end()) {
                 continue;
             }
-            transaction_.execute(std::string("INSERT INTO ") + kRenameTable +
-                                 " (scope, old_name, new_name, recorded_at) VALUES (" +
-                                 quoteText(hint.scope) + ", " + quoteText(hint.oldName) + ", " +
-                                 quoteText(hint.newName) + ", CURRENT_TIMESTAMP)");
+            transaction_.query(
+                dialect_.insertRow(kRenameTable, {"scope", "old_name", "new_name", "recorded_at"}),
+                {hint.scope, hint.oldName, hint.newName, now()});
             hints_.push_back(hint);
         }
     }
@@ -261,9 +233,8 @@ private:
             return;
         }
         const std::vector<TableDefinition> actual = transaction_.readTables();
-        const auto rows = transaction_.query(
-            std::string("SELECT table_name, column_name, original_name, reason, deleted_at FROM ") +
-            kDeletedTable + " ORDER BY deleted_at, table_name, column_name");
+        const auto rows = transaction_.query(dialect_.selectRows(
+            kDeletedTable, kDeletedColumns, {"deleted_at", "table_name", "column_name"}));
         for (const Transaction::Row& row : rows) {
             Deleted item{row.at(0).value(), row.at(1).value(), row.at(2).value(),
                          row.at(3).value()};
@@ -319,20 +290,16 @@ private:
     }
 
     void remember(Deleted item) {
-        transaction_.execute(std::string("INSERT INTO ") + kDeletedTable +
-                             " (table_name, column_name, original_name, reason, deleted_at) "
-                             "VALUES (" +
-                             quoteText(item.table) + ", " + quoteText(item.column) + ", " +
-                             quoteText(item.original) + ", " + quoteText(item.reason) +
-                             ", CURRENT_TIMESTAMP)");
-        item.deletedAt = kernel::DateTime::now();
+        item.deletedAt = startedAt_;
+        transaction_.query(
+            dialect_.insertRow(kDeletedTable, kDeletedColumns),
+            {item.table, item.column, item.original, item.reason, dialect_.toText(item.deletedAt)});
         deleted_.push_back(std::move(item));
     }
 
     void forget(const Deleted& item) {
-        transaction_.execute(std::string("DELETE FROM ") + kDeletedTable +
-                             " WHERE table_name = " + quoteText(item.table) +
-                             " AND column_name = " + quoteText(item.column));
+        transaction_.query(dialect_.deleteByKeys(kDeletedTable, {"table_name", "column_name"}),
+                           {item.table, item.column});
         std::erase_if(deleted_, [&item](const Deleted& other) {
             return other.table == item.table && other.column == item.column;
         });
@@ -349,8 +316,8 @@ private:
             }
         }
         if (moved) {
-            transaction_.execute(std::string("UPDATE ") + kDeletedTable + " SET table_name = " +
-                                 quoteText(to) + " WHERE table_name = " + quoteText(from));
+            transaction_.query(dialect_.updateByKeys(kDeletedTable, {"table_name"}, {"table_name"}),
+                               {to, from});
         }
     }
 
@@ -562,7 +529,6 @@ private:
         if (actual.primaryKey != expected.primaryKey || actual.notNull != expected.notNull) {
             throw StorageError(place + "нельзя изменить " + change);
         }
-        const std::string value = quoteName(actual.name);
         const bool typeChanged = actual.type != expected.type;
         const std::optional<ColumnReference>& reference = expected.reference;
         const bool linking =
@@ -573,13 +539,12 @@ private:
         }
         std::string dangling;
         if (reference && linking) {
-            dangling = value + " IS NOT NULL AND NOT EXISTS (SELECT 1 FROM " +
-                       quoteName(reference->table) + " WHERE \"id\" = " + value + ")";
+            dangling = dialect_.dangling(actual.name, reference->table);
         }
 
         std::int64_t changed = 0;
         if (typeChanged && conversion) {
-            changed = count(table, value + " IS NOT NULL AND (" + conversion->changed + ")");
+            changed = count(table, dialect_.changedBy(actual.name, *conversion));
         } else if (typeChanged) {
             changed = countValues(table, actual.name);
         } else if (linking) {
@@ -606,9 +571,9 @@ private:
         execute(dialect_.dropReference(table, actual.name));
         execute(dialect_.dropIndex(table, actual.name));
         if (deletesRows) {
-            execute({"DELETE FROM " + quoteName(table) + " WHERE " + dangling});
+            execute({dialect_.deleteRows(table, dangling)});
         } else if (!typeChanged && changed > 0) {
-            execute({"UPDATE " + quoteName(table) + " SET " + value + " = NULL WHERE " + dangling});
+            execute({dialect_.clearColumn(table, actual.name, dangling)});
         }
         if (typeChanged) {
             execute(dialect_.changeColumnType(
@@ -634,8 +599,7 @@ private:
                                                 }),
                                     column.type};
         execute(dialect_.addColumn(table, copy));
-        execute({"UPDATE " + quoteName(table) + " SET " + quoteName(copy.name) + " = " +
-                 quoteName(column.name)});
+        execute({dialect_.copyColumn(table, column.name, copy.name)});
         actualTable.columns.push_back(copy);
         remember({table, copy.name, column.name, kTypeChange});
         return copy.name;
@@ -719,36 +683,29 @@ private:
     // Пометка в журнале изменений: новое поле с тем же именем не получит чужую историю.
     std::string deletedMark() {
         if (deletedMark_.empty()) {
-            deletedMark_ = " (удалено " + kernel::DateTime::now().toString() + ")";
+            deletedMark_ = " (удалено " + startedAt_.toString() + ")";
         }
         return deletedMark_;
     }
 
     // Журнал изменений (D-045) идёт за таблицами и колонками. В служебной базе журнала нет.
-    void updateJournal(const std::string& valueSet, const std::string& valueWhere,
-                       const std::string& changeSet, const std::string& changeWhere) {
+    void updateJournal(const std::string& table, const std::vector<std::string>& columns,
+                       const std::vector<std::string>& keys, const Transaction::Row& values) {
         if (!hasJournal_) {
             return;
         }
-        std::vector<std::string> statements = {std::string("UPDATE ") + kChangeValueTable +
-                                               " SET " + valueSet + " WHERE " + valueWhere};
-        if (!changeSet.empty()) {
-            statements.push_back(std::string("UPDATE ") + kChangeTable + " SET " + changeSet +
-                                 " WHERE " + changeWhere);
-        }
-        execute(statements);
+        transaction_.query(dialect_.updateByKeys(table, columns, keys), values);
+        transaction_.checkReferences();
     }
 
     void moveInJournal(const std::string& from, const std::string& to) {
-        updateJournal("\"table_name\" = " + quoteText(to), "\"table_name\" = " + quoteText(from),
-                      "\"record\" = " + quoteText(to), "\"record\" = " + quoteText(from));
+        updateJournal(kChangeValueTable, {"table_name"}, {"table_name"}, {to, from});
+        updateJournal(kChangeTable, {"record"}, {"record"}, {to, from});
     }
 
     void renameInJournal(const std::string& table, const std::string& from, const std::string& to) {
-        updateJournal("\"column_name\" = " + quoteText(to),
-                      "\"table_name\" = " + quoteText(table) +
-                          " AND \"column_name\" = " + quoteText(from),
-                      {}, {});
+        updateJournal(kChangeValueTable, {"column_name"}, {"table_name", "column_name"},
+                      {to, table, from});
     }
 
     // Обработчики нужны только при повышении версии. При понижении запоминается меньшая версия,
@@ -756,7 +713,7 @@ private:
     void runHandlers() {
         std::map<std::string, int> stored;
         for (const Transaction::Row& row :
-             transaction_.query(std::string("SELECT module, version FROM ") + kModuleTable)) {
+             transaction_.query(dialect_.selectRows(kModuleTable, {"module", "version"}, {}))) {
             stored.emplace(row.at(0).value(), std::stoi(row.at(1).value()));
         }
         for (const ModuleUpdates& module : target_.modules) {
@@ -770,15 +727,14 @@ private:
             }
             const std::string version = std::to_string(module.version);
             if (found == stored.end()) {
-                transaction_.execute(std::string("INSERT INTO ") + kModuleTable +
-                                     " (module, version, updated_at) VALUES (" +
-                                     quoteText(module.module) + ", " + version +
-                                     ", CURRENT_TIMESTAMP)");
+                transaction_.query(
+                    dialect_.insertRow(kModuleTable, {"module", "version", "updated_at"}),
+                    {module.module, version, now()});
                 act("версия модуля " + module.module + ": " + version);
             } else {
-                transaction_.execute(
-                    std::string("UPDATE ") + kModuleTable + " SET version = " + version +
-                    ", updated_at = CURRENT_TIMESTAMP WHERE module = " + quoteText(module.module));
+                transaction_.query(
+                    dialect_.updateByKeys(kModuleTable, {"version", "updated_at"}, {"module"}),
+                    {version, now(), module.module});
                 act("версия модуля " + module.module + ": " + std::to_string(from) + " → " +
                     version);
             }
@@ -819,6 +775,8 @@ private:
     std::vector<Deleted> deleted_;
     bool hasJournal_ = false;
     std::string deletedMark_;
+    // Время всех записей в служебные таблицы, как прежде CURRENT_TIMESTAMP транзакции.
+    const kernel::DateTime startedAt_ = kernel::DateTime::now();
 };
 
 } // namespace

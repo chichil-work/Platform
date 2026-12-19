@@ -42,14 +42,19 @@ bool PostgresServer::databaseExists(const std::string& name) const {
     });
 }
 
-void PostgresServer::createDatabase(const std::string& name) const {
+void PostgresServer::createDatabase(const std::string& name,
+                                    const std::string& templateDatabase) const {
     requireValidName(name);
+    if (!templateDatabase.empty()) {
+        requireValidName(templateDatabase);
+    }
     PostgresConnection connection(connectionString(kMaintenanceDatabase));
     detail::translateErrors("Не удалось создать базу \"" + name + "\"", [&] {
         // CREATE DATABASE нельзя выполнять внутри транзакции.
         pqxx::nontransaction command(connection.native());
-        command.exec("CREATE DATABASE " + command.quote_name(name) +
-                     " ENCODING 'UTF8' TEMPLATE template0");
+        command.exec("CREATE DATABASE " + command.quote_name(name) + " ENCODING 'UTF8' TEMPLATE " +
+                     (templateDatabase.empty() ? std::string("template0")
+                                               : command.quote_name(templateDatabase)));
         command.commit();
     });
 }

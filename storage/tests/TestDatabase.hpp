@@ -44,9 +44,11 @@ private:
 // С переменной PLATFORM_TEST_KEEP_DATABASES остаётся, чтобы посмотреть её в psql.
 class TemporaryDatabase {
 public:
-    explicit TemporaryDatabase(std::unique_ptr<DatabaseServer> server)
+    // С templateDatabase - копия шаблона.
+    explicit TemporaryDatabase(std::unique_ptr<DatabaseServer> server,
+                               const std::string& templateDatabase = {})
         : server_(std::move(server)), name_(uniqueDatabaseName()) {
-        server_->createDatabase(name_);
+        server_->createDatabase(name_, templateDatabase);
     }
     TemporaryDatabase(const TemporaryDatabase&) = delete;
     TemporaryDatabase& operator=(const TemporaryDatabase&) = delete;

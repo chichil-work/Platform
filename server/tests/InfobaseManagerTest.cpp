@@ -29,8 +29,10 @@ TEST_F(InfobaseTest, CreatesSeveralInfobasesWithTables) {
     EXPECT_EQ(query(second, "SELECT count(*) FROM trade_product"), "0");
 }
 
-TEST_F(InfobaseTest, RejectsDuplicateAndInvalidNames) {
+// Неверное имя, повторное, неизвестное и занятое чужой базой СУБД.
+TEST_F(InfobaseTest, RejectsWrongNamesAndForeignDatabase) {
     auto infobases = manager();
+    EXPECT_THROW(infobases.update(name_, DataLossPolicy::Ask), StorageError);
     infobases.create(name_);
     EXPECT_THROW(infobases.create(name_), StorageError);
     for (const std::string& name :
@@ -38,6 +40,13 @@ TEST_F(InfobaseTest, RejectsDuplicateAndInvalidNames) {
           std::string("a'b"), std::string("a__b"), std::string(55, 'a')}) {
         EXPECT_THROW(infobases.create(name), StorageError) << name;
     }
+    EXPECT_EQ(infobases.list().size(), 1U);
+
+    const std::string foreign = name_ + "b";
+    server()->createDatabase("infobase_" + foreign);
+    EXPECT_THROW(infobases.create(foreign), StorageError);
+    EXPECT_TRUE(server()->databaseExists("infobase_" + foreign));
+    server()->dropDatabase("infobase_" + foreign);
     EXPECT_EQ(infobases.list().size(), 1U);
 }
 
@@ -49,14 +58,6 @@ TEST_F(InfobaseTest, FailedCreationLeavesNothing) {
     EXPECT_TRUE(manager().list().empty());
     // Имя осталось свободным.
     EXPECT_NO_THROW(manager(firstVersion()).create(name_));
-}
-
-TEST_F(InfobaseTest, DoesNotTouchUnknownDatabase) {
-    const std::string database = "infobase_" + name_;
-    server()->createDatabase(database);
-    EXPECT_THROW(manager().create(name_), StorageError);
-    EXPECT_TRUE(server()->databaseExists(database));
-    server()->dropDatabase(database);
 }
 
 TEST_F(InfobaseTest, UpdatesTablesOnStart) {
@@ -77,27 +78,6 @@ TEST_F(InfobaseTest, UpdatesTablesOnStart) {
     EXPECT_TRUE(updated.updateAll().at(0).report.actions.empty());
 }
 
-// Смена типа: "12.50" в строку из трёх символов не помещается.
-TEST_F(InfobaseTest, DataLossNeedsConfirmation) {
-    manager(firstVersion()).create(name_);
-    addBolt(name_);
-    auto updated =
-        manager(productSchema({{"title", FieldType::text()}, {"price", FieldType::string(3)}}));
-
-    const InfobaseStatus asked = updated.updateAll().at(0);
-    EXPECT_EQ(asked.state, InfobaseState::NeedsConfirmation);
-    EXPECT_EQ(asked.report.losses, (std::vector<platform::storage::DataLoss>{
-                                       {"trade_product", "price", 1, "price__deleted"}}));
-    EXPECT_EQ(query(name_, "SELECT price FROM trade_product"), "12.50");
-
-    EXPECT_EQ(updated.update(name_, DataLossPolicy::Allow).state, InfobaseState::Ready);
-    // Число, которое в строку не помещается, не обрезается: колонка пустеет, прежнее - в копии.
-    EXPECT_EQ(query(name_, "SELECT coalesce(price, '-') || ' ' || price__deleted "
-                           "FROM trade_product"),
-              "- 12.50");
-    EXPECT_EQ(updated.updateAll().at(0).state, InfobaseState::Ready);
-}
-
 TEST_F(InfobaseTest, FailedInfobaseDoesNotStopOthers) {
     const std::string second = name_ + "b";
     manager(firstVersion()).create(name_);
@@ -110,8 +90,4 @@ TEST_F(InfobaseTest, FailedInfobaseDoesNotStopOthers) {
     EXPECT_EQ(statuses[0].state, InfobaseState::Failed);
     EXPECT_FALSE(statuses[0].error.empty());
     EXPECT_EQ(statuses[1].state, InfobaseState::Ready);
-}
-
-TEST_F(InfobaseTest, UpdateRequiresKnownInfobase) {
-    EXPECT_THROW(manager().update(name_, DataLossPolicy::Ask), StorageError);
 }

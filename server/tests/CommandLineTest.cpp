@@ -85,6 +85,7 @@ TEST_F(InfobaseTest, CommandsCreateAndListInfobases) {
     EXPECT_EQ(run({"create-infobase", name_}, manager()).code, 1);
 }
 
+// Смена типа: "12.50" в строку из трёх символов не помещается.
 TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     manager(firstVersion()).create(name_);
     addBolt(name_);
@@ -106,6 +107,11 @@ TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
         run({"update-infobase", name_, "--allow-data-loss"}, manager(shortPrice));
     EXPECT_EQ(confirmed.code, 0);
     EXPECT_TRUE(contains(confirmed.output, "Изменены значения")) << confirmed.output;
+    // Число, которое в строку не помещается, не обрезается: колонка пустеет, прежнее - в копии.
+    EXPECT_EQ(query(name_, "SELECT coalesce(price, '-') || ' ' || price__deleted "
+                           "FROM trade_product"),
+              "- 12.50");
+    EXPECT_TRUE(contains(run({}, manager(shortPrice)).output, name_ + ": готова"));
 }
 
 TEST_F(InfobaseTest, PurgeDeletedAsksThenDeletes) {

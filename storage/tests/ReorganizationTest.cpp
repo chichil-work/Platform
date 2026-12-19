@@ -106,21 +106,18 @@ private:
 
 } // namespace
 
-TEST_F(ReorganizationTest, CreatesTablesOnceAndDropsStepJournal) {
-    execute("CREATE TABLE platform__migration (id TEXT)");
+TEST_F(ReorganizationTest, CreatesTablesOnce) {
     const Target target = targetOf(makeTestSchema(), {});
 
     const ReorganizationReport created = reorganizeTo(target);
     EXPECT_TRUE(created.differences.empty());
     EXPECT_TRUE(contains(created.actions, "создана таблица trade_product"));
-    EXPECT_TRUE(contains(created.actions, "удалён журнал шагов platform__migration"));
     EXPECT_TRUE(contains(created.actions, "версия модуля acme: 1"));
 
     const ReorganizationReport repeated = reorganizeTo(target);
     EXPECT_EQ(repeated.actions, Lines{});
     EXPECT_TRUE(repeated.differences.empty());
     EXPECT_EQ(value("SELECT count(*) FROM platform__module"), "3");
-    EXPECT_EQ(value("SELECT to_regclass('platform__migration')"), "NULL");
 }
 
 // Record и его поле переименованы в одной версии; прежняя версия о новых именах не знает.

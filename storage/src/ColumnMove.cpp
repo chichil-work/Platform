@@ -12,7 +12,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -22,19 +21,6 @@ namespace platform::storage {
 namespace {
 
 constexpr std::size_t kMaxCandidates = 3;
-
-// Имя таблицы или колонки в SQL. Имена из базы могут быть любыми.
-std::string quoteName(std::string_view name) {
-    std::string result = "\"";
-    for (const char symbol : name) {
-        if (symbol == '"') {
-            result += '"';
-        }
-        result += symbol;
-    }
-    result += '"';
-    return result;
-}
 
 // Таблица schema: сам Record или его табличная часть.
 struct Place {
@@ -81,37 +67,13 @@ const ColumnDefinition* findColumn(const std::vector<TableDefinition>& tables,
     return found == definition->columns.end() ? nullptr : &*found;
 }
 
-// Значение колонки source в типе поля target и условие, что оно при этом изменится. Ссылка
-// получает только значения, для которых есть запись. nullopt - значения не переводятся.
-std::optional<Conversion> convert(const SqlDialect& dialect, const ColumnDefinition& source,
-                                  const ColumnDefinition& target) {
-    std::optional<Conversion> conversion =
-        source.type == target.type
-            ? std::optional<Conversion>(Conversion{quoteName(source.name), "FALSE"})
-            : dialect.conversion(source.name, source.type, target.type);
-    if (!conversion) {
-        return std::nullopt;
-    }
-    std::string value = "(" + conversion->value + ")";
-    const std::optional<ColumnReference>& reference = target.reference;
-    if (reference) {
-        value = "CASE WHEN EXISTS (SELECT 1 FROM " + quoteName(reference->table) +
-                " WHERE \"id\" = " + value + ") THEN " + value + " END";
-    }
-    return Conversion{value, "(" + conversion->changed + ") IS TRUE"};
-}
-
 std::int64_t toCount(const std::optional<std::string>& text) {
     return text ? std::stoll(*text) : 0;
 }
 
-std::int64_t countFilled(Transaction& transaction, const std::string& table,
-                         const std::string& column) {
-    return toCount(transaction
-                       .query("SELECT count(*) FROM " + quoteName(table) + " WHERE " +
-                              quoteName(column) + " IS NOT NULL")
-                       .at(0)
-                       .at(0));
+std::int64_t countFilled(Transaction& transaction, const SqlDialect& dialect,
+                         const std::string& table, const std::string& column) {
+    return toCount(transaction.query(dialect.countRows(table, dialect.filled(column))).at(0).at(0));
 }
 
 // Сколько правок нужно, чтобы из одного имени получить другое.
@@ -144,7 +106,7 @@ kernel::Uuid uuidOf(const std::optional<std::string>& text) {
 struct Resolved {
     Place place;
     ColumnDefinition target;
-    Conversion conversion;
+    MoveQuery query;
 };
 
 Resolved resolve(Transaction& transaction, const SqlDialect& dialect, const kernel::Schema& schema,
@@ -172,21 +134,14 @@ Resolved resolve(Transaction& transaction, const SqlDialect& dialect, const kern
         throw StorageError("Нет колонки " + name + " или поля " + move.field +
                            ": сначала реорганизуйте базу");
     }
-    std::optional<Conversion> conversion = convert(dialect, *source, *target);
+    std::optional<Conversion> conversion = dialect.moveValue(*source, *target);
     if (!conversion) {
         throw StorageError("Значения " + name + " (" + detail::fieldTypeText(*source) +
                            ") в поле " + move.field + " (" + detail::fieldTypeText(*target) +
                            ") не переводятся");
     }
-    return {std::move(*place), *target, std::move(*conversion)};
-}
-
-// Строки, в которые перенос запишет значение: оно переводится, а поле пусто или, с overwrite,
-// в нём другое значение.
-std::string writtenRows(const ColumnMove& move, const std::string& value) {
-    const std::string field = quoteName(move.field);
-    return "(" + value + " IS NOT NULL AND (" + field + " IS NULL" +
-           (move.overwrite ? " OR " + field + " IS DISTINCT FROM " + value : std::string()) + "))";
+    return {std::move(*place), *target,
+            MoveQuery{move.table, move.column, move.field, move.overwrite, std::move(*conversion)}};
 }
 
 } // namespace
@@ -209,9 +164,9 @@ std::vector<DeletedColumn> deletedColumns(Transaction& transaction, const SqlDia
         for (const kernel::FieldDescriptor& field : place->fields().all()) {
             const ColumnDefinition* target =
                 findColumn(expected.tables, item.column.table, field.name);
-            if (target != nullptr && convert(dialect, *source, *target)) {
+            if (target != nullptr && dialect.moveValue(*source, *target)) {
                 item.fields.push_back(
-                    {field.name, countFilled(transaction, item.column.table, field.name)});
+                    {field.name, countFilled(transaction, dialect, item.column.table, field.name)});
             }
         }
         const DeletedObject& deleted = item.column;
@@ -237,17 +192,7 @@ std::vector<DeletedColumn> deletedColumns(Transaction& transaction, const SqlDia
 MoveCounts planMove(Transaction& transaction, const SqlDialect& dialect,
                     const kernel::Schema& schema, const ColumnMove& move) {
     const Resolved resolved = resolve(transaction, dialect, schema, move);
-    const std::string& value = resolved.conversion.value;
-    const std::string& changed = resolved.conversion.changed;
-    const std::string written = writtenRows(move, value);
-    const auto sum = [](const std::string& condition) {
-        return "coalesce(sum(CASE WHEN " + condition + " THEN 1 ELSE 0 END), 0)";
-    };
-    const std::vector<Transaction::Row> rows = transaction.query(
-        "SELECT " + sum(written + " AND NOT " + changed) + ", " + sum(written + " AND " + changed) +
-        ", " + sum(written + " AND " + quoteName(move.field) + " IS NOT NULL") + ", " +
-        sum(value + " IS NULL") + ", " + sum(value + " IS NOT NULL AND NOT " + written) + " FROM " +
-        quoteName(move.table) + " WHERE " + quoteName(move.column) + " IS NOT NULL");
+    const std::vector<Transaction::Row> rows = transaction.query(dialect.countMove(resolved.query));
     const Transaction::Row& row = rows.at(0);
     return {toCount(row.at(0)), toCount(row.at(1)), toCount(row.at(2)), toCount(row.at(3)),
             toCount(row.at(4))};
@@ -259,13 +204,10 @@ MoveCounts moveColumn(Transaction& transaction, const SqlDialect& dialect,
     MoveCounts counts = planMove(transaction, dialect, schema, move);
     const Resolved resolved = resolve(transaction, dialect, schema, move);
     const kernel::TablePartDescriptor* part = resolved.place.part;
-    const std::string& value = resolved.conversion.value;
 
     // id строки, у табличной части - и записи, и значение в типе поля.
-    const std::vector<Transaction::Row> rows = transaction.query(
-        std::string("SELECT \"id\", ") + (part != nullptr ? "\"record_id\", " : "") + value +
-        " FROM " + quoteName(move.table) + " WHERE " + quoteName(move.column) +
-        " IS NOT NULL AND " + writtenRows(move, value) + " ORDER BY \"id\"");
+    const std::vector<Transaction::Row> rows =
+        transaction.query(dialect.selectMove(resolved.query, part != nullptr));
 
     RecordStorage records(transaction, dialect, schema);
     const std::string& recordName = resolved.place.record->name;

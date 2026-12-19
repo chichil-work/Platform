@@ -17,7 +17,7 @@ namespace platform::storage::postgres {
 
 namespace {
 
-std::string quoteName(std::string_view name) {
+std::string quotedName(std::string_view name) {
     std::string result = "\"";
     for (const char symbol : name) {
         if (symbol == '"') {
@@ -67,12 +67,12 @@ std::string objectName(std::string_view prefix, const std::string& table,
 }
 
 std::string columnSql(const ColumnDefinition& column) {
-    return quoteName(column.name) + " " + typeName(column.type) +
+    return quotedName(column.name) + " " + typeName(column.type) +
            (column.notNull ? " NOT NULL" : "") + (column.primaryKey ? " PRIMARY KEY" : "");
 }
 
 std::string createTable(const TableDefinition& table) {
-    std::string sql = "CREATE TABLE " + quoteName(table.name) + " (";
+    std::string sql = "CREATE TABLE " + quotedName(table.name) + " (";
     const char* separator = "\n    ";
     for (const ColumnDefinition& column : table.columns) {
         sql += separator + columnSql(column);
@@ -82,15 +82,15 @@ std::string createTable(const TableDefinition& table) {
 }
 
 std::string indexStatement(const std::string& table, const ColumnDefinition& column) {
-    return "CREATE INDEX " + quoteName(objectName("ix", table, column.name)) + " ON " +
-           quoteName(table) + " (" + quoteName(column.name) + ")";
+    return "CREATE INDEX " + quotedName(objectName("ix", table, column.name)) + " ON " +
+           quotedName(table) + " (" + quotedName(column.name) + ")";
 }
 
 // Проверка откладывается до конца транзакции: связанные записи можно сохранять в любом порядке.
 std::string foreignKeyStatement(const std::string& table, const ColumnDefinition& column) {
-    return "ALTER TABLE " + quoteName(table) + " ADD CONSTRAINT " +
-           quoteName(objectName("fk", table, column.name)) + " FOREIGN KEY (" +
-           quoteName(column.name) + ") REFERENCES " + quoteName(column.reference->table) +
+    return "ALTER TABLE " + quotedName(table) + " ADD CONSTRAINT " +
+           quotedName(objectName("fk", table, column.name)) + " FOREIGN KEY (" +
+           quotedName(column.name) + ") REFERENCES " + quotedName(column.reference->table) +
            " (\"id\")" + (column.reference->cascade ? " ON DELETE CASCADE" : "") +
            " DEFERRABLE INITIALLY DEFERRED";
 }
@@ -120,26 +120,49 @@ std::string renameColumnObjects(const std::string& table, const ColumnPlace& fro
                                 const ColumnPlace& to) {
     const std::string index = objectName("ix", from.table, from.column);
     const std::string key = objectName("fk", from.table, from.column);
-    return "DO $$ BEGIN\nIF to_regclass(" + quoteText(quoteName(index)) +
-           ") IS NOT NULL THEN\n    ALTER INDEX " + quoteName(index) + " RENAME TO " +
-           quoteName(objectName("ix", to.table, to.column)) +
+    return "DO $$ BEGIN\nIF to_regclass(" + quoteText(quotedName(index)) +
+           ") IS NOT NULL THEN\n    ALTER INDEX " + quotedName(index) + " RENAME TO " +
+           quotedName(objectName("ix", to.table, to.column)) +
            ";\nEND IF;\nIF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass(" +
-           quoteText(quoteName(table)) + ") AND conname = " + quoteText(key) +
-           ") THEN\n    ALTER TABLE " + quoteName(table) + " RENAME CONSTRAINT " + quoteName(key) +
-           " TO " + quoteName(objectName("fk", to.table, to.column)) + ";\nEND IF;\nEND $$";
+           quoteText(quotedName(table)) + ") AND conname = " + quoteText(key) +
+           ") THEN\n    ALTER TABLE " + quotedName(table) + " RENAME CONSTRAINT " +
+           quotedName(key) + " TO " + quotedName(objectName("fk", to.table, to.column)) +
+           ";\nEND IF;\nEND $$";
 }
 
 // "id", "title"
 std::string nameList(const std::vector<std::string>& names) {
     std::string list;
     for (const std::string& name : names) {
-        list += (list.empty() ? "" : ", ") + quoteName(name);
+        list += (list.empty() ? "" : ", ") + quotedName(name);
     }
     return list;
 }
 
 std::string parameter(std::size_t number) {
     return "$" + std::to_string(number);
+}
+
+// "a" = $first AND "b" = $first+1
+std::string keysEqual(const std::vector<std::string>& keys, std::size_t first) {
+    std::string condition;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        condition += (i == 0 ? "" : " AND ") + quotedName(keys[i]) + " = " + parameter(first + i);
+    }
+    return condition;
+}
+
+std::string where(const std::string& condition) {
+    return condition.empty() ? std::string() : " WHERE " + condition;
+}
+
+// Строки, в которые перенос запишет значение: оно переводится, а поле пусто или, с overwrite,
+// в нём другое значение.
+std::string writtenRows(const MoveQuery& move) {
+    const std::string field = quotedName(move.field);
+    const std::string& value = move.value.value;
+    return "(" + value + " IS NOT NULL AND (" + field + " IS NULL" +
+           (move.overwrite ? " OR " + field + " IS DISTINCT FROM " + value : std::string()) + "))";
 }
 
 // "2026-12-17 10:20:30.5+00" - так PostgreSQL показывает время в поясе UTC.
@@ -256,8 +279,8 @@ PostgresDialect::createTables(const std::vector<TableDefinition>& tables) const 
 
 std::vector<std::string> PostgresDialect::renameTable(const TableDefinition& actual,
                                                       const std::string& newName) const {
-    std::vector<std::string> statements = {"ALTER TABLE " + quoteName(actual.name) + " RENAME TO " +
-                                           quoteName(newName)};
+    std::vector<std::string> statements = {"ALTER TABLE " + quotedName(actual.name) +
+                                           " RENAME TO " + quotedName(newName)};
     for (const ColumnDefinition& column : actual.columns) {
         if (column.primaryKey) {
             // Имя первичному ключу при создании таблицы дал PostgreSQL: "<таблица>_pkey".
@@ -265,7 +288,7 @@ std::vector<std::string> PostgresDialect::renameTable(const TableDefinition& act
             statements.push_back(
                 "DO $$\nDECLARE old_key name;\nBEGIN\n"
                 "SELECT conname INTO old_key FROM pg_constraint WHERE conrelid = to_regclass(" +
-                quoteText(quoteName(newName)) + ") AND contype = 'p';\n" +
+                quoteText(quotedName(newName)) + ") AND contype = 'p';\n" +
                 "IF old_key IS NOT NULL AND old_key <> " + quoteText(key) + " THEN\n" +
                 "    EXECUTE format('ALTER TABLE %I RENAME CONSTRAINT %I TO %I', " +
                 quoteText(newName) + ", old_key, " + quoteText(key) + ");\nEND IF;\nEND $$");
@@ -287,7 +310,7 @@ std::vector<std::string> PostgresDialect::dropTables(const std::vector<std::stri
 
 std::vector<std::string> PostgresDialect::addColumn(const std::string& table,
                                                     const ColumnDefinition& column) const {
-    std::vector<std::string> statements = {"ALTER TABLE " + quoteName(table) + " ADD COLUMN " +
+    std::vector<std::string> statements = {"ALTER TABLE " + quotedName(table) + " ADD COLUMN " +
                                            columnSql(column)};
     if (column.indexed) {
         statements.push_back(indexStatement(table, column));
@@ -302,8 +325,8 @@ std::vector<std::string> PostgresDialect::renameColumn(const std::string& table,
                                                        const std::string& column,
                                                        const std::string& newName) const {
     return {
-        "ALTER TABLE " + quoteName(table) + " RENAME COLUMN " + quoteName(column) + " TO " +
-            quoteName(newName),
+        "ALTER TABLE " + quotedName(table) + " RENAME COLUMN " + quotedName(column) + " TO " +
+            quotedName(newName),
         renameColumnObjects(table, {table, column}, {table, newName}),
     };
 }
@@ -313,13 +336,13 @@ PostgresDialect::changeColumnType(const std::string& table, const std::string& c
                                   const ColumnType& type,
                                   const std::optional<std::string>& value) const {
     const std::string name = typeName(type);
-    return {"ALTER TABLE " + quoteName(table) + " ALTER COLUMN " + quoteName(column) + " TYPE " +
+    return {"ALTER TABLE " + quotedName(table) + " ALTER COLUMN " + quotedName(column) + " TYPE " +
             name + " USING (" + value.value_or("NULL") + ")::" + name};
 }
 
 std::vector<std::string> PostgresDialect::dropNotNull(const std::string& table,
                                                       const std::string& column) const {
-    return {"ALTER TABLE " + quoteName(table) + " ALTER COLUMN " + quoteName(column) +
+    return {"ALTER TABLE " + quotedName(table) + " ALTER COLUMN " + quotedName(column) +
             " DROP NOT NULL"};
 }
 
@@ -330,7 +353,7 @@ std::vector<std::string> PostgresDialect::createIndex(const std::string& table,
 
 std::vector<std::string> PostgresDialect::dropIndex(const std::string& table,
                                                     const std::string& column) const {
-    return {"DROP INDEX IF EXISTS " + quoteName(objectName("ix", table, column))};
+    return {"DROP INDEX IF EXISTS " + quotedName(objectName("ix", table, column))};
 }
 
 std::vector<std::string> PostgresDialect::addReference(const std::string& table,
@@ -340,8 +363,8 @@ std::vector<std::string> PostgresDialect::addReference(const std::string& table,
 
 std::vector<std::string> PostgresDialect::dropReference(const std::string& table,
                                                         const std::string& column) const {
-    return {"ALTER TABLE " + quoteName(table) + " DROP CONSTRAINT IF EXISTS " +
-            quoteName(objectName("fk", table, column))};
+    return {"ALTER TABLE " + quotedName(table) + " DROP CONSTRAINT IF EXISTS " +
+            quotedName(objectName("fk", table, column))};
 }
 
 // Каждое выражение определено для любого значения: ALTER TABLE ... USING не должен падать на
@@ -351,7 +374,7 @@ std::optional<Conversion> PostgresDialect::conversion(const std::string& column,
                                                       const ColumnType& from,
                                                       const ColumnType& to) const {
     constexpr const char* kMaxInteger = "9223372036854775807";
-    const std::string value = quoteName(column);
+    const std::string value = quotedName(column);
     const std::string length = std::to_string(to.maxLength);
     const std::string scale = std::to_string(to.scale);
     // Наименьшее по модулю число, которое в тип уже не помещается: 10 в степени числа целых цифр.
@@ -435,7 +458,7 @@ std::optional<Conversion> PostgresDialect::conversion(const std::string& column,
 // Индекс и внешний ключ колонки PostgreSQL удаляет сам.
 std::vector<std::string> PostgresDialect::dropColumn(const std::string& table,
                                                      const std::string& column) const {
-    return {"ALTER TABLE " + quoteName(table) + " DROP COLUMN " + quoteName(column)};
+    return {"ALTER TABLE " + quotedName(table) + " DROP COLUMN " + quotedName(column)};
 }
 
 std::string PostgresDialect::insertRow(const std::string& table,
@@ -444,7 +467,7 @@ std::string PostgresDialect::insertRow(const std::string& table,
     for (std::size_t i = 1; i <= columns.size(); ++i) {
         values += (i == 1 ? "" : ", ") + parameter(i);
     }
-    return "INSERT INTO " + quoteName(table) + " (" + nameList(columns) + ") VALUES (" + values +
+    return "INSERT INTO " + quotedName(table) + " (" + nameList(columns) + ") VALUES (" + values +
            ")";
 }
 
@@ -452,33 +475,33 @@ std::string PostgresDialect::updateRow(const std::string& table,
                                        const std::vector<std::string>& columns) const {
     std::string assignments;
     for (std::size_t i = 0; i < columns.size(); ++i) {
-        assignments += (i == 0 ? "" : ", ") + quoteName(columns[i]) + " = " + parameter(i + 1);
+        assignments += (i == 0 ? "" : ", ") + quotedName(columns[i]) + " = " + parameter(i + 1);
     }
-    return "UPDATE " + quoteName(table) + " SET " + assignments +
+    return "UPDATE " + quotedName(table) + " SET " + assignments +
            " WHERE \"id\" = " + parameter(columns.size() + 1);
 }
 
 std::string PostgresDialect::deleteRow(const std::string& table) const {
-    return "DELETE FROM " + quoteName(table) + " WHERE \"id\" = $1";
+    return "DELETE FROM " + quotedName(table) + " WHERE \"id\" = $1";
 }
 
 std::string PostgresDialect::selectRecord(const std::string& table,
                                           const std::vector<std::string>& columns,
                                           RowLock lock) const {
-    return "SELECT " + nameList(columns) + " FROM " + quoteName(table) + " WHERE \"id\" = $1" +
+    return "SELECT " + nameList(columns) + " FROM " + quotedName(table) + " WHERE \"id\" = $1" +
            (lock == RowLock::ForUpdate ? " FOR NO KEY UPDATE" : "");
 }
 
 std::string PostgresDialect::selectPartRows(const std::string& table,
                                             const std::vector<std::string>& columns) const {
-    return "SELECT " + nameList(columns) + " FROM " + quoteName(table) +
+    return "SELECT " + nameList(columns) + " FROM " + quotedName(table) +
            " WHERE \"record_id\" = $1 ORDER BY \"line_number\", \"id\"";
 }
 
 std::string PostgresDialect::selectChanges() const {
     return std::string("SELECT \"version\", \"commit_id\", \"changed_by\", \"changed_at\" "
                        "FROM ") +
-           quoteName(kChangeTable) +
+           quotedName(kChangeTable) +
            " WHERE \"record\" = $1 AND \"record_id\" = $2 AND \"version\" >= $3 "
            "ORDER BY \"version\"";
 }
@@ -486,10 +509,109 @@ std::string PostgresDialect::selectChanges() const {
 std::string PostgresDialect::selectChangeValues() const {
     return std::string("SELECT c.\"version\", v.\"table_name\", v.\"row_id\", v.\"column_name\", "
                        "v.\"old_value\", v.\"new_value\" FROM ") +
-           quoteName(kChangeValueTable) + " v JOIN " + quoteName(kChangeTable) +
+           quotedName(kChangeValueTable) + " v JOIN " + quotedName(kChangeTable) +
            " c ON c.\"id\" = v.\"change_id\""
            " WHERE c.\"record\" = $1 AND c.\"record_id\" = $2 AND c.\"version\" >= $3"
            " ORDER BY c.\"version\", v.\"table_name\", v.\"row_id\" NULLS FIRST, v.\"column_name\"";
+}
+
+std::string PostgresDialect::quoteName(std::string_view name) const {
+    return quotedName(name);
+}
+
+std::string PostgresDialect::selectRows(const std::string& table,
+                                        const std::vector<std::string>& columns,
+                                        const std::vector<std::string>& orderBy) const {
+    return "SELECT " + nameList(columns) + " FROM " + quotedName(table) +
+           (orderBy.empty() ? std::string() : " ORDER BY " + nameList(orderBy));
+}
+
+std::string PostgresDialect::updateByKeys(const std::string& table,
+                                          const std::vector<std::string>& columns,
+                                          const std::vector<std::string>& keys) const {
+    std::string assignments;
+    for (std::size_t i = 0; i < columns.size(); ++i) {
+        assignments += (i == 0 ? "" : ", ") + quotedName(columns[i]) + " = " + parameter(i + 1);
+    }
+    return "UPDATE " + quotedName(table) + " SET " + assignments +
+           where(keysEqual(keys, columns.size() + 1));
+}
+
+std::string PostgresDialect::deleteByKeys(const std::string& table,
+                                          const std::vector<std::string>& keys) const {
+    return "DELETE FROM " + quotedName(table) + where(keysEqual(keys, 1));
+}
+
+std::string PostgresDialect::filled(const std::string& column) const {
+    return quotedName(column) + " IS NOT NULL";
+}
+
+std::string PostgresDialect::changedBy(const std::string& column,
+                                       const Conversion& conversion) const {
+    return "(" + filled(column) + " AND (" + conversion.changed + "))";
+}
+
+std::string PostgresDialect::dangling(const std::string& column, const std::string& table) const {
+    const std::string value = quotedName(column);
+    return "(" + value + " IS NOT NULL AND NOT EXISTS (SELECT 1 FROM " + quotedName(table) +
+           " WHERE \"id\" = " + value + "))";
+}
+
+std::string PostgresDialect::countRows(const std::string& table,
+                                       const std::string& condition) const {
+    return "SELECT count(*) FROM " + quotedName(table) + where(condition);
+}
+
+std::string PostgresDialect::deleteRows(const std::string& table,
+                                        const std::string& condition) const {
+    return "DELETE FROM " + quotedName(table) + where(condition);
+}
+
+std::string PostgresDialect::clearColumn(const std::string& table, const std::string& column,
+                                         const std::string& condition) const {
+    return "UPDATE " + quotedName(table) + " SET " + quotedName(column) + " = NULL" +
+           where(condition);
+}
+
+std::string PostgresDialect::copyColumn(const std::string& table, const std::string& from,
+                                        const std::string& to) const {
+    return "UPDATE " + quotedName(table) + " SET " + quotedName(to) + " = " + quotedName(from);
+}
+
+std::optional<Conversion> PostgresDialect::moveValue(const ColumnDefinition& source,
+                                                     const ColumnDefinition& target) const {
+    const std::optional<Conversion> converted =
+        source.type == target.type
+            ? std::optional<Conversion>(Conversion{quotedName(source.name), "FALSE"})
+            : conversion(source.name, source.type, target.type);
+    if (!converted) {
+        return std::nullopt;
+    }
+    std::string value = "(" + converted->value + ")";
+    if (target.reference) {
+        value = "CASE WHEN EXISTS (SELECT 1 FROM " + quotedName(target.reference->table) +
+                " WHERE \"id\" = " + value + ") THEN " + value + " END";
+    }
+    return Conversion{value, "(" + converted->changed + ") IS TRUE"};
+}
+
+std::string PostgresDialect::countMove(const MoveQuery& move) const {
+    const std::string written = writtenRows(move);
+    const std::string& value = move.value.value;
+    const std::string& changed = move.value.changed;
+    const auto sum = [](const std::string& condition) {
+        return "coalesce(sum(CASE WHEN " + condition + " THEN 1 ELSE 0 END), 0)";
+    };
+    return "SELECT " + sum(written + " AND NOT " + changed) + ", " +
+           sum(written + " AND " + changed) + ", " + sum(written + " AND " + filled(move.field)) +
+           ", " + sum(value + " IS NULL") + ", " + sum(value + " IS NOT NULL AND NOT " + written) +
+           " FROM " + quotedName(move.table) + where(filled(move.column));
+}
+
+std::string PostgresDialect::selectMove(const MoveQuery& move, bool tablePart) const {
+    return std::string("SELECT \"id\", ") + (tablePart ? "\"record_id\", " : "") +
+           move.value.value + " FROM " + quotedName(move.table) +
+           where(filled(move.column) + " AND " + writtenRows(move)) + " ORDER BY \"id\"";
 }
 
 std::optional<std::string> PostgresDialect::toText(const kernel::Value& value) const {

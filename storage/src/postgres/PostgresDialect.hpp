@@ -4,6 +4,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace platform::storage::postgres {
@@ -48,6 +49,26 @@ public:
                                const std::vector<std::string>& columns) const override;
     std::string selectChanges() const override;
     std::string selectChangeValues() const override;
+    std::string quoteName(std::string_view name) const override;
+    std::string selectRows(const std::string& table, const std::vector<std::string>& columns,
+                           const std::vector<std::string>& orderBy) const override;
+    std::string updateByKeys(const std::string& table, const std::vector<std::string>& columns,
+                             const std::vector<std::string>& keys) const override;
+    std::string deleteByKeys(const std::string& table,
+                             const std::vector<std::string>& keys) const override;
+    std::string filled(const std::string& column) const override;
+    std::string changedBy(const std::string& column, const Conversion& conversion) const override;
+    std::string dangling(const std::string& column, const std::string& table) const override;
+    std::string countRows(const std::string& table, const std::string& condition) const override;
+    std::string deleteRows(const std::string& table, const std::string& condition) const override;
+    std::string clearColumn(const std::string& table, const std::string& column,
+                            const std::string& condition) const override;
+    std::string copyColumn(const std::string& table, const std::string& from,
+                           const std::string& to) const override;
+    std::optional<Conversion> moveValue(const ColumnDefinition& source,
+                                        const ColumnDefinition& target) const override;
+    std::string countMove(const MoveQuery& move) const override;
+    std::string selectMove(const MoveQuery& move, bool tablePart) const override;
     std::optional<std::string> toText(const kernel::Value& value) const override;
     kernel::Value fromText(const std::optional<std::string>& text, ColumnKind kind) const override;
 };

@@ -6,6 +6,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace platform::storage {
@@ -23,6 +24,17 @@ struct Conversion {
     std::string value;
     // Условие SQL для непустого значения: оно изменится или станет пустым.
     std::string changed;
+};
+
+// Перенос значений колонки column в поле field той же таблицы.
+struct MoveQuery {
+    std::string table;
+    std::string column;
+    std::string field;
+    // Записать и туда, где в поле другое значение.
+    bool overwrite = false;
+    // От SqlDialect::moveValue.
+    Conversion value;
 };
 
 // Строит SQL для конкретной СУБД. Команды выполняются по порядку в одной транзакции.
@@ -94,6 +106,55 @@ public:
     // Изменённые значения тех же сохранений по возрастанию версии.
     // Колонки: version, table_name, row_id, column_name, old_value, new_value.
     virtual std::string selectChangeValues() const = 0;
+
+    // Имя таблицы или колонки в SQL. Имена приходят и из базы, поэтому подходит любое.
+    virtual std::string quoteName(std::string_view name) const = 0;
+
+    // Запросы к служебным таблицам. Значения передаются параметрами, в комментарии их порядок.
+    // Без параметров. Все строки, колонки columns, порядок по orderBy.
+    virtual std::string selectRows(const std::string& table,
+                                   const std::vector<std::string>& columns,
+                                   const std::vector<std::string>& orderBy) const = 0;
+    // Значения columns, затем keys. Меняет строки, где каждая из keys равна своему значению.
+    virtual std::string updateByKeys(const std::string& table,
+                                     const std::vector<std::string>& columns,
+                                     const std::vector<std::string>& keys) const = 0;
+    // Значения keys. Без keys удаляет все строки.
+    virtual std::string deleteByKeys(const std::string& table,
+                                     const std::vector<std::string>& keys) const = 0;
+
+    // Условия на строки таблицы. Условие строит только диалект, его текст лишь передаётся
+    // в запросы ниже.
+    // Значение колонки не пусто.
+    virtual std::string filled(const std::string& column) const = 0;
+    // Непустое значение колонки, которое conversion изменит или сделает пустым.
+    virtual std::string changedBy(const std::string& column,
+                                  const Conversion& conversion) const = 0;
+    // Непустая ссылка, для которой нет строки в table.
+    virtual std::string dangling(const std::string& column, const std::string& table) const = 0;
+
+    // Запросы к таблицам Record без параметров.
+    // Число строк, с пустым condition - всех. Одна колонка.
+    virtual std::string countRows(const std::string& table, const std::string& condition) const = 0;
+    virtual std::string deleteRows(const std::string& table,
+                                   const std::string& condition) const = 0;
+    // Делает колонку пустой в строках condition.
+    virtual std::string clearColumn(const std::string& table, const std::string& column,
+                                    const std::string& condition) const = 0;
+    // Значения колонки from - в колонку to во всех строках.
+    virtual std::string copyColumn(const std::string& table, const std::string& from,
+                                   const std::string& to) const = 0;
+
+    // Перенос колонки в поле (D-057). Значение source в типе target, у ссылки - только на
+    // существующие строки. Условие changed уже без NULL. nullopt - значения не переводятся.
+    virtual std::optional<Conversion> moveValue(const ColumnDefinition& source,
+                                                const ColumnDefinition& target) const = 0;
+    // Колонки: без изменений, изменятся, затрут другое значение, не переводятся, поле уже
+    // заполнено - всё о строках с непустой колонкой.
+    virtual std::string countMove(const MoveQuery& move) const = 0;
+    // Строки, в которые перенос запишет значение, по возрастанию id. Колонки: id, у табличной
+    // части record_id, значение в типе поля.
+    virtual std::string selectMove(const MoveQuery& move, bool tablePart) const = 0;
 
     // Значение параметра запроса. nullopt - NULL.
     virtual std::optional<std::string> toText(const kernel::Value& value) const = 0;

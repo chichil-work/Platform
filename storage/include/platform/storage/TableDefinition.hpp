@@ -57,32 +57,15 @@ struct ColumnDefinition {
     friend bool operator==(const ColumnDefinition&, const ColumnDefinition&) = default;
 };
 
-enum class TableKind {
-    // В columns перечислены все колонки.
-    Plain,
-    // Таблица Record или табличной части: в columns только поля модуля.
-    Record,
-    TablePart
-};
-
 struct TableDefinition {
     std::string name;
     std::vector<ColumnDefinition> columns = {};
-    TableKind kind = TableKind::Plain;
 
     friend bool operator==(const TableDefinition&, const TableDefinition&) = default;
 };
 
-// Таблица Record: только поля модуля. Служебные колонки добавляет withServiceColumns.
-TableDefinition recordTable(const std::string& record, const kernel::FieldSet& fields);
-// Таблица строк табличной части, тоже только поля.
-TableDefinition tablePartTable(const std::string& record, const std::string& part,
-                               const kernel::FieldSet& fields);
+// Колонка поля Record: тип, у ссылки - внешний ключ и индекс.
 ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
-
-// Та же таблица вида Plain: сначала служебные колонки, затем поля модуля.
-// Владельца табличной части берёт из имени: trade_receipt__lines принадлежит trade_receipt.
-TableDefinition withServiceColumns(const TableDefinition& table);
 
 // Журнал изменений (D-045): строка на каждое сохранение записи и строки изменённых значений.
 inline constexpr const char* kChangeTable = "platform_change";
