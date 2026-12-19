@@ -199,8 +199,8 @@ platform_server list-infobases</pre>
   <p>Пример вывода после обновления:</p>
   <pre class="out">demo: готова
     создана таблица trade_warehouse
-    колонка trade_receipt__lines.price переименована в purchase_price
     добавлена колонка trade_receipt.warehouse
+    колонка trade_receipt__lines.price переименована в purchase_price
     версия модуля trade: 1 → 2</pre>
   <p>Так выглядит переход модуля <code>trade</code> на версию 2 (подзадача 2.15): справочник складов, склад в поступлении, цена строки поступления называется <code>purchase_price</code>. В поступлениях, созданных раньше, склад пуст: его укажут при следующем изменении поступления, без склада изменение не сохранится.</p>
   <h3>Вернуться на прежнюю сборку</h3>
