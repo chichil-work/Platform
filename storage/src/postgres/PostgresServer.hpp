@@ -18,6 +18,7 @@ public:
                         const std::string& locale = {}) const override;
     std::uint64_t databaseSize(const std::string& name) const override;
     void dropDatabase(const std::string& name) const override;
+    void renameDatabase(const std::string& name, const std::string& newName) const override;
     std::unique_ptr<Connection> connect(const std::string& database) const override;
 
 private:

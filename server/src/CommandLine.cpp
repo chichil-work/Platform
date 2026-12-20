@@ -33,6 +33,10 @@ constexpr const char* kHelp =
     "  platform_server backup-infobase ИМЯ ФАЙЛ\n"
     "                                          сделать резервную копию базы, в том числе\n"
     "                                          работающей\n"
+    "  platform_server restore-infobase ИМЯ ФАЙЛ\n"
+    "                                          восстановить базу из копии; если база ИМЯ\n"
+    "                                          есть - показать, что будет заменено\n"
+    "      --allow-data-loss                   заменить данные базы копией\n"
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
     "      --allow-data-loss                   разрешить изменение значений, о котором\n"
     "                                          предупредил сервер\n"
@@ -197,6 +201,36 @@ int backupInfobase(const std::string& name, const std::string& file, InfobaseMan
            << "    таблиц: " << contents.tables.size() << ", строк: " << contents.rows << ", "
            << sizeText(contents.bytes) << '\n';
     return 0;
+}
+
+void printBackup(const BackupContents& contents, std::ostream& output) {
+    const BackupHeader& header = contents.header;
+    output << "    копия базы " << header.infobase << " от " << header.createdAt << ", сборка "
+           << header.platformVersion << ", таблиц: " << contents.tables.size()
+           << ", строк: " << contents.rows << '\n';
+}
+
+int restoreInfobase(const std::string& name, const std::string& file, DataLossPolicy policy,
+                    InfobaseManager& manager, std::ostream& output) {
+    const RestoreReport report = manager.restore(name, file, policy);
+    if (report.needsConfirmation) {
+        output << name << ": данные будут заменены копией из " << file << '\n';
+        printBackup(report.backup, output);
+        if (report.currentSize) {
+            output << "    сейчас в базе: " << sizeText(*report.currentSize) << '\n';
+        }
+        output << "  Текущие данные пропадут безвозвратно. Подтвердите:\n"
+               << "    platform_server restore-infobase " << name << ' ' << file << ' '
+               << kAllowDataLoss << '\n';
+        return 0;
+    }
+    output << "Информационная база " << name
+           << (report.replaces ? " заменена копией из " : " восстановлена из ") << file << '\n';
+    printBackup(report.backup, output);
+    printStatus(report.status, output);
+    const bool usable = report.status.state == InfobaseState::Ready ||
+                        report.status.state == InfobaseState::NeedsUpdate;
+    return usable ? 0 : 1;
 }
 
 int dropInfobase(const std::string& name, DataLossPolicy policy, InfobaseManager& manager,
@@ -403,6 +437,15 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         }
         if (command == "drop-infobase" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
             return dropInfobase(arguments[1], DataLossPolicy::Allow, manager, output);
+        }
+        if (command == "restore-infobase" && arguments.size() == 3) {
+            return restoreInfobase(arguments[1], arguments[2], DataLossPolicy::Ask, manager,
+                                   output);
+        }
+        if (command == "restore-infobase" && arguments.size() == 4 &&
+            arguments[3] == kAllowDataLoss) {
+            return restoreInfobase(arguments[1], arguments[2], DataLossPolicy::Allow, manager,
+                                   output);
         }
         if (command == "backup-infobase" && arguments.size() == 3) {
             return backupInfobase(arguments[1], arguments[2], manager, output);

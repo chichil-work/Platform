@@ -60,6 +60,8 @@ public:
     // Безвозвратно удаляет базу вместе с данными. Если к ней кто-то подключён, не удаляет:
     // DatabaseInUse со списком подключений.
     virtual void dropDatabase(const std::string& name) const = 0;
+    // К базе никто не должен быть подключён; имя newName должно быть свободно.
+    virtual void renameDatabase(const std::string& name, const std::string& newName) const = 0;
     virtual std::unique_ptr<Connection> connect(const std::string& database) const = 0;
 };
 

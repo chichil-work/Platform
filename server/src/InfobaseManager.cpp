@@ -3,6 +3,7 @@
 #include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/DatabaseServer.hpp>
@@ -13,6 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -172,6 +175,58 @@ const Infobase* findInfobase(const std::vector<Infobase>& infobases, const std::
     return nullptr;
 }
 
+void insertInfobase(storage::Transaction& transaction, const storage::SqlDialect& dialect,
+                    const Infobase& infobase) {
+    transaction.query(dialect.insertRow(kInfobaseTable, {"name", "engine", "database_name",
+                                                         "created_at", "locale"}),
+                      {infobase.name, engineName(infobase.engine), infobase.database,
+                       dialect.toText(kernel::DateTime::now()), infobase.locale});
+}
+
+// Копию, сделанную более новой версией модуля, эта сборка не поймёт (D-075). Модули, которых у
+// сборки нет, допустимы: их таблицы обработает update-infobase.
+void requireKnownModuleVersions(const BackupHeader& header, const storage::Target& target) {
+    for (const BackupModule& saved : header.modules) {
+        const auto found = std::find_if(
+            target.modules.begin(), target.modules.end(),
+            [&](const storage::ModuleUpdates& updates) { return updates.module == saved.name; });
+        if (found != target.modules.end() && saved.version > found->version) {
+            throw StorageError("Копия сделана более новой версией модуля " + saved.name +
+                               " (версия " + std::to_string(saved.version) + ", у сервера " +
+                               std::to_string(found->version) +
+                               "). Восстановите её сервером новее");
+        }
+    }
+}
+
+// Временная база для развёртывания копии: её имя не совпадёт ни с одной информационной базой.
+std::string restoreDatabaseName() {
+    std::string id = kernel::Uuid::generateV7().toString();
+    id.erase(std::remove(id.begin(), id.end(), '-'), id.end());
+    return std::string(kDatabasePrefix) + "restore_" + id;
+}
+
+// Таблицы из копии и все её строки в одной транзакции: либо база развёрнута целиком, либо пуста.
+void loadBackup(storage::Connection& connection, const std::filesystem::path& file,
+                const BackupContents& contents) {
+    std::vector<storage::TableDefinition> tables;
+    for (const BackupTable& table : contents.tables) {
+        tables.push_back(table.definition);
+    }
+    const storage::SqlDialect& dialect = connection.dialect();
+    const auto transaction = connection.begin();
+    for (const std::string& statement : dialect.createTables(tables)) {
+        transaction->execute(statement);
+    }
+    // Ссылки отложенные: таблицы заполняются в порядке файла, проверка - в конце.
+    readBackup(file, [&](const storage::TableDefinition& table,
+                         const std::vector<storage::ValueRow>& rows) {
+        storage::insertTableRows(*transaction, dialect, table, rows);
+    });
+    transaction->checkReferences();
+    transaction->commit();
+}
+
 Infobase newInfobase(const std::string& name, const std::string& locale) {
     Infobase infobase{name, storage::DatabaseEngine::PostgreSql, kDatabasePrefix + name, locale};
     if (!kernel::isValidName(name) || !kernel::isValidName(infobase.database)) {
@@ -229,11 +284,7 @@ void InfobaseManager::create(const std::string& name, const std::string& locale)
         if (status.state != InfobaseState::Ready) {
             throw StorageError(describeFailure(status));
         }
-        const storage::SqlDialect& dialect = catalog->dialect();
-        transaction->query(dialect.insertRow(kInfobaseTable, {"name", "engine", "database_name",
-                                                              "created_at", "locale"}),
-                           {infobase.name, engineName(infobase.engine), infobase.database,
-                            dialect.toText(kernel::DateTime::now()), infobase.locale});
+        insertInfobase(*transaction, catalog->dialect(), infobase);
         transaction->commit();
     } catch (const std::exception&) {
         server_->dropDatabase(infobase.database);
@@ -260,14 +311,7 @@ void InfobaseManager::drop(const std::string& name) {
         throw StorageError("Нет информационной базы \"" + name + "\"");
     }
     const bool exists = server_->databaseExists(infobase->database);
-    if (exists) {
-        // Подключение закрывается сразу после проверки: пока оно открыто, базу не удалить. Если
-        // базу откроют после проверки, DROP DATABASE откажет сам, и список не изменится.
-        const auto connection = server_->connect(infobase->database);
-        if (!connection->tryLockTables()) {
-            throw busyError(name);
-        }
-    }
+    requireUnlocked(*infobase);
     transaction->query(catalog->dialect().deleteByKeys(kInfobaseTable, {"name"}), {name});
     if (exists) {
         try {
@@ -319,6 +363,65 @@ BackupContents InfobaseManager::backup(const std::string& name, const std::files
             [&writer](const std::vector<storage::ValueRow>& rows) { writer.writeRows(rows); });
     }
     return writer.finish();
+}
+
+RestoreReport InfobaseManager::restore(const std::string& name, const std::filesystem::path& file,
+                                       DataLossPolicy policy) {
+    std::optional<Infobase> current;
+    {
+        const std::vector<Infobase> infobases = list();
+        if (const Infobase* found = findInfobase(infobases, name)) {
+            current = *found;
+        }
+    }
+    RestoreReport report;
+    report.backup = readBackup(file);
+    const BackupHeader& header = report.backup.header;
+    requireKnownModuleVersions(header,
+                               storage::targetOf(configuration_.schema, configuration_.modules));
+    report.replaces = current.has_value();
+    if (current && policy == DataLossPolicy::Ask) {
+        report.needsConfirmation = true;
+        report.currentSize = size(name);
+        return report;
+    }
+
+    Infobase target = current ? *current : newInfobase(name, header.locale);
+    target.locale = header.locale;
+    if (current) {
+        requireUnlocked(target);
+    } else if (server_->databaseExists(target.database)) {
+        throw StorageError("В СУБД уже есть база \"" + target.database +
+                           "\", которой нет в списке информационных баз. Удалите её или "
+                           "выберите другое имя");
+    }
+    // Замена: копия разворачивается рядом и подменяет прежнюю базу только целиком (D-075).
+    const std::string loaded = current ? restoreDatabaseName() : target.database;
+    server_->createDatabase(loaded, {}, header.locale);
+    bool previousDropped = false;
+    try {
+        {
+            const auto connection = server_->connect(loaded);
+            loadBackup(*connection, file, report.backup);
+        }
+        if (current) {
+            replaceWith(target, loaded, previousDropped);
+        } else {
+            addRestored(target);
+        }
+    } catch (const std::exception&) {
+        // Когда прежней базы уже нет, развёрнутая копия - единственные данные: её не трогать.
+        if (!previousDropped) {
+            try {
+                server_->dropDatabase(loaded);
+            } catch (const std::exception&) {
+                // Сообщить важнее о первой ошибке.
+            }
+        }
+        throw;
+    }
+    report.status = updateTables(target, DataLossPolicy::Ask, true).status;
+    return report;
 }
 
 InfobaseStatus InfobaseManager::update(const std::string& name, DataLossPolicy policy) {
@@ -467,6 +570,63 @@ std::unique_ptr<storage::Connection> InfobaseManager::openCatalog() {
     }
     transaction->commit();
     return catalog;
+}
+
+void InfobaseManager::requireUnlocked(const Infobase& infobase) {
+    if (!server_->databaseExists(infobase.database)) {
+        return;
+    }
+    // Подключение закрывается сразу после проверки: пока оно открыто, базу не удалить. Если базу
+    // откроют после проверки, DROP DATABASE откажет сам.
+    const auto connection = server_->connect(infobase.database);
+    if (!connection->tryLockTables()) {
+        throw busyError(infobase.name);
+    }
+}
+
+void InfobaseManager::replaceWith(Infobase& infobase, const std::string& loaded,
+                                  bool& previousDropped) {
+    const auto catalog = openCatalog();
+    const storage::SqlDialect& dialect = catalog->dialect();
+    const auto transaction = catalog->begin();
+    transaction->lockDatabase();
+    const std::vector<Infobase> infobases = readInfobases(*transaction, dialect);
+    const Infobase* listed = findInfobase(infobases, infobase.name);
+    if (listed == nullptr || listed->database != infobase.database) {
+        throw StorageError("Информационную базу \"" + infobase.name +
+                           "\" изменили во время восстановления. Повторите команду");
+    }
+    requireUnlocked(infobase);
+    transaction->query(dialect.updateByKeys(kInfobaseTable, {"locale"}, {"name"}),
+                       {infobase.locale, infobase.name});
+    if (server_->databaseExists(infobase.database)) {
+        try {
+            server_->dropDatabase(infobase.database);
+        } catch (const storage::DatabaseInUse& error) {
+            throw inUseError(infobase.name, error.sessions());
+        }
+        previousDropped = true;
+    }
+    try {
+        server_->renameDatabase(loaded, infobase.database);
+    } catch (const StorageError&) {
+        // Прежней базы уже нет: список указывает на копию под временным именем.
+        transaction->query(dialect.updateByKeys(kInfobaseTable, {"database_name"}, {"name"}),
+                           {loaded, infobase.name});
+        infobase.database = loaded;
+    }
+    transaction->commit();
+}
+
+void InfobaseManager::addRestored(const Infobase& infobase) {
+    const auto catalog = openCatalog();
+    const auto transaction = catalog->begin();
+    transaction->lockDatabase();
+    if (findInfobase(readInfobases(*transaction, catalog->dialect()), infobase.name) != nullptr) {
+        throw StorageError("Информационная база \"" + infobase.name + "\" уже есть");
+    }
+    insertInfobase(*transaction, catalog->dialect(), infobase);
+    transaction->commit();
 }
 
 InfobaseManager::Updated InfobaseManager::updateTables(const Infobase& infobase,

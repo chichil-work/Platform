@@ -154,6 +154,18 @@ void PostgresServer::dropDatabase(const std::string& name) const {
     }
 }
 
+void PostgresServer::renameDatabase(const std::string& name, const std::string& newName) const {
+    requireValidName(name);
+    requireValidName(newName);
+    PostgresConnection connection(connectionString(kMaintenanceDatabase));
+    detail::translateErrors("Не удалось переименовать базу \"" + name + "\"", [&] {
+        pqxx::nontransaction command(connection.native());
+        command.exec("ALTER DATABASE " + command.quote_name(name) + " RENAME TO " +
+                     command.quote_name(newName));
+        command.commit();
+    });
+}
+
 std::unique_ptr<Connection> PostgresServer::connect(const std::string& database) const {
     requireValidName(database);
     return std::make_unique<PostgresConnection>(connectionString(database));

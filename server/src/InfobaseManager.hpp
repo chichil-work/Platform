@@ -88,6 +88,20 @@ storage::Target catalogTarget();
 // Менять ли значения, если этого требует смена типа или новая ссылка (D-052).
 enum class DataLossPolicy { Ask, Allow };
 
+// Что сделала или сделает команда restore-infobase.
+struct RestoreReport {
+    // Паспорт и содержимое копии. Файл проверен целиком.
+    BackupContents backup;
+    // База с таким именем уже есть: её данные заменяются копией.
+    bool replaces = false;
+    // Замена ждёт подтверждения, база не изменена.
+    bool needsConfirmation = false;
+    // Только при needsConfirmation: размер текущей базы, nullopt - самой базы в СУБД нет.
+    std::optional<std::uint64_t> currentSize;
+    // После восстановления: готова ли база или ей нужно обновление (D-072). Таблицы не меняются.
+    InfobaseStatus status = {};
+};
+
 // Информационная база, которую открыл работающий сервер (D-061): всё, что относится к ней одной.
 // Пока объект жив, таблицы базы заблокированы, и команды, которые их меняют, отказывают (D-062).
 class OpenInfobase {
@@ -141,6 +155,12 @@ public:
     // базе и на базе, которой нужно обновление. Таблицы не меняет, блокировок не берёт.
     // BackupError, если файл уже есть или его не записать; StorageError - ошибка базы.
     BackupContents backup(const std::string& name, const std::filesystem::path& file);
+    // Восстанавливает базу из копии (D-075). Файл проверяется целиком до любых изменений; копию
+    // более новой версии модуля не принимает. Нет такой базы - создаёт её. Есть - с Ask только
+    // сообщает, что будет заменено; с Allow заменяет, если базу не держит работающий сервер. Копия
+    // разворачивается во временную базу СУБД и подменяет прежнюю: при любой ошибке прежняя цела.
+    RestoreReport restore(const std::string& name, const std::filesystem::path& file,
+                          DataLossPolicy policy);
 
     // Реорганизует таблицы. Ошибка самой реорганизации - это состояние Failed, а не исключение.
     InfobaseStatus update(const std::string& name, DataLossPolicy policy);
@@ -182,6 +202,13 @@ private:
     // StorageError, если такой базы нет.
     Infobase existing(const std::string& name);
     std::unique_ptr<storage::Connection> openCatalog();
+    // StorageError, если таблицы базы держит работающий сервер или другая команда.
+    void requireUnlocked(const Infobase& infobase);
+    // Удаляет прежнюю базу и даёт её имя в СУБД развёрнутой копии loaded, меняет язык в списке.
+    // Если переименовать не удалось, список указывает на loaded.
+    void replaceWith(Infobase& infobase, const std::string& loaded, bool& previousDropped);
+    // Добавляет в список новую базу, уже развёрнутую из копии.
+    void addRestored(const Infobase& infobase);
     // opening - для openAll: взять блокировку таблиц до закрытия подключения и ничего не менять.
     Updated updateTables(const Infobase& infobase, DataLossPolicy policy, bool opening);
 

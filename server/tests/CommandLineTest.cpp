@@ -83,6 +83,8 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"drop-infobase", "a", "--force"},
         {"backup-infobase", "a"},
         {"backup-infobase", "a", "f", "--force"},
+        {"restore-infobase", "a"},
+        {"restore-infobase", "a", "f", "--force"},
         {"update-infobase", "--all", "a"},
         {"draft-migration"},
     };
@@ -238,6 +240,62 @@ TEST_F(InfobaseTest, BackupInfobaseWritesCheckedFile) {
     flipped[flipped.size() / 2] = static_cast<char>(flipped[flipped.size() / 2] ^ 0x55);
     damaged(flipped);
     damaged("не копия");
+    fs::remove_all(directory);
+}
+
+// Восстановление под новым именем и с заменой: замена ждёт подтверждения, не трогает открытую базу
+// и при повреждённой копии оставляет прежние данные.
+TEST_F(InfobaseTest, RestoreInfobaseCreatesAndReplaces) {
+    namespace fs = std::filesystem;
+    manager(firstVersion()).create(name_);
+    addBolt(name_);
+    const fs::path directory = fs::temp_directory_path() / name_;
+    fs::create_directories(directory);
+    const fs::path file = directory / "copy.backup";
+    manager(firstVersion()).backup(name_, file);
+    const auto title = [this](const std::string& infobase) {
+        return query(infobase, "SELECT title FROM trade_product");
+    };
+
+    const std::string restored = name_ + "_copy";
+    const Result created =
+        run({"restore-infobase", restored, file.string()}, manager(firstVersion()));
+    EXPECT_EQ(created.code, 0) << created.errors;
+    EXPECT_TRUE(contains(created.output, "восстановлена из")) << created.output;
+    EXPECT_TRUE(contains(created.output, restored + ": готова")) << created.output;
+    EXPECT_EQ(title(restored), "Болт");
+    EXPECT_EQ(manager().list().size(), 2U);
+
+    execute(name_, "UPDATE trade_product SET title = 'Винт'");
+    const std::vector<std::string> replace = {"restore-infobase", name_, file.string(),
+                                              "--allow-data-loss"};
+    const Result asked = run({"restore-infobase", name_, file.string()}, manager(firstVersion()));
+    EXPECT_EQ(asked.code, 0);
+    EXPECT_TRUE(contains(asked.output, "будут заменены")) << asked.output;
+    EXPECT_TRUE(contains(asked.output, "--allow-data-loss")) << asked.output;
+    {
+        const OpenedInfobases opened = manager(firstVersion()).openAll(1);
+        const Result busy = run(replace, manager(firstVersion()));
+        EXPECT_EQ(busy.code, 1);
+        EXPECT_TRUE(contains(busy.errors, "занята работающим сервером")) << busy.errors;
+    }
+    const fs::path damaged = directory / "damaged.backup";
+    fs::copy_file(file, damaged);
+    fs::resize_file(damaged, fs::file_size(file) - 10);
+    EXPECT_EQ(run({"restore-infobase", name_, damaged.string(), "--allow-data-loss"},
+                  manager(firstVersion()))
+                  .code,
+              1);
+    EXPECT_EQ(title(name_), "Винт");
+
+    const Result replaced = run(replace, manager(firstVersion()));
+    EXPECT_EQ(replaced.code, 0) << replaced.errors;
+    EXPECT_TRUE(contains(replaced.output, "заменена копией")) << replaced.output;
+    EXPECT_EQ(title(name_), "Болт");
+    EXPECT_EQ(manager().list().size(), 2U);
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM pg_database WHERE datname LIKE "
+                           "'infobase\\_restore\\_%'"),
+              "0");
     fs::remove_all(directory);
 }
 
