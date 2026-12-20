@@ -19,6 +19,7 @@ public:
     std::string serverVersion() override;
     const SqlDialect& dialect() const noexcept override;
     std::unique_ptr<Transaction> begin() override;
+    bool tryLockTables() override;
     void execute(const std::vector<std::string>& statements) override;
 
     pqxx::connection& native() noexcept;

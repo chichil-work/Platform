@@ -18,18 +18,24 @@ using platform::storage::StorageError;
 
 TEST_F(InfobaseTest, CreatesSeveralInfobasesWithTables) {
     const std::string second = name_ + "b";
-    manager(firstVersion()).create(second);
+    manager(firstVersion()).create(second, "en-US");
     manager(firstVersion()).create(name_);
 
     const std::vector<Infobase> infobases = manager().list();
     ASSERT_EQ(infobases.size(), 2U);
     EXPECT_EQ(infobases[0].name, name_);
+    EXPECT_EQ(infobases[0].locale, "ru-RU");
     EXPECT_EQ(infobases[1].name, second);
+    EXPECT_EQ(infobases[1].locale, "en-US");
+    // Правила сортировки ICU, а не те, с которыми установлен PostgreSQL (D-069).
+    EXPECT_EQ(query(name_, "SELECT datlocprovider FROM pg_database "
+                           "WHERE datname = current_database()"),
+              "i");
     EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_product"), "0");
     EXPECT_EQ(query(second, "SELECT count(*) FROM trade_product"), "0");
 }
 
-// Неверное имя, повторное, неизвестное и занятое чужой базой СУБД.
+// Неверное имя, повторное, неизвестное, занятое чужой базой СУБД и неизвестный язык.
 TEST_F(InfobaseTest, RejectsWrongNamesAndForeignDatabase) {
     auto infobases = manager();
     EXPECT_THROW(infobases.update(name_, DataLossPolicy::Ask), StorageError);
@@ -40,6 +46,10 @@ TEST_F(InfobaseTest, RejectsWrongNamesAndForeignDatabase) {
           std::string("a'b"), std::string("a__b"), std::string(55, 'a')}) {
         EXPECT_THROW(infobases.create(name), StorageError) << name;
     }
+    for (const std::string& locale : {std::string("xx-nonsense"), std::string("ru'RU")}) {
+        EXPECT_THROW(infobases.create(name_ + "c", locale), StorageError) << locale;
+    }
+    EXPECT_FALSE(server()->databaseExists("infobase_" + name_ + "c"));
     EXPECT_EQ(infobases.list().size(), 1U);
 
     const std::string foreign = name_ + "b";

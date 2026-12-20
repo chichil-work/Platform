@@ -2,6 +2,8 @@
 add_library(platform_server_core STATIC
     src/CommandLine.cpp
     src/CommandLine.hpp
+    src/ConnectionPool.cpp
+    src/ConnectionPool.hpp
     src/InfobaseManager.cpp
     src/InfobaseManager.hpp
     src/InstalledModules.cpp
@@ -9,12 +11,16 @@ add_library(platform_server_core STATIC
     src/ModuleEntries.hpp
     src/PlatformUpdates.cpp
     src/PlatformUpdates.hpp
+    src/Settings.cpp
+    src/Settings.hpp
 )
 add_library(platform::server_core ALIAS platform_server_core)
 
 target_include_directories(platform_server_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+# Пул подключений берут из разных потоков, main ждёт сигнала через pthread_sigmask.
+find_package(Threads REQUIRED)
 target_link_libraries(platform_server_core
-    PUBLIC platform::kernel platform::storage
+    PUBLIC platform::kernel platform::storage Threads::Threads
 )
 # Все модули, которые добавил platform_add_module (D-058).
 platform_link_modules(platform_server_core)

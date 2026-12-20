@@ -1,5 +1,7 @@
 #include "CommandLine.hpp"
 
+#include <platform/kernel/Version.hpp>
+
 #include <cstddef>
 #include <exception>
 #include <optional>
@@ -13,15 +15,22 @@ namespace {
 
 constexpr const char* kAllowDataLoss = "--allow-data-loss";
 constexpr const char* kOverwrite = "--overwrite";
+constexpr const char* kLocale = "--locale";
+constexpr const char* kAll = "--all";
 
 constexpr const char* kHelp =
-    "Использование:\n"
-    "  platform_server                         запустить сервер\n"
+    "Использование: platform_server [--config ФАЙЛ] [КОМАНДА]\n"
+    "  --config ФАЙЛ   файл настроек, по умолчанию /etc/platform/server.conf\n"
+    "\n"
+    "  platform_server run                     запустить сервер: открыть базы, которым не нужно\n"
+    "                                          обновление, и работать до Ctrl+C или SIGTERM\n"
     "  platform_server create-infobase ИМЯ     создать информационную базу\n"
+    "      --locale ЯЗЫК                       язык сортировки, по умолчанию ru-RU\n"
     "  platform_server list-infobases          показать информационные базы\n"
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
     "      --allow-data-loss                   разрешить изменение значений, о котором\n"
     "                                          предупредил сервер\n"
+    "  platform_server update-infobase --all   реорганизовать все базы\n"
     "  platform_server purge-deleted ИМЯ       показать удалённые колонки и таблицы\n"
     "      --allow-data-loss                   удалить их окончательно\n"
     "  platform_server deleted-columns ИМЯ     показать удалённые колонки и поля для переноса\n"
@@ -92,29 +101,84 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
         output << name << ": закрыта, реорганизация не удалась, база не изменена\n"
                << "    " << status.error << '\n';
         return;
+    case InfobaseState::Busy:
+        output << name << ": занята работающим сервером (platform_server run), база не изменена\n";
+        return;
+    case InfobaseState::NeedsUpdate:
+        output << name << ": закрыта, нужно обновление\n";
+        for (const std::string& action : status.report.actions) {
+            output << "    " << action << '\n';
+        }
+        if (!status.report.losses.empty()) {
+            output << "  Изменятся значения:\n";
+            printLosses(status, output);
+        }
+        output << "  Сделайте резервную копию и обновите: platform_server update-infobase " << name
+               << '\n';
+        return;
     }
 }
 
-int startServer(InfobaseManager& manager, std::ostream& output) {
+int updateAll(InfobaseManager& manager, std::ostream& output) {
     const std::vector<InfobaseStatus> statuses = manager.updateAll();
     if (statuses.empty()) {
         output << "Информационных баз нет. Создать: platform_server create-infobase ИМЯ\n";
     }
+    bool ready = true;
     for (const InfobaseStatus& status : statuses) {
         printStatus(status, output);
+        ready = ready && status.state == InfobaseState::Ready;
     }
+    return ready ? 0 : 1;
+}
+
+int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::ostream& output,
+              std::ostream& errors) {
+    const Settings& settings = environment.settings;
+    output << "Platform server " << kernel::version() << '\n'
+           << "Настройки: "
+           << (settings.loaded ? settings.path
+                               : "файла " + settings.path + " нет, значения по умолчанию")
+           << '\n';
+    // Объявлена раньше баз: отпускается после них.
+    const std::unique_ptr<storage::Connection> serverLock = manager.lockServer();
+    if (!serverLock) {
+        errors << "Сервер уже запущен: список информационных баз держит другой процесс "
+                  "platform_server run\n";
+        return 1;
+    }
+    OpenedInfobases opened = manager.openAll(settings.poolSize);
+    if (opened.statuses.empty()) {
+        output << "Информационных баз нет. Создать: platform_server create-infobase ИМЯ\n";
+    }
+    bool needsUpdate = false;
+    for (const InfobaseStatus& status : opened.statuses) {
+        printStatus(status, output);
+        needsUpdate = needsUpdate || status.state == InfobaseState::NeedsUpdate;
+    }
+    if (needsUpdate) {
+        output << "Обновить все закрытые базы: platform_server update-infobase " << kAll << '\n';
+    }
+    output << "Сервер работает, открыто баз: " << opened.infobases.size()
+           << ". Остановить: Ctrl+C или SIGTERM" << std::endl;
+    environment.waitForStop();
+    opened.infobases.clear();
+    output << "Сервер остановлен\n";
     return 0;
 }
 
-int createInfobase(const std::string& name, InfobaseManager& manager, std::ostream& output) {
-    manager.create(name);
-    output << "Информационная база " << name << " создана\n";
+int createInfobase(const std::string& name, const std::string& locale, InfobaseManager& manager,
+                   std::ostream& output) {
+    manager.create(name, locale);
+    output << "Информационная база " << name << " создана, язык " << locale << '\n';
     return 0;
 }
 
 int listInfobases(InfobaseManager& manager, std::ostream& output) {
     for (const Infobase& infobase : manager.list()) {
-        output << infobase.name << '\n';
+        output << infobase.name << " ("
+               << (infobase.locale.empty() ? std::string("язык не задан") : infobase.locale)
+               << ")\n";
     }
     return 0;
 }
@@ -276,21 +340,27 @@ int addDemoData(const std::string& name, InfobaseManager& manager, std::ostream&
 } // namespace
 
 int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manager,
-               std::ostream& output, std::ostream& errors) {
+               std::ostream& output, std::ostream& errors, const RunEnvironment& environment) {
     try {
-        if (arguments.empty()) {
-            return startServer(manager, output);
-        }
-        const std::string& command = arguments[0];
-        if (command == "help" && arguments.size() == 1) {
+        const std::string& command = arguments.empty() ? std::string() : arguments[0];
+        if (arguments.empty() || (command == "help" && arguments.size() == 1)) {
             output << kHelp;
             return 0;
         }
         if (command == "list-infobases" && arguments.size() == 1) {
             return listInfobases(manager, output);
         }
+        if (command == "run" && arguments.size() == 1) {
+            return runServer(manager, environment, output, errors);
+        }
+        if (command == "update-infobase" && arguments.size() == 2 && arguments[1] == kAll) {
+            return updateAll(manager, output);
+        }
         if (command == "create-infobase" && arguments.size() == 2) {
-            return createInfobase(arguments[1], manager, output);
+            return createInfobase(arguments[1], kDefaultLocale, manager, output);
+        }
+        if (command == "create-infobase" && arguments.size() == 4 && arguments[2] == kLocale) {
+            return createInfobase(arguments[1], arguments[3], manager, output);
         }
         if (command == "update-infobase" && arguments.size() == 2) {
             return updateInfobase(arguments[1], DataLossPolicy::Ask, manager, output);

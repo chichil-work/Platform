@@ -32,13 +32,13 @@ cmake --build --preset debug
 sudo -u postgres createuser --createdb "$USER"
 ```
 
-Базы сервер создаёт сам. Если PostgreSQL на другой машине, адрес задаёт переменная `PLATFORM_POSTGRES`, например `host=db.local user=platform`. Пароль лучше хранить в `~/.pgpass`.
+Базы сервер создаёт сам. Если PostgreSQL на другой машине, адрес задаёт строка `postgres = host=db.local user=platform` в файле настроек `/etc/platform/server.conf` (другой файл — `--config ФАЙЛ` перед командой). Пароль храните в `~/.pgpass`, в файл настроек он не пишется.
 
 ## Запуск
 
 ```bash
 ./build/debug/bin/platform_server create-infobase demo   # один раз
-./build/debug/bin/platform_server
+./build/debug/bin/platform_server run        # до Ctrl+C
 ./build/debug/bin/platform_client
 ```
 

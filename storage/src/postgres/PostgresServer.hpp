@@ -13,8 +13,8 @@ public:
 
     std::string version() const override;
     bool databaseExists(const std::string& name) const override;
-    void createDatabase(const std::string& name,
-                        const std::string& templateDatabase = {}) const override;
+    void createDatabase(const std::string& name, const std::string& templateDatabase = {},
+                        const std::string& locale = {}) const override;
     void dropDatabase(const std::string& name) const override;
     std::unique_ptr<Connection> connect(const std::string& database) const override;
 

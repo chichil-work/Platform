@@ -3,6 +3,8 @@
 #include "../TranslateErrors.hpp"
 #include "PostgresTransaction.hpp"
 
+#include <string>
+
 namespace platform::storage::postgres {
 
 PostgresConnection::PostgresConnection(const std::string& connectionString)
@@ -28,6 +30,14 @@ const SqlDialect& PostgresConnection::dialect() const noexcept {
 std::unique_ptr<Transaction> PostgresConnection::begin() {
     return detail::translateErrors("Не удалось начать транзакцию", [this] {
         return std::make_unique<PostgresTransaction>(connection_);
+    });
+}
+
+bool PostgresConnection::tryLockTables() {
+    return detail::translateErrors("Не удалось заблокировать таблицы базы", [this] {
+        pqxx::nontransaction query(connection_);
+        const std::string key = std::to_string(kTablesLockKey);
+        return query.query_value<bool>("SELECT pg_try_advisory_lock(" + key + ")");
     });
 }
 

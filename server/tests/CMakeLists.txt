@@ -2,8 +2,10 @@ platform_add_test(
     NAME platform_server_tests
     SOURCES
         CommandLineTest.cpp
+        ConnectionPoolTest.cpp
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
+        SettingsTest.cpp
         TradeUpgradeTest.cpp
     LIBS
         platform::server_core

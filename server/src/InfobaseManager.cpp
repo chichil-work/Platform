@@ -39,6 +39,15 @@ storage::DatabaseEngine parseEngine(const std::string& name) {
     throw StorageError("Неизвестная СУБД: " + name);
 }
 
+// Транзакция, которая меняет базу, сначала берёт блокировку таблиц (D-062).
+void requireTablesLock(storage::Transaction& transaction, const std::string& name) {
+    if (!transaction.tryLockTables()) {
+        throw StorageError("Информационная база \"" + name +
+                           "\" занята работающим сервером (platform_server run). Остановите его "
+                           "и повторите команду");
+    }
+}
+
 storage::ColumnDefinition requiredString(std::string name, std::size_t maxLength) {
     storage::ColumnDefinition column{std::move(name),
                                      {storage::ColumnKind::String, 0, 0, maxLength}};
@@ -50,6 +59,7 @@ storage::ColumnDefinition requiredString(std::string name, std::size_t maxLength
 
 storage::Target catalogTarget() {
     constexpr std::size_t kEngineLength = 20;
+    constexpr std::size_t kLocaleLength = 35;
 
     storage::ColumnDefinition name = requiredString("name", kernel::kMaxNameLength);
     name.primaryKey = true;
@@ -62,6 +72,8 @@ storage::Target catalogTarget() {
             requiredString("engine", kEngineLength),
             requiredString("database_name", kernel::kMaxNameLength),
             createdAt,
+            // Пусто у баз, созданных раньше подзадачи 3.1.
+            {"locale", {storage::ColumnKind::String, 0, 0, kLocaleLength}},
         }};
     return {{infobases}, {}, std::vector<storage::ModuleUpdates>{{"catalog", 1, {}}}};
 }
@@ -71,9 +83,10 @@ namespace {
 std::vector<Infobase> readInfobases(storage::Transaction& transaction,
                                     const storage::SqlDialect& dialect) {
     std::vector<Infobase> infobases;
-    for (const storage::Transaction::Row& row : transaction.query(
-             dialect.selectRows(kInfobaseTable, {"name", "engine", "database_name"}, {"name"}))) {
-        infobases.push_back({row.at(0).value(), parseEngine(row.at(1).value()), row.at(2).value()});
+    for (const storage::Transaction::Row& row : transaction.query(dialect.selectRows(
+             kInfobaseTable, {"name", "engine", "database_name", "locale"}, {"name"}))) {
+        infobases.push_back({row.at(0).value(), parseEngine(row.at(1).value()), row.at(2).value(),
+                             row.at(3).value_or("")});
     }
     return infobases;
 }
@@ -88,8 +101,8 @@ const Infobase* findInfobase(const std::vector<Infobase>& infobases, const std::
     return nullptr;
 }
 
-Infobase newInfobase(const std::string& name) {
-    Infobase infobase{name, storage::DatabaseEngine::PostgreSql, kDatabasePrefix + name};
+Infobase newInfobase(const std::string& name, const std::string& locale) {
+    Infobase infobase{name, storage::DatabaseEngine::PostgreSql, kDatabasePrefix + name, locale};
     if (!kernel::isValidName(name) || !kernel::isValidName(infobase.database)) {
         throw StorageError("Неверное имя информационной базы \"" + name +
                            "\": нужны строчные латинские буквы, цифры и одиночные "
@@ -122,8 +135,8 @@ std::vector<Infobase> InfobaseManager::list() {
     return readInfobases(*catalog->begin(), catalog->dialect());
 }
 
-void InfobaseManager::create(const std::string& name) {
-    const Infobase infobase = newInfobase(name);
+void InfobaseManager::create(const std::string& name, const std::string& locale) {
+    const Infobase infobase = newInfobase(name, locale);
 
     const auto catalog = openCatalog();
     const auto transaction = catalog->begin();
@@ -138,18 +151,18 @@ void InfobaseManager::create(const std::string& name) {
                            "выберите другое имя");
     }
 
-    server_->createDatabase(infobase.database);
+    server_->createDatabase(infobase.database, {}, infobase.locale);
     try {
         // В новой базе данных администратора ещё нет, терять нечего.
-        const InfobaseStatus status = updateTables(infobase, DataLossPolicy::Allow);
+        const InfobaseStatus status = updateTables(infobase, DataLossPolicy::Allow, false).status;
         if (status.state != InfobaseState::Ready) {
             throw StorageError(describeFailure(status));
         }
         const storage::SqlDialect& dialect = catalog->dialect();
-        transaction->query(
-            dialect.insertRow(kInfobaseTable, {"name", "engine", "database_name", "created_at"}),
-            {infobase.name, engineName(infobase.engine), infobase.database,
-             dialect.toText(kernel::DateTime::now())});
+        transaction->query(dialect.insertRow(kInfobaseTable, {"name", "engine", "database_name",
+                                                              "created_at", "locale"}),
+                           {infobase.name, engineName(infobase.engine), infobase.database,
+                            dialect.toText(kernel::DateTime::now()), infobase.locale});
         transaction->commit();
     } catch (const std::exception&) {
         server_->dropDatabase(infobase.database);
@@ -158,15 +171,41 @@ void InfobaseManager::create(const std::string& name) {
 }
 
 InfobaseStatus InfobaseManager::update(const std::string& name, DataLossPolicy policy) {
-    return updateTables(existing(name), policy);
+    return updateTables(existing(name), policy, false).status;
 }
 
 std::vector<InfobaseStatus> InfobaseManager::updateAll() {
     std::vector<InfobaseStatus> statuses;
     for (const Infobase& infobase : list()) {
-        statuses.push_back(updateTables(infobase, DataLossPolicy::Ask));
+        statuses.push_back(updateTables(infobase, DataLossPolicy::Ask, false).status);
     }
     return statuses;
+}
+
+OpenedInfobases InfobaseManager::openAll(std::size_t poolSize) {
+    OpenedInfobases opened;
+    for (const Infobase& infobase : list()) {
+        Updated updated = updateTables(infobase, DataLossPolicy::Ask, true);
+        // Ready здесь значит: реорганизация ничего бы не сделала.
+        if (updated.status.state == InfobaseState::Ready) {
+            auto connect = [server = server_, database = infobase.database] {
+                return server->connect(database);
+            };
+            opened.infobases.push_back(std::make_unique<OpenInfobase>(
+                infobase, std::move(updated.connection), std::move(connect), poolSize));
+        }
+        opened.statuses.push_back(std::move(updated.status));
+    }
+    return opened;
+}
+
+std::unique_ptr<storage::Connection> InfobaseManager::lockServer() {
+    // Блокировка таблиц в служебной базе: её не берёт больше никто.
+    std::unique_ptr<storage::Connection> catalog = openCatalog();
+    if (!catalog->tryLockTables()) {
+        return nullptr;
+    }
+    return catalog;
 }
 
 std::vector<storage::DeletedObject> InfobaseManager::deleted(const std::string& name) {
@@ -177,6 +216,7 @@ std::vector<storage::DeletedObject> InfobaseManager::deleted(const std::string& 
 std::vector<storage::DeletedObject> InfobaseManager::purgeDeleted(const std::string& name) {
     const auto connection = server_->connect(existing(name).database);
     const auto transaction = connection->begin();
+    requireTablesLock(*transaction, name);
     std::vector<storage::DeletedObject> purged =
         storage::purgeDeleted(*transaction, connection->dialect());
     transaction->commit();
@@ -197,6 +237,7 @@ storage::MoveCounts InfobaseManager::moveColumn(const std::string& name,
     if (policy == DataLossPolicy::Ask) {
         return storage::planMove(*transaction, connection->dialect(), configuration_.schema, move);
     }
+    requireTablesLock(*transaction, name);
     // Чтобы два администратора не переносили одновременно.
     transaction->lockDatabase();
     const storage::MoveCounts counts = storage::moveColumn(
@@ -214,6 +255,7 @@ DemoDataReport InfobaseManager::addDemoData(const std::string& name) {
     }
     const auto connection = server_->connect(existing(name).database);
     const auto transaction = connection->begin();
+    requireTablesLock(*transaction, name);
     // Чтобы два администратора не добавили демо-данные одновременно.
     transaction->lockDatabase();
     storage::RecordStorage records(*transaction, connection->dialect(), configuration_.schema);
@@ -276,25 +318,42 @@ std::unique_ptr<storage::Connection> InfobaseManager::openCatalog() {
     return catalog;
 }
 
-InfobaseStatus InfobaseManager::updateTables(const Infobase& infobase, DataLossPolicy policy) {
-    InfobaseStatus status{infobase};
+InfobaseManager::Updated InfobaseManager::updateTables(const Infobase& infobase,
+                                                       DataLossPolicy policy, bool opening) {
+    Updated updated{InfobaseStatus{infobase}, nullptr};
+    InfobaseStatus& status = updated.status;
     try {
-        const auto connection = server_->connect(infobase.database);
-        const auto transaction = connection->begin();
+        updated.connection = server_->connect(infobase.database);
+        storage::Connection& connection = *updated.connection;
+        if (opening && !connection.tryLockTables()) {
+            status.state = InfobaseState::Busy;
+            return updated;
+        }
+        const auto transaction = connection.begin();
+        // Под блокировкой этого же подключения берётся без ожидания.
+        if (!transaction->tryLockTables()) {
+            status.state = InfobaseState::Busy;
+            return updated;
+        }
         status.report =
-            storage::reorganize(*transaction, connection->dialect(),
+            storage::reorganize(*transaction, connection.dialect(),
                                 storage::targetOf(configuration_.schema, configuration_.modules));
         for (const storage::TableDifference& difference : status.report.differences) {
             status.differences.push_back(storage::describeDifference(difference));
         }
         if (!status.differences.empty()) {
             status.state = InfobaseState::TablesDiffer;
-            return status;
+            return updated;
+        }
+        if (opening && (!status.report.actions.empty() || !status.report.losses.empty())) {
+            // Транзакция не зафиксирована: все изменения откатятся.
+            status.state = InfobaseState::NeedsUpdate;
+            return updated;
         }
         if (!status.report.losses.empty() && policy == DataLossPolicy::Ask) {
             // Транзакция не зафиксирована: все изменения откатятся.
             status.state = InfobaseState::NeedsConfirmation;
-            return status;
+            return updated;
         }
         transaction->commit();
         status.state = InfobaseState::Ready;
@@ -303,7 +362,7 @@ InfobaseStatus InfobaseManager::updateTables(const Infobase& infobase, DataLossP
         status.report = {};
         status.error = error.what();
     }
-    return status;
+    return updated;
 }
 
 } // namespace platform::server

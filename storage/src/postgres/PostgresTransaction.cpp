@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <utility>
 
 namespace platform::storage::postgres {
@@ -158,6 +159,11 @@ void PostgresTransaction::lockDatabase() {
     // Число произвольное, но одно и то же у всех серверов платформы. Блокировка действует в
     // пределах одной базы.
     execute("SELECT pg_advisory_xact_lock(7305812946)");
+}
+
+bool PostgresTransaction::tryLockTables() {
+    const std::string key = std::to_string(kTablesLockKey);
+    return query("SELECT pg_try_advisory_xact_lock(" + key + ")").at(0).at(0) == "t";
 }
 
 void PostgresTransaction::checkReferences() {

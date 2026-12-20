@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ConnectionPool.hpp"
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/ColumnMove.hpp>
 #include <platform/storage/DatabaseServer.hpp>
@@ -10,6 +11,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace platform::server {
@@ -30,7 +32,13 @@ struct Infobase {
     storage::DatabaseEngine engine = storage::DatabaseEngine::PostgreSql;
     // Имя базы в СУБД.
     std::string database;
+    // Язык сортировки ICU (D-069). Пусто - база создана раньше подзадачи 3.1 и сортирует по
+    // правилам СУБД.
+    std::string locale = {};
 };
+
+// Язык новой базы, если он не задан.
+constexpr const char* kDefaultLocale = "ru-RU";
 
 enum class InfobaseState {
     // Таблицы в порядке, с базой можно работать.
@@ -41,7 +49,13 @@ enum class InfobaseState {
     // База не изменена.
     TablesDiffer,
     // Реорганизация не удалась. База не изменена.
-    Failed
+    Failed,
+    // Таблицы заблокированы работающим сервером или командой администратора (D-062). База не
+    // изменена.
+    Busy,
+    // Только при открытии сервером: таблицы не совпадают с кодом, их меняет администратор
+    // командой update-infobase (D-072). В отчёте - что она сделает. База не изменена.
+    NeedsUpdate
 };
 
 struct InfobaseStatus {
@@ -70,6 +84,33 @@ storage::Target catalogTarget();
 // Менять ли значения, если этого требует смена типа или новая ссылка (D-052).
 enum class DataLossPolicy { Ask, Allow };
 
+// Информационная база, которую открыл работающий сервер (D-061): всё, что относится к ней одной.
+// Пока объект жив, таблицы базы заблокированы, и команды, которые их меняют, отказывают (D-062).
+class OpenInfobase {
+public:
+    OpenInfobase(Infobase infobase, std::unique_ptr<storage::Connection> lock,
+                 ConnectionPool::Connect connect, std::size_t poolSize)
+        : infobase_(std::move(infobase)), lock_(std::move(lock)),
+          pool_(std::move(connect), poolSize) {}
+
+    const Infobase& infobase() const noexcept { return infobase_; }
+    ConnectionPool& pool() noexcept { return pool_; }
+
+private:
+    Infobase infobase_;
+    // Держит блокировку таблиц. Закрывается после пула.
+    std::unique_ptr<storage::Connection> lock_;
+    ConnectionPool pool_;
+};
+
+// Что открыл сервер при запуске.
+struct OpenedInfobases {
+    // Все базы списка.
+    std::vector<InfobaseStatus> statuses;
+    // Только готовые.
+    std::vector<std::unique_ptr<OpenInfobase>> infobases;
+};
+
 // Создаёт информационные базы, ведёт их список и реорганизует таблицы.
 // Список хранится в служебной базе, она создаётся при первом обращении.
 // Любая неудача - storage::StorageError.
@@ -81,13 +122,22 @@ public:
     // По алфавиту.
     std::vector<Infobase> list();
 
-    // Новая база с готовыми таблицами. Если что-то не удалось, от неё ничего не остаётся.
-    void create(const std::string& name);
+    // Новая база с готовыми таблицами и языком сортировки ICU, например "en-US" (D-069). Если
+    // что-то не удалось, от неё ничего не остаётся.
+    void create(const std::string& name, const std::string& locale = kDefaultLocale);
 
     // Реорганизует таблицы. Ошибка самой реорганизации - это состояние Failed, а не исключение.
     InfobaseStatus update(const std::string& name, DataLossPolicy policy);
     // Все базы. Неудача одной не мешает остальным.
     std::vector<InfobaseStatus> updateAll();
+    // Проверяет все базы, ничего в них не меняя, и открывает те, чьи таблицы совпадают с кодом:
+    // блокирует их таблицы и создаёт пул из poolSize подключений (D-072). Остальные - NeedsUpdate
+    // или другое закрытое состояние. Открытые базы могут пережить InfobaseManager.
+    OpenedInfobases openAll(std::size_t poolSize);
+
+    // Блокировка списка баз до закрытия подключения: на одном списке работает один сервер
+    // (D-072). nullptr - её держит другой процесс platform_server run.
+    std::unique_ptr<storage::Connection> lockServer();
 
     // Удалённые колонки и таблицы базы (D-050). База не меняется.
     std::vector<storage::DeletedObject> deleted(const std::string& name);
@@ -107,12 +157,20 @@ public:
     DemoDataReport addDemoData(const std::string& name);
 
 private:
+    struct Updated {
+        InfobaseStatus status;
+        // Подключение, на котором шла реорганизация. nullptr - подключиться не удалось.
+        std::unique_ptr<storage::Connection> connection;
+    };
+
     // StorageError, если такой базы нет.
     Infobase existing(const std::string& name);
     std::unique_ptr<storage::Connection> openCatalog();
-    InfobaseStatus updateTables(const Infobase& infobase, DataLossPolicy policy);
+    // opening - для openAll: взять блокировку таблиц до закрытия подключения и ничего не менять.
+    Updated updateTables(const Infobase& infobase, DataLossPolicy policy, bool opening);
 
-    std::unique_ptr<storage::DatabaseServer> server_;
+    // Общий с пулами открытых баз.
+    std::shared_ptr<storage::DatabaseServer> server_;
     Configuration configuration_;
     std::string catalogDatabase_;
 };

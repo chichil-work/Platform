@@ -12,6 +12,7 @@
 using platform::kernel::FieldType;
 using platform::server::InfobaseManager;
 using platform::server::runCommand;
+using platform::server::RunEnvironment;
 using platform::server::test::InfobaseTest;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
@@ -24,10 +25,11 @@ struct Result {
     std::string errors;
 };
 
-Result run(const std::vector<std::string>& arguments, InfobaseManager manager) {
+Result run(const std::vector<std::string>& arguments, InfobaseManager manager,
+           const RunEnvironment& environment = {}) {
     std::ostringstream output;
     std::ostringstream errors;
-    const int code = runCommand(arguments, manager, output, errors);
+    const int code = runCommand(arguments, manager, output, errors, environment);
     return {code, output.str(), errors.str()};
 }
 
@@ -44,9 +46,12 @@ bool contains(const std::string& text, const std::string& part) {
 } // namespace
 
 TEST(CommandLine, PrintsHelpWithoutDatabase) {
-    const Result result = run({"help"}, unavailable());
-    EXPECT_EQ(result.code, 0);
-    EXPECT_TRUE(contains(result.output, "create-infobase"));
+    for (const std::vector<std::string>& arguments :
+         {std::vector<std::string>{}, std::vector<std::string>{"help"}}) {
+        const Result result = run(arguments, unavailable());
+        EXPECT_EQ(result.code, 0);
+        EXPECT_TRUE(contains(result.output, "create-infobase"));
+    }
 }
 
 TEST(CommandLine, RejectsWrongCommands) {
@@ -54,6 +59,8 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"unknown"},
         {"create-infobase"},
         {"create-infobase", "a", "b"},
+        {"create-infobase", "a", "--locale"},
+        {"run", "a"},
         {"update-infobase", "a", "--force"},
         {"purge-deleted", "a", "--force"},
         {"deleted-columns"},
@@ -62,6 +69,7 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"move-column", "a", "t", "c", "f", "--overwrite", "--overwrite"},
         {"add-demo-data"},
         {"add-demo-data", "a", "b"},
+        {"update-infobase", "--all", "a"},
         {"draft-migration"},
     };
     for (const auto& arguments : wrong) {
@@ -72,17 +80,42 @@ TEST(CommandLine, RejectsWrongCommands) {
 }
 
 TEST(CommandLine, ReportsUnavailableDatabase) {
-    const Result result = run({}, unavailable());
+    const Result result = run({"update-infobase", "--all"}, unavailable());
     EXPECT_EQ(result.code, 1);
     EXPECT_FALSE(result.errors.empty());
 }
 
 TEST_F(InfobaseTest, CommandsCreateAndListInfobases) {
-    EXPECT_TRUE(contains(run({}, manager()).output, "Информационных баз нет"));
+    const std::vector<std::string> updateAll = {"update-infobase", "--all"};
+    EXPECT_TRUE(contains(run(updateAll, manager()).output, "Информационных баз нет"));
     EXPECT_EQ(run({"create-infobase", name_}, manager()).code, 0);
-    EXPECT_EQ(run({"list-infobases"}, manager()).output, name_ + "\n");
-    EXPECT_EQ(run({}, manager()).output, name_ + ": готова\n");
+    EXPECT_EQ(run({"list-infobases"}, manager()).output, name_ + " (ru-RU)\n");
+    EXPECT_EQ(run(updateAll, manager()).output, name_ + ": готова\n");
     EXPECT_EQ(run({"create-infobase", name_}, manager()).code, 1);
+}
+
+// Пока сервер работает, таблицы его баз заблокированы для других процессов (D-062), а второй
+// сервер на том же списке баз не запускается (D-072).
+TEST_F(InfobaseTest, RunHoldsInfobasesUntilStopped) {
+    manager().create(name_);
+    Result busy;
+    Result second;
+    const auto checkRunning = [&] {
+        busy = run({"update-infobase", name_}, manager());
+        second = run({"run"}, manager(), {{}, [] {}});
+    };
+
+    const Result started = run({"run"}, manager(), {{}, checkRunning});
+    EXPECT_EQ(started.code, 0) << started.errors;
+    EXPECT_TRUE(contains(started.output, name_ + ": готова\nСервер работает, открыто баз: 1"))
+        << started.output;
+    EXPECT_TRUE(contains(started.output, "Сервер остановлен")) << started.output;
+    EXPECT_EQ(busy.code, 1);
+    EXPECT_TRUE(contains(busy.output, name_ + ": занята работающим сервером")) << busy.output;
+    EXPECT_EQ(second.code, 1);
+    EXPECT_TRUE(contains(second.errors, "Сервер уже запущен")) << second.errors;
+
+    EXPECT_EQ(run({"update-infobase", name_}, manager()).code, 0);
 }
 
 // Смена типа: "12.50" в строку из трёх символов не помещается.
@@ -92,8 +125,8 @@ TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     const auto shortPrice =
         productSchema({{"title", FieldType::text()}, {"price", FieldType::string(3)}});
 
-    const Result started = run({}, manager(shortPrice));
-    EXPECT_EQ(started.code, 0);
+    const Result started = run({"update-infobase", "--all"}, manager(shortPrice));
+    EXPECT_EQ(started.code, 1);
     EXPECT_TRUE(contains(started.output, "trade_product.price: значений: 1, прежние в "
                                          "trade_product.price__deleted"))
         << started.output;
@@ -111,7 +144,8 @@ TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     EXPECT_EQ(query(name_, "SELECT coalesce(price, '-') || ' ' || price__deleted "
                            "FROM trade_product"),
               "- 12.50");
-    EXPECT_TRUE(contains(run({}, manager(shortPrice)).output, name_ + ": готова"));
+    EXPECT_TRUE(
+        contains(run({"update-infobase", name_}, manager(shortPrice)).output, name_ + ": готова"));
 }
 
 TEST_F(InfobaseTest, PurgeDeletedAsksThenDeletes) {
@@ -120,7 +154,7 @@ TEST_F(InfobaseTest, PurgeDeletedAsksThenDeletes) {
     const auto noPrice = productSchema({{"title", FieldType::text()}});
     EXPECT_EQ(run({"purge-deleted", name_}, manager(noPrice)).output,
               name_ + ": удалённых данных нет\n");
-    EXPECT_EQ(run({}, manager(noPrice)).code, 0);
+    EXPECT_EQ(run({"update-infobase", name_}, manager(noPrice)).code, 0);
 
     const Result asked = run({"purge-deleted", name_}, manager(noPrice));
     EXPECT_EQ(asked.code, 0);
@@ -143,7 +177,7 @@ TEST_F(InfobaseTest, MoveColumnAsksSavesAndOverwrites) {
     addBolt(name_);
     const auto cost =
         productSchema({{"title", FieldType::text()}, {"cost", FieldType::decimal(15, 2)}});
-    EXPECT_EQ(run({}, manager(cost)).code, 0);
+    EXPECT_EQ(run({"update-infobase", name_}, manager(cost)).code, 0);
 
     const Result listed = run({"deleted-columns", name_}, manager(cost));
     EXPECT_EQ(listed.code, 0);
@@ -187,14 +221,28 @@ TEST_F(InfobaseTest, MoveColumnAsksSavesAndOverwrites) {
     EXPECT_EQ(query(name_, "SELECT cost || ' ' || version FROM trade_product"), "12.50 3");
 }
 
-TEST_F(InfobaseTest, StartPrintsWhatChanged) {
+// run таблицы не меняет: показывает, что сделает обновление, и базу не открывает (D-072).
+TEST_F(InfobaseTest, RunWaitsForExplicitUpdate) {
     manager(firstVersion()).create(name_);
     const auto second = productSchema({{"title", FieldType::text()},
                                        {"price", FieldType::decimal(15, 2)},
                                        {"note", FieldType::text()}});
+    const RunEnvironment stopAtOnce{{}, [] {}};
 
-    const Result started = run({}, manager(second));
-    EXPECT_EQ(started.code, 0);
-    EXPECT_EQ(started.output, name_ + ": готова\n    добавлена колонка trade_product.note\n");
+    const Result started = run({"run"}, manager(second), stopAtOnce);
+    EXPECT_EQ(started.code, 0) << started.errors;
+    EXPECT_TRUE(contains(started.output, name_ + ": закрыта, нужно обновление\n"
+                                                 "    добавлена колонка trade_product.note\n"))
+        << started.output;
+    EXPECT_TRUE(contains(started.output, "update-infobase --all\nСервер работает, открыто баз: 0"))
+        << started.output;
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM information_schema.columns "
+                           "WHERE table_name = 'trade_product' AND column_name = 'note'"),
+              "0");
+
+    const Result updated = run({"update-infobase", "--all"}, manager(second));
+    EXPECT_EQ(updated.code, 0);
+    EXPECT_EQ(updated.output, name_ + ": готова\n    добавлена колонка trade_product.note\n");
     EXPECT_EQ(run({"update-infobase", name_}, manager(second)).output, name_ + ": готова\n");
+    EXPECT_TRUE(contains(run({"run"}, manager(second), stopAtOnce).output, "открыто баз: 1"));
 }

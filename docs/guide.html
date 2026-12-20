@@ -111,7 +111,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-19</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-20</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -151,8 +151,17 @@
 <!-- BEGIN:run -->
 <section id="run">
   <h2>Запуск сервера</h2>
-  <pre>./build/release/bin/platform_server</pre>
-  <p>Сервер реорганизует таблицы во всех информационных базах, показывает их состояние и завершается: сети в нём пока нет. Подключение к PostgreSQL, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>.</p>
+  <pre>./build/release/bin/platform_server run</pre>
+  <p>Сервер проверяет информационные базы, открывает те, которым не нужно обновление, и работает до Ctrl+C. Таблицы он не меняет (D-072): после сборки с новыми Record базу обновляют командой <code>update-infobase demo</code> или <code>update-infobase --all</code>. Клиентов по сети сервер пока не принимает (подзадача 3.2). Файл настроек, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>. На машине разработчика файл настроек не нужен: без него сервер подключается к PostgreSQL на этой же машине.</p>
+  <h3 id="run-check">Проверить блокировку открытых баз</h3>
+  <p>В первом терминале запустите сервер:</p>
+  <pre>./build/release/bin/platform_server run</pre>
+  <p>Во втором попробуйте изменить базу — команда должна отказать с кодом 1:</p>
+  <pre>./build/release/bin/platform_server update-infobase demo; echo "код $?"</pre>
+  <pre class="out">demo: занята работающим сервером (platform_server run), база не изменена
+код 1</pre>
+  <p>Второй <code>run</code> в это время должен напечатать «Сервер уже запущен» и завершиться с кодом 1.</p>
+  <p>Остановите сервер в первом терминале (Ctrl+C, он напишет «Сервер остановлен») и повторите команду во втором: теперь «demo: готова», код 0.</p>
 </section>
 <!-- END:run -->
 
@@ -182,13 +191,13 @@
   <h3>Попробовать, ничего не меняя насовсем</h3>
   <p>Нужна база <code>demo</code>. Добавьте в <code>records/Product.cpp</code> строку в поля товара, после <code>unit</code>:</p>
   <pre>{"weight", FieldType::decimal(10, 3)},</pre>
-  <p>Соберите и запустите сервер:</p>
+  <p>Соберите сервер и обновите базу:</p>
   <pre>cmake --build --preset release --target platform_server
-./build/release/bin/platform_server</pre>
-  <p>Сервер напишет «demo: готова» и «добавлена колонка trade_product.weight». Потом верните файл, соберите и запустите сервер снова: он напишет «удалена пустая колонка trade_product.weight» — данных в ней нет, откладывать нечего.</p>
+./build/release/bin/platform_server update-infobase demo</pre>
+  <p>Сервер напишет «demo: готова» и «добавлена колонка trade_product.weight». Потом верните файл, соберите сервер и обновите базу снова: он напишет «удалена пустая колонка trade_product.weight» — данных в ней нет, откладывать нечего.</p>
   <pre>git restore modules/trade/shared/src/records/Product.cpp
 cmake --build --preset release --target platform_server
-./build/release/bin/platform_server</pre>
+./build/release/bin/platform_server update-infobase demo</pre>
 
   <h3 id="full-cycle">Полный цикл: новый справочник, поле, мягкое и окончательное удаление</h3>
   <p>Нужна база <code>demo</code>. После каждой правки файлов модуля пересоберите сервер и реорганизуйте базу:</p>
