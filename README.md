@@ -8,9 +8,9 @@
 
 - Linux
 - CMake ≥ 3.22
-- GCC ≥ 11 или Clang ≥ 14
+- C++20: GCC 13 (так собирает CI на Ubuntu 24.04); другие компиляторы не проверяются
 - Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)
-- PostgreSQL: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)
+- PostgreSQL 16: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)
 - Для тестов без доступа в интернет: пакеты `libgtest-dev libgmock-dev` (Debian/Ubuntu)
 
 ## Сборка
@@ -42,7 +42,7 @@ sudo -u postgres createuser --createdb "$USER"
 ./build/debug/bin/platform_client
 ```
 
-Все команды сервера: `platform_server help`.
+Все команды сервера: `platform_server help`, подробно — `docs/admin.html`.
 
 ## Тесты
 
@@ -52,7 +52,7 @@ sudo -u postgres createuser --createdb "$USER"
 ctest --preset debug
 ```
 
-Тесты хранилища работают с настоящим PostgreSQL: создают временные базы и удаляют их. Без переменной они пропускаются:
+Тесты хранилища и сервера работают с настоящим PostgreSQL: создают временные базы и удаляют их. Без переменной они пропускаются:
 
 ```bash
 export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"
@@ -91,5 +91,6 @@ find kernel protocol storage modules server client -name '*.cpp' -print0 | xargs
 | `PLATFORM_FETCH_DEPENDENCIES` | `ON` | Скачивать GoogleTest, если его нет в системе |
 | `PLATFORM_WARNINGS_AS_ERRORS` | `OFF` | Считать предупреждения ошибками |
 | `PLATFORM_ENABLE_SANITIZERS` | `OFF` | Включить ASan и UBSan (GCC и Clang) |
+| `PLATFORM_MODULE_DIRS` | пусто | Каталоги модулей вне репозитория платформы, через `;` |
 
 Опция передаётся при конфигурации и запоминается в каталоге сборки: `cmake --preset debug -DPLATFORM_BUILD_TESTS=OFF`.

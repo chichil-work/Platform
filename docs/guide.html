@@ -128,7 +128,7 @@
   <p>Если такая учётная запись уже есть, добавьте ей право:</p>
   <pre>sudo -u postgres psql -c "ALTER ROLE \"$USER\" CREATEDB"</pre>
   <h3>3. Адрес PostgreSQL для тестов</h3>
-  <p>Без этой переменной тесты хранилища пропускаются. Чтобы не задавать её в каждом терминале, запишите её в <code>~/.bashrc</code> и откройте терминал заново:</p>
+  <p>Без этой переменной тесты хранилища и сервера с PostgreSQL пропускаются. Чтобы не задавать её в каждом терминале, запишите её в <code>~/.bashrc</code> и откройте терминал заново:</p>
   <pre>echo 'export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"' &gt;&gt; ~/.bashrc</pre>
 </section>
 <!-- END:setup -->
@@ -144,7 +144,7 @@
   <pre>cmake --preset debug &amp;&amp; cmake --build --preset debug &amp;&amp; ctest --preset debug</pre>
   <p>Почти всё время уходит на тесты с PostgreSQL: каждый создаёт свою базу. Поэтому пресеты запускают тесты по четыре сразу. Если машина слабая, число можно уменьшить:</p>
   <pre>ctest --preset asan -j 2</pre>
-  <p>Если тесты хранилища помечены <code>Skipped</code>, не задана переменная <code>PLATFORM_TEST_POSTGRES</code>, см. <a href="#setup">подготовку</a>.</p>
+  <p>Если тесты хранилища и сервера помечены <code>Skipped</code>, не задана переменная <code>PLATFORM_TEST_POSTGRES</code>, см. <a href="#setup">подготовку</a>.</p>
 </section>
 <!-- END:build -->
 
@@ -183,6 +183,29 @@ $S list-infobases</pre>
 $S list-infobases
 $S run</pre>
       Ожидается «создана, язык ru-RU», <code>demo (ru-RU)</code>, затем «demo: готова», «открыто баз: 1». Демо-данные при остановленном сервере: <code>$S add-demo-data demo</code>.</li>
+  </ol>
+  <h3 id="backup-check">Проверить копию и восстановление</h3>
+  <p>Проверяет <code>backup-infobase</code> и <code>restore-infobase</code> (D-075) на базе <code>demo</code> с демо-данными. <code>S=./build/release/bin/platform_server</code>, сервер остановлен.</p>
+  <ol>
+    <li>Сделайте копию и восстановите её рядом под другим именем:
+      <pre>$S backup-infobase demo /tmp/demo.backup
+$S restore-infobase demo_copy /tmp/demo.backup
+$S list-infobases</pre>
+      Ожидается «записана в /tmp/demo.backup» с числом таблиц и строк, затем «восстановлена из», «demo_copy: готова», в списке обе базы.</li>
+    <li>Сравните данные:
+      <pre>psql -d infobase_demo -Atc 'SELECT title FROM trade_product ORDER BY 1'
+psql -d infobase_demo_copy -Atc 'SELECT title FROM trade_product ORDER BY 1'</pre>
+      Списки совпадают.</li>
+    <li>Замена: без флага команда только показывает, что будет заменено; с флагом заменяет.
+      <pre>$S restore-infobase demo_copy /tmp/demo.backup
+$S restore-infobase demo_copy /tmp/demo.backup --allow-data-loss
+psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'infobase_restore_%'"</pre>
+      Первая печатает «данные будут заменены», вторая — «заменена копией», последняя — ничего: временных баз не осталось.</li>
+    <li>Испорченная копия ничего не меняет:
+      <pre>head -c 1000 /tmp/demo.backup &gt; /tmp/broken.backup
+$S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код $?"</pre>
+      Ожидается «повреждена или не дописана», код 1, <code>demo_copy</code> на месте.</li>
+    <li>Уберите лишнее: <code>$S drop-infobase demo_copy --allow-data-loss</code>, <code>rm /tmp/demo.backup /tmp/broken.backup</code>.</li>
   </ol>
 </section>
 <!-- END:run -->
@@ -340,7 +363,7 @@ git status --short</pre>
   <p>Закоммитить и отправить:</p>
   <pre>git add -A
 git commit -m "Что сделано"
-git push or dev</pre>
+git push origin dev</pre>
   <p>После push проверьте на GitHub, во вкладке Actions, что CI зелёный.</p>
 </section>
 <!-- END:commit -->
