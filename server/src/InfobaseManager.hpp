@@ -8,8 +8,10 @@
 #include <platform/storage/Reorganization.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -125,6 +127,14 @@ public:
     // Новая база с готовыми таблицами и языком сортировки ICU, например "en-US" (D-069). Если
     // что-то не удалось, от неё ничего не остаётся.
     void create(const std::string& name, const std::string& locale = kDefaultLocale);
+
+    // Размер базы в СУБД, байт. nullopt - самой базы в СУБД уже нет, в списке осталось только
+    // имя. StorageError, если такой информационной базы нет.
+    std::optional<std::uint64_t> size(const std::string& name);
+    // Удаляет базу и убирает её из списка (D-074): либо всё, либо ничего. Базу, которую держит
+    // работающий сервер или другая команда, не удаляет - StorageError. Если самой базы в СУБД уже
+    // нет, только убирает имя из списка.
+    void drop(const std::string& name);
 
     // Реорганизует таблицы. Ошибка самой реорганизации - это состояние Failed, а не исключение.
     InfobaseStatus update(const std::string& name, DataLossPolicy policy);

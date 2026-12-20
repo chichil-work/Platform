@@ -2,13 +2,39 @@
 
 #include <platform/storage/Connection.hpp>
 #include <platform/storage/DatabaseEngine.hpp>
+#include <platform/storage/StorageError.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace platform::storage {
 
+// Чужое подключение к базе. Поля, которые СУБД не показывает этой учётной записи, пусты.
+struct DatabaseSession {
+    int process = 0; // номер процесса СУБД
+    std::string application; // имя программы; подключения сервера - "platform_server"
+    std::string user;
+    std::string address; // пусто - подключение с этой же машины через сокет, или адрес скрыт
+    std::string since;   // "2026-12-20 10:15:03"
+};
+
+// База не удалена: к ней подключены. sessions пуст, если подключения успели закрыться.
+class DatabaseInUse : public StorageError {
+public:
+    DatabaseInUse(const std::string& message, std::vector<DatabaseSession> sessions)
+        : StorageError(message), sessions_(std::move(sessions)) {}
+
+    const std::vector<DatabaseSession>& sessions() const noexcept { return sessions_; }
+
+private:
+    std::vector<DatabaseSession> sessions_;
+};
+
 // Сервер баз данных: создание, удаление и открытие баз. Любая неудача - StorageError.
+// Свои подключения сервер называет "platform_server" (application_name).
 class DatabaseServer {
 public:
     // Подключается при первом обращении, а не здесь.
@@ -29,7 +55,10 @@ public:
     // по умолчанию. Язык задаётся только без шаблона; неизвестный язык - ошибка.
     virtual void createDatabase(const std::string& name, const std::string& templateDatabase = {},
                                 const std::string& locale = {}) const = 0;
-    // Безвозвратно удаляет базу вместе с данными.
+    // Размер базы на диске, байт.
+    virtual std::uint64_t databaseSize(const std::string& name) const = 0;
+    // Безвозвратно удаляет базу вместе с данными. Если к ней кто-то подключён, не удаляет:
+    // DatabaseInUse со списком подключений.
     virtual void dropDatabase(const std::string& name) const = 0;
     virtual std::unique_ptr<Connection> connect(const std::string& database) const = 0;
 };

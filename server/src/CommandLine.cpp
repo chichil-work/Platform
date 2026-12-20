@@ -3,6 +3,7 @@
 #include <platform/kernel/Version.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <optional>
 #include <ostream>
@@ -27,6 +28,8 @@ constexpr const char* kHelp =
     "  platform_server create-infobase ИМЯ     создать информационную базу\n"
     "      --locale ЯЗЫК                       язык сортировки, по умолчанию ru-RU\n"
     "  platform_server list-infobases          показать информационные базы\n"
+    "  platform_server drop-infobase ИМЯ       показать, что будет удалено\n"
+    "      --allow-data-loss                   удалить базу безвозвратно\n"
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
     "      --allow-data-loss                   разрешить изменение значений, о котором\n"
     "                                          предупредил сервер\n"
@@ -171,6 +174,31 @@ int createInfobase(const std::string& name, const std::string& locale, InfobaseM
                    std::ostream& output) {
     manager.create(name, locale);
     output << "Информационная база " << name << " создана, язык " << locale << '\n';
+    return 0;
+}
+
+std::string megabytes(std::uint64_t bytes) {
+    constexpr std::uint64_t kMegabyte = 1024 * 1024;
+    return std::to_string((bytes + kMegabyte / 2) / kMegabyte) + " МБ";
+}
+
+int dropInfobase(const std::string& name, DataLossPolicy policy, InfobaseManager& manager,
+                 std::ostream& output) {
+    if (policy == DataLossPolicy::Allow) {
+        manager.drop(name);
+        output << "Информационная база " << name << " удалена\n";
+        return 0;
+    }
+    const std::optional<std::uint64_t> size = manager.size(name);
+    output << name << ": будет удалена безвозвратно\n";
+    if (size) {
+        output << "    данные базы, " << megabytes(*size) << '\n';
+    } else {
+        output << "    самой базы в PostgreSQL уже нет, из списка уберётся только имя\n";
+    }
+    output << "  Восстановить её можно будет только из резервной копии. Сделайте копию и "
+              "подтвердите:\n"
+           << "    platform_server drop-infobase " << name << ' ' << kAllowDataLoss << '\n';
     return 0;
 }
 
@@ -352,6 +380,12 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         }
         if (command == "run" && arguments.size() == 1) {
             return runServer(manager, environment, output, errors);
+        }
+        if (command == "drop-infobase" && arguments.size() == 2) {
+            return dropInfobase(arguments[1], DataLossPolicy::Ask, manager, output);
+        }
+        if (command == "drop-infobase" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
+            return dropInfobase(arguments[1], DataLossPolicy::Allow, manager, output);
         }
         if (command == "update-infobase" && arguments.size() == 2 && arguments[1] == kAll) {
             return updateAll(manager, output);

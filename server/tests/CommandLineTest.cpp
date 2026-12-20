@@ -11,6 +11,7 @@
 
 using platform::kernel::FieldType;
 using platform::server::InfobaseManager;
+using platform::server::OpenedInfobases;
 using platform::server::runCommand;
 using platform::server::RunEnvironment;
 using platform::server::test::InfobaseTest;
@@ -69,6 +70,8 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"move-column", "a", "t", "c", "f", "--overwrite", "--overwrite"},
         {"add-demo-data"},
         {"add-demo-data", "a", "b"},
+        {"drop-infobase"},
+        {"drop-infobase", "a", "--force"},
         {"update-infobase", "--all", "a"},
         {"draft-migration"},
     };
@@ -116,6 +119,49 @@ TEST_F(InfobaseTest, RunHoldsInfobasesUntilStopped) {
     EXPECT_TRUE(contains(second.errors, "Сервер уже запущен")) << second.errors;
 
     EXPECT_EQ(run({"update-infobase", name_}, manager()).code, 0);
+}
+
+// Удаление в два шага, либо всё, либо ничего; открытую базу не удаляет (D-074).
+TEST_F(InfobaseTest, DropInfobaseAsksAndKeepsOpenOne) {
+    manager().create(name_);
+    const std::string database = "infobase_" + name_;
+    const std::vector<std::string> drop = {"drop-infobase", name_, "--allow-data-loss"};
+
+    const Result asked = run({"drop-infobase", name_}, manager());
+    EXPECT_EQ(asked.code, 0);
+    EXPECT_TRUE(contains(asked.output, name_ + ": будет удалена безвозвратно\n    данные базы, "))
+        << asked.output;
+    EXPECT_TRUE(contains(asked.output, "drop-infobase " + name_ + " --allow-data-loss"))
+        << asked.output;
+    EXPECT_TRUE(server()->databaseExists(database));
+
+    {
+        const OpenedInfobases opened = manager().openAll(1);
+        const Result busy = run(drop, manager());
+        EXPECT_EQ(busy.code, 1);
+        EXPECT_TRUE(contains(busy.errors, "занята работающим сервером")) << busy.errors;
+    }
+    {
+        // Подключение без блокировки, как у psql: отказывает PostgreSQL (ждёт его 5 секунд).
+        const auto other = server()->connect(database);
+        const Result inUse = run(drop, manager());
+        EXPECT_EQ(inUse.code, 1);
+        EXPECT_TRUE(contains(inUse.errors, "открыта другими программами")) << inUse.errors;
+        EXPECT_TRUE(contains(inUse.errors, "  platform_server, процесс ")) << inUse.errors;
+    }
+    EXPECT_TRUE(server()->databaseExists(database));
+    EXPECT_EQ(manager().list().size(), 1U);
+
+    EXPECT_EQ(run(drop, manager()).output, "Информационная база " + name_ + " удалена\n");
+    EXPECT_FALSE(server()->databaseExists(database));
+    EXPECT_TRUE(manager().list().empty());
+
+    // Самой базы в СУБД уже нет: из списка убирается только имя.
+    manager().create(name_);
+    server()->dropDatabase(database);
+    EXPECT_TRUE(contains(run({"drop-infobase", name_}, manager()).output, "только имя"));
+    EXPECT_EQ(run(drop, manager()).code, 0);
+    EXPECT_TRUE(manager().list().empty());
 }
 
 // Смена типа: "12.50" в строку из трёх символов не помещается.

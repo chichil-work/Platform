@@ -4,6 +4,7 @@
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/CompareTables.hpp>
+#include <platform/storage/DatabaseServer.hpp>
 #include <platform/storage/StorageError.hpp>
 
 #include <algorithm>
@@ -39,12 +40,43 @@ storage::DatabaseEngine parseEngine(const std::string& name) {
     throw StorageError("Неизвестная СУБД: " + name);
 }
 
+StorageError busyError(const std::string& name) {
+    return StorageError("Информационная база \"" + name +
+                        "\" занята работающим сервером (platform_server run). Остановите его и "
+                        "повторите команду");
+}
+
+// Кто держит базу, которую СУБД отказалась удалить.
+StorageError inUseError(const std::string& name,
+                        const std::vector<storage::DatabaseSession>& sessions) {
+    if (sessions.empty()) {
+        return StorageError("Информационную базу \"" + name +
+                            "\" не удалось удалить: к ней были подключены. Повторите команду");
+    }
+    std::string message =
+        "Информационная база \"" + name + "\" открыта другими программами, удалить её нельзя:\n";
+    for (const storage::DatabaseSession& session : sessions) {
+        message += "  ";
+        message += session.application.empty() ? "программа без имени" : session.application;
+        message += ", процесс " + std::to_string(session.process);
+        if (!session.user.empty()) {
+            message += ", пользователь " + session.user;
+        }
+        if (!session.address.empty()) {
+            message += ", адрес " + session.address;
+        }
+        if (!session.since.empty()) {
+            message += ", с " + session.since;
+        }
+        message += '\n';
+    }
+    return StorageError(message + "Закройте их и повторите команду");
+}
+
 // Транзакция, которая меняет базу, сначала берёт блокировку таблиц (D-062).
 void requireTablesLock(storage::Transaction& transaction, const std::string& name) {
     if (!transaction.tryLockTables()) {
-        throw StorageError("Информационная база \"" + name +
-                           "\" занята работающим сервером (platform_server run). Остановите его "
-                           "и повторите команду");
+        throw busyError(name);
     }
 }
 
@@ -168,6 +200,47 @@ void InfobaseManager::create(const std::string& name, const std::string& locale)
         server_->dropDatabase(infobase.database);
         throw;
     }
+}
+
+std::optional<std::uint64_t> InfobaseManager::size(const std::string& name) {
+    const Infobase infobase = existing(name);
+    if (!server_->databaseExists(infobase.database)) {
+        return std::nullopt;
+    }
+    return server_->databaseSize(infobase.database);
+}
+
+void InfobaseManager::drop(const std::string& name) {
+    const auto catalog = openCatalog();
+    const auto transaction = catalog->begin();
+    // Чтобы базу не удалили одновременно с созданием или другим удалением.
+    transaction->lockDatabase();
+    const std::vector<Infobase> infobases = readInfobases(*transaction, catalog->dialect());
+    const Infobase* infobase = findInfobase(infobases, name);
+    if (infobase == nullptr) {
+        throw StorageError("Нет информационной базы \"" + name + "\"");
+    }
+    const bool exists = server_->databaseExists(infobase->database);
+    if (exists) {
+        // Подключение закрывается сразу после проверки: пока оно открыто, базу не удалить. Если
+        // базу откроют после проверки, DROP DATABASE откажет сам, и список не изменится.
+        const auto connection = server_->connect(infobase->database);
+        if (!connection->tryLockTables()) {
+            throw busyError(name);
+        }
+    }
+    transaction->query(catalog->dialect().deleteByKeys(kInfobaseTable, {"name"}), {name});
+    if (exists) {
+        try {
+            server_->dropDatabase(infobase->database);
+        } catch (const storage::DatabaseInUse& error) {
+            // Транзакция не зафиксирована: имя остаётся в списке.
+            throw inUseError(name, error.sessions());
+        }
+    }
+    // Если фиксация не удастся уже после удаления базы, имя останется в списке, а повторная
+    // команда его уберёт.
+    transaction->commit();
 }
 
 InfobaseStatus InfobaseManager::update(const std::string& name, DataLossPolicy policy) {

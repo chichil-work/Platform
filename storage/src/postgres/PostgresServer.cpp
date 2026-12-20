@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <utility>
+#include <vector>
 
 namespace platform::storage::postgres {
 
@@ -14,6 +16,8 @@ namespace {
 
 // Есть на любом сервере PostgreSQL. Через неё создаются и удаляются остальные базы.
 constexpr const char* kMaintenanceDatabase = "postgres";
+// SQLSTATE object_in_use: к удаляемой базе подключены.
+constexpr const char* kObjectInUse = "55006";
 
 void requireValidName(const std::string& name) {
     if (!kernel::isValidName(name)) {
@@ -47,6 +51,26 @@ void requireKnownLocale(PostgresConnection& connection, const std::string& local
         throw StorageError("Язык \"" + locale +
                            "\" не поддерживается: у PostgreSQL нет для него правил сортировки ICU");
     }
+}
+
+// Подключения к базе, кроме своего.
+std::vector<DatabaseSession> sessionsOf(PostgresConnection& connection, const std::string& name) {
+    return detail::translateErrors("Не удалось прочитать подключения к базе \"" + name + "\"", [&] {
+        pqxx::nontransaction query(connection.native());
+        const std::string sql =
+            "SELECT pid, coalesce(application_name, ''), coalesce(usename, ''), "
+            "coalesce(host(client_addr), ''), "
+            "coalesce(to_char(backend_start, 'YYYY-MM-DD HH24:MI:SS'), '') "
+            "FROM pg_stat_activity WHERE datname = " +
+            query.quote(name) + " AND pid <> pg_backend_pid() ORDER BY pid";
+        std::vector<DatabaseSession> sessions;
+        for (const auto& row : query.exec(sql)) {
+            sessions.push_back({row[0].as<int>(), row[1].as<std::string>(),
+                                row[2].as<std::string>(), row[3].as<std::string>(),
+                                row[4].as<std::string>()});
+        }
+        return sessions;
+    });
 }
 
 } // namespace
@@ -101,14 +125,33 @@ void PostgresServer::createDatabase(const std::string& name, const std::string& 
     });
 }
 
+std::uint64_t PostgresServer::databaseSize(const std::string& name) const {
+    requireValidName(name);
+    PostgresConnection connection(connectionString(kMaintenanceDatabase));
+    return detail::translateErrors("Не удалось узнать размер базы \"" + name + "\"", [&] {
+        pqxx::nontransaction query(connection.native());
+        const std::string sql = "SELECT pg_database_size(" + query.quote(name) + ")";
+        return query.query_value<std::uint64_t>(sql);
+    });
+}
+
 void PostgresServer::dropDatabase(const std::string& name) const {
     requireValidName(name);
     PostgresConnection connection(connectionString(kMaintenanceDatabase));
-    detail::translateErrors("Не удалось удалить базу \"" + name + "\"", [&] {
+    const std::string context = "Не удалось удалить базу \"" + name + "\"";
+    try {
         pqxx::nontransaction command(connection.native());
+        // Закрывающиеся подключения PostgreSQL ждёт до 5 секунд, оставшиеся - чужие.
         command.exec("DROP DATABASE " + command.quote_name(name));
         command.commit();
-    });
+    } catch (const pqxx::sql_error& error) {
+        if (error.sqlstate() != kObjectInUse) {
+            throw StorageError(context + ": " + error.what());
+        }
+        throw DatabaseInUse(context + ": к ней подключены", sessionsOf(connection, name));
+    } catch (const std::exception& error) {
+        throw StorageError(context + ": " + error.what());
+    }
 }
 
 std::unique_ptr<Connection> PostgresServer::connect(const std::string& database) const {
