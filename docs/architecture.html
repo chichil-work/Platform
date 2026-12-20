@@ -92,6 +92,23 @@
   .legend { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 12px; color: var(--muted); }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 5px; border: 1px solid; }
 
+  /* Карта проекта */
+  .map { width: 100%; height: auto; display: block; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  .map-head text { font-size: 12px; font-weight: 700; letter-spacing: 0.05em; fill: var(--muted); text-anchor: middle; }
+  .map-net { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  .map-note { font-size: 12px; fill: var(--accent); text-anchor: middle; }
+  .map-links line { stroke: var(--muted); stroke-width: 1.3; opacity: 0.8; }
+  .map-box rect { stroke-width: 1.5; }
+  .map-box.client rect { fill: var(--client); stroke: var(--client-line); }
+  .map-box.shared rect { fill: var(--shared); stroke: var(--shared-line); }
+  .map-box.server rect { fill: var(--server); stroke: var(--server-line); }
+  .map-box.db rect { fill: var(--db); stroke: var(--db-line); }
+  .map-box .t { font-size: 14px; font-weight: 700; fill: var(--text); }
+  .map-box .d { font-size: 13px; fill: var(--text); }
+  .map-box .s { font-size: 12px; }
+  .map-box .s.ok { fill: var(--ok); }
+  .map-box .s.idle { fill: var(--muted); }
+
   /* Шаги потока */
   .flow { counter-reset: step; list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; }
   .flow li { counter-increment: step; position: relative; padding: 12px 16px 12px 52px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; max-width: none; }
@@ -121,6 +138,7 @@
 <nav>
   <div class="brand">Platform</div>
   <div class="sub">Документация архитектуры</div>
+  <a href="#map">Карта проекта</a>
   <a href="#goal">Суть проекта</a>
   <a href="#invariants">Неизменные правила</a>
   <a href="#architecture">Архитектура</a>
@@ -137,6 +155,7 @@
   <a href="#stage-0">↳ Этап 0: подзадачи</a>
   <a href="#stage-1">↳ Этап 1: подзадачи</a>
   <a href="#stage-2">↳ Этап 2: подзадачи</a>
+  <a href="#stage-3">↳ Этап 3: подзадачи</a>
   <a href="#demo">Демо-конфигурация</a>
   <a href="#decisions">Журнал решений</a>
   <a href="#questions">Открытые вопросы</a>
@@ -159,6 +178,91 @@
   </div>
 </header>
 <!-- END:hero -->
+
+<!-- BEGIN:map -->
+<section id="map">
+  <h2>Карта проекта</h2>
+  <p>Из каких частей состоит репозиторий, кто от кого зависит и что уже работает. Стрелка «A → B» значит: A использует B. Как части будут работать вместе в готовой системе — на схеме <a href="#architecture">архитектуры</a>.</p>
+  <svg class="map" viewBox="0 0 900 390" role="img" aria-label="Карта проекта: клиент, общий код, сервер и PostgreSQL">
+    <defs>
+      <marker id="map-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/>
+      </marker>
+    </defs>
+
+    <g class="map-head">
+      <text x="150" y="50">КЛИЕНТ</text>
+      <text x="450" y="50">ОБЩИЙ КОД</text>
+      <text x="750" y="50">СЕРВЕР</text>
+    </g>
+    <path class="map-net" d="M60,112 L60,18 L840,18 L840,58" marker-start="url(#map-arrow)" marker-end="url(#map-arrow)"/>
+    <text class="map-note" x="450" y="12">сеть: TCP + TLS, Handshake, Fetch, Commit, Notify — с подзадачи 3.2</text>
+
+    <g class="map-links">
+      <line x1="280" y1="140" x2="318" y2="100" marker-end="url(#map-arrow)"/>
+      <line x1="280" y1="160" x2="318" y2="205" marker-end="url(#map-arrow)"/>
+      <line x1="280" y1="180" x2="318" y2="305" marker-end="url(#map-arrow)"/>
+      <line x1="450" y1="138" x2="450" y2="168" marker-end="url(#map-arrow)"/>
+      <line x1="620" y1="95" x2="582" y2="95" marker-end="url(#map-arrow)"/>
+      <line x1="620" y1="115" x2="582" y2="195" marker-end="url(#map-arrow)"/>
+      <line x1="620" y1="130" x2="582" y2="300" marker-end="url(#map-arrow)"/>
+      <line x1="620" y1="215" x2="582" y2="215" marker-end="url(#map-arrow)"/>
+      <line x1="750" y1="138" x2="750" y2="168" marker-end="url(#map-arrow)"/>
+      <line x1="750" y1="248" x2="750" y2="298" marker-end="url(#map-arrow)"/>
+    </g>
+
+    <g class="map-box client">
+      <rect x="20" y="112" width="260" height="78" rx="10"/>
+      <text class="t" x="34" y="137">client/ — platform_client</text>
+      <text class="d" x="34" y="157">пока консольная заглушка</text>
+      <text class="s idle" x="34" y="177">● кэш — этап 4, окна — этап 6</text>
+    </g>
+
+    <g class="map-box shared">
+      <rect x="320" y="60" width="260" height="78" rx="10"/>
+      <text class="t" x="334" y="85">modules/trade/</text>
+      <text class="d" x="334" y="105">демо-модуль: Record и обновления</text>
+      <text class="s ok" x="334" y="125">● работает</text>
+    </g>
+    <g class="map-box shared">
+      <rect x="320" y="170" width="260" height="78" rx="10"/>
+      <text class="t" x="334" y="195">kernel/</text>
+      <text class="d" x="334" y="215">Record, типы, схема, изменения</text>
+      <text class="s ok" x="334" y="235">● работает</text>
+    </g>
+    <g class="map-box shared">
+      <rect x="320" y="280" width="260" height="78" rx="10"/>
+      <text class="t" x="334" y="305">protocol/</text>
+      <text class="d" x="334" y="325">сообщения Protobuf</text>
+      <text class="s idle" x="334" y="345">● каркас, сеть — подзадача 3.2</text>
+    </g>
+
+    <g class="map-box server">
+      <rect x="620" y="60" width="260" height="78" rx="10"/>
+      <text class="t" x="634" y="85">server/ — platform_server</text>
+      <text class="d" x="634" y="105">команды, run, список баз, пул</text>
+      <text class="s ok" x="634" y="125">● работает, без сети</text>
+    </g>
+    <g class="map-box server">
+      <rect x="620" y="170" width="260" height="78" rx="10"/>
+      <text class="t" x="634" y="195">storage/</text>
+      <text class="d" x="634" y="215">SQL, реорганизация, журнал</text>
+      <text class="s ok" x="634" y="235">● работает</text>
+    </g>
+    <g class="map-box db">
+      <rect x="620" y="300" width="260" height="62" rx="10"/>
+      <text class="t" x="634" y="325">PostgreSQL</text>
+      <text class="d" x="634" y="347">platform_catalog, infobase_*</text>
+    </g>
+  </svg>
+  <div class="legend">
+    <span><i style="background:var(--client);border-color:var(--client-line)"></i>Только клиент</span>
+    <span><i style="background:var(--shared);border-color:var(--shared-line)"></i>Общий код: собирается и в клиент, и в сервер</span>
+    <span><i style="background:var(--server);border-color:var(--server-line)"></i>Только сервер</span>
+    <span><i style="background:var(--db);border-color:var(--db-line)"></i>Доступна только серверу</span>
+  </div>
+</section>
+<!-- END:map -->
 
 <!-- BEGIN:goal -->
 <section id="goal">
@@ -214,7 +318,7 @@
         <div class="box"><b>Sync-сервис</b><span>Журнал изменений, рассылка Notify</span></div>
         <div class="box shared"><b>Модули конфигурации</b><span>Те же, что у клиента: повторная проверка</span></div>
         <div class="box shared"><b>Kernel</b><span>Та же общая библиотека</span></div>
-        <div class="box"><b>Информационные базы</b><span>Создание, список, реорганизация при запуске</span></div>
+        <div class="box"><b>Информационные базы</b><span>Создание, список, проверка при запуске, реорганизация по команде (D-072)</span></div>
         <div class="box"><b>Реорганизация</b><span>Таблицы по описанию Record, версии модулей</span></div>
         <div class="box"><b>Репозиторий модулей</b><span>Сборки по версиям и ОС</span></div>
         <div class="box"><b>Адаптер БД</b><span>Пул libpqxx, только параметризованный SQL</span></div>
@@ -782,6 +886,7 @@
     <tr><td>D-070</td><td>2026-12-19</td><td>Граница с этапом 4. В этапе 3 у клиента есть только библиотека протокола: подключение, Handshake, вход, Fetch, Commit, Notify. Её используют тесты и консольный <code>platform_client</code>. Кэш, Unit of Work и восстановление сессии — этап 4. Переносятся: списки с отбором и частями — на этап 4, события модулей «перед записью» и «после записи» — на этап 5, удалённое управление (D-038) — на этап 8.</td><td>Этап 3 даёт проверяемый результат «два клиента, конфликт, права». Списки нужны тому, кто их показывает. События зависят от модели модулей. Удалённое управление — часть менеджера сервера.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-071</td><td>2026-12-19</td><td>Идея владельца: клиент работает ровно той версии, что сервер. Клиент — это постоянный загрузчик и каталоги версий <code>~/.local/share/platform/versions/&lt;версия&gt;</code>. В каталоге лежат программа клиента, библиотеки платформы и модули. Загрузчик сначала, ещё до входа, спрашивает у сервера <code>ServerInfo</code>: версию поставки и список файлов с хешами SHA-256. Версия поставки — версия платформы и хеш списка файлов. Если каталога этой версии нет, загрузчик скачивает файлы во временный каталог, проверяет хеши и переименовывает его. Затем запускает клиент из этого каталога. Совпадения требует любая разница, и выше, и ниже. Каталоги не удаляются: после отката сервера клиент сразу запускает прежнюю версию, если её не удалили вручную. Скачивание разрешено до входа. Главное правило: клиент другой версии не работает. Даже запущенный мимо загрузчика, он сам сверяет <code>ServerInfo</code> со своей версией и при разнице завершается. Формат <code>ServerInfo</code> закрепляется в 3.2 и больше не меняется. Загрузчик и скачивание — этап 5.</td><td>Клиент и сервер всегда собраны из одного: модули, Record и протокол совпадают по построению, а отпечаток схемы (D-064) остаётся страховкой. Временный каталог не даёт запустить недокачанную версию. Хранение версий делает откат мгновенным, а клиент может переключаться между серверами разных версий. Неизменный <code>ServerInfo</code> поймёт любой загрузчик, даже очень старый.</td><td><span class="badge b-acc">принято</span></td></tr>
     <tr><td>D-072</td><td>2026-12-20</td><td>Идея владельца, уточняет D-033 и D-062. Таблицы информационных баз меняет только администратор явной командой: <code>update-infobase ИМЯ</code> для выбранной базы или <code>update-infobase --all</code> для всех. <code>run</code> ничего не меняет: каждую базу он пробно реорганизует с откатом, открывает те, где менять нечего, а у остальных печатает, что сделает обновление. Закрытую базу можно обновлять при работающем сервере. В 3.2 клиент, пришедший к закрытой базе, получает ошибку «Информационная база не обновлена под версию сервера, обратитесь к администратору», а сервер перед этим проверяет базу ещё раз и открывает её, если её уже обновили. На одном списке баз работает один сервер: <code>run</code> держит блокировку <code>platform_catalog</code>, второй сообщает «Сервер уже запущен». Список с флажками и «обновить всё» в окнах — менеджер сервера, этап 8. Запуск без команды больше ничего не меняет и печатает справку.</td><td>Данные заказчика не должны меняться без ведома администратора: перед обновлением ему нужно время на резервную копию, и обновлять базы можно по одной. Второй сервер на том же списке ничего бы не открыл.</td><td><span class="badge b-acc">принято</span></td></tr>
+    <tr><td>D-073</td><td>2026-12-20</td><td>Ядро платформы (<code>kernel</code>, <code>protocol</code>, <code>storage</code>, <code>server</code>, <code>client</code>, <code>cmake</code>, <code>docs</code>) остаётся одним репозиторием, без сабмодулей. Прикладные модули выносятся в свои репозитории, когда появится первый модуль заказчика или второй разработчик: подключаются через <code>PLATFORM_MODULE_DIRS</code> (D-058) или сабмодулем в <code>modules/</code>. Первым кандидатом будет <code>modules/trade</code>.</td><td>Части ядра меняются вместе почти в каждой подзадаче, а клиент и сервер должны быть одной версии (D-071). С сабмодулями одна правка стала бы несколькими коммитами и обновлением ссылок, CI проверял бы сочетания версий. У прикладных модулей свои разработчики и версии, механизм внешних модулей для них уже есть.</td><td><span class="badge b-acc">принято</span></td></tr>
   </table>
 </section>
 <!-- END:decisions -->
@@ -807,6 +912,8 @@
   <h2>История изменений</h2>
   <table>
     <tr><th>Дата</th><th>Изменение</th></tr>
+    <tr><td>2026-12-20</td><td>Принято D-073 по предложению владельца разделить проект на сабмодули: ядро остаётся одним репозиторием, прикладные модули выносятся в свои репозитории, когда это понадобится.</td></tr>
+    <tr><td>2026-12-20</td><td>Добавлена карта проекта в начале документа: части репозитория, зависимости между ними и что уже работает. В меню добавлен этап 3.</td></tr>
     <tr><td>2026-12-20</td><td>Подзадача 3.1 готова: тесты владельца зелёные (174). Подзадача 3.2 отложена: владелец опишет улучшения архитектуры.</td></tr>
     <tr><td>2026-12-20</td><td>Принято D-072 по идее владельца: <code>run</code> базы не меняет, а только проверяет; обновляет их администратор командой <code>update-infobase ИМЯ</code> или <code>--all</code>; второй сервер на том же списке баз не запускается. Уточнены D-033 и D-062, в план 3.2 добавлены ошибка клиента у закрытой базы и её повторная проверка. Подзадача 3.1 доделана под D-072.</td></tr>
     <tr><td>2026-12-20</td><td>Подзадача 3.1 написана, ждёт сборки и тестов: команда <code>run</code>, файл настроек вместо <code>PLATFORM_POSTGRES</code>, пул подключений и блокировка таблиц открытых баз, язык сортировки ICU новой базы. Блокировка таблиц — отдельный ключ, не тот, что у <code>lockDatabase</code>: иначе пул работающего сервера ждал бы сам себя. Пул пока не проверяет живость подключений: это нужно с первым его пользователем, Fetch в 3.4.</td></tr>
