@@ -33,6 +33,13 @@ std::unique_ptr<Transaction> PostgresConnection::begin() {
     });
 }
 
+std::unique_ptr<Transaction> PostgresConnection::beginSnapshot() {
+    return detail::translateErrors("Не удалось начать транзакцию", [this] {
+        return std::make_unique<PostgresTransaction>(connection_,
+                                                     PostgresTransaction::Mode::Snapshot);
+    });
+}
+
 bool PostgresConnection::tryLockTables() {
     return detail::translateErrors("Не удалось заблокировать таблицы базы", [this] {
         pqxx::nontransaction query(connection_);

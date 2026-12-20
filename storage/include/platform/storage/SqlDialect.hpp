@@ -4,6 +4,7 @@
 #include <platform/storage/DatabaseEngine.hpp>
 #include <platform/storage/TableDefinition.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -87,6 +88,12 @@ public:
     // Значения columns.
     virtual std::string insertRow(const std::string& table,
                                   const std::vector<std::string>& columns) const = 0;
+    // Значения columns для каждой из rowCount строк подряд.
+    virtual std::string insertRows(const std::string& table,
+                                   const std::vector<std::string>& columns,
+                                   std::size_t rowCount) const = 0;
+    // Больше параметров в одном запросе СУБД не принимает.
+    virtual std::size_t maxParameters() const noexcept = 0;
     // Значения columns, затем id строки.
     virtual std::string updateRow(const std::string& table,
                                   const std::vector<std::string>& columns) const = 0;

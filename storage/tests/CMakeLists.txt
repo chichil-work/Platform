@@ -7,6 +7,7 @@ platform_add_test(
         RecordStorageTest.cpp
         ReorganizationTest.cpp
         TableDefinitionTest.cpp
+        TableRowsTest.cpp
     LIBS
         platform::storage
         PkgConfig::libpqxx

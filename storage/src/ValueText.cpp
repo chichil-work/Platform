@@ -34,9 +34,30 @@ std::optional<bool> parseBoolean(const std::string& text) noexcept {
 
 template <typename T> kernel::Value require(std::optional<T> value, const std::string& text) {
     if (!value) {
-        throw StorageError("Значение в журнале изменений не подходит к типу поля: " + text);
+        throw StorageError("Значение \"" + text + "\" не подходит к типу");
     }
     return *std::move(value);
+}
+
+ColumnKind columnKind(kernel::FieldKind kind) {
+    switch (kind) {
+    case kernel::FieldKind::Boolean:
+        return ColumnKind::Boolean;
+    case kernel::FieldKind::Integer:
+        return ColumnKind::Integer;
+    case kernel::FieldKind::Decimal:
+        return ColumnKind::Decimal;
+    case kernel::FieldKind::String:
+    case kernel::FieldKind::Text:
+        return ColumnKind::Text;
+    case kernel::FieldKind::Date:
+        return ColumnKind::Date;
+    case kernel::FieldKind::DateTime:
+        return ColumnKind::DateTime;
+    case kernel::FieldKind::Reference:
+        return ColumnKind::Uuid;
+    }
+    throw StorageError("Неизвестный тип поля");
 }
 
 } // namespace
@@ -54,29 +75,38 @@ std::optional<std::string> valueText(const kernel::Value& value) {
                       value);
 }
 
-kernel::Value parseValueText(const std::optional<std::string>& text,
-                             const kernel::FieldType& type) {
+kernel::Value parseValueText(const std::optional<std::string>& text, ColumnKind kind) {
+    if (kind == ColumnKind::Other) {
+        throw StorageError("Значение колонки типа, которого нет в платформе, не прочитать");
+    }
     if (!text) {
         return {};
     }
-    switch (type.kind()) {
-    case kernel::FieldKind::Boolean:
+    switch (kind) {
+    case ColumnKind::Boolean:
         return require(parseBoolean(*text), *text);
-    case kernel::FieldKind::Integer:
+    case ColumnKind::Integer:
         return require(parseInteger(*text), *text);
-    case kernel::FieldKind::Decimal:
+    case ColumnKind::Decimal:
         return require(kernel::Decimal::parse(*text), *text);
-    case kernel::FieldKind::String:
-    case kernel::FieldKind::Text:
+    case ColumnKind::String:
+    case ColumnKind::Text:
         return *text;
-    case kernel::FieldKind::Date:
+    case ColumnKind::Date:
         return require(kernel::Date::parse(*text), *text);
-    case kernel::FieldKind::DateTime:
+    case ColumnKind::DateTime:
         return require(kernel::DateTime::parse(*text), *text);
-    case kernel::FieldKind::Reference:
+    case ColumnKind::Uuid:
         return require(kernel::Uuid::parse(*text), *text);
+    case ColumnKind::Other:
+        break;
     }
-    throw StorageError("Неизвестный тип поля");
+    throw StorageError("Неизвестный тип колонки");
+}
+
+kernel::Value parseValueText(const std::optional<std::string>& text,
+                             const kernel::FieldType& type) {
+    return parseValueText(text, columnKind(type.kind()));
 }
 
 } // namespace platform::storage::detail

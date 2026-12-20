@@ -2,6 +2,8 @@
 
 #include <platform/storage/TableDefinition.hpp>
 
+#include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +24,10 @@ public:
     virtual std::vector<Row> query(const std::string& sql) = 0;
     // Значения параметров передаются отдельно от SQL, поэтому любой текст в них безопасен.
     virtual std::vector<Row> query(const std::string& sql, const Row& parameters) = 0;
+    // Строки запроса частями не больше batchSize: в памяти одна часть, а не весь результат.
+    // Пока идёт чтение, другие запросы в этой транзакции выполнять нельзя.
+    virtual void queryInBatches(const std::string& sql, std::size_t batchSize,
+                                const std::function<void(const std::vector<Row>&)>& consume) = 0;
     virtual bool tableExists(const std::string& table) = 0;
     // Все таблицы базы, колонки в порядке создания.
     virtual std::vector<TableDefinition> readTables() = 0;

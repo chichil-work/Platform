@@ -2,6 +2,7 @@
 
 #include <platform/storage/SqlDialect.hpp>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -40,6 +41,9 @@ public:
                                          const ColumnType& to) const override;
     std::string insertRow(const std::string& table,
                           const std::vector<std::string>& columns) const override;
+    std::string insertRows(const std::string& table, const std::vector<std::string>& columns,
+                           std::size_t rowCount) const override;
+    std::size_t maxParameters() const noexcept override;
     std::string updateRow(const std::string& table,
                           const std::vector<std::string>& columns) const override;
     std::string deleteRow(const std::string& table) const override;

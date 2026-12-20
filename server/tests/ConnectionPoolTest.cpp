@@ -22,6 +22,7 @@ public:
     std::string serverVersion() override { return "fake"; }
     const platform::storage::SqlDialect& dialect() const noexcept override { std::abort(); }
     std::unique_ptr<platform::storage::Transaction> begin() override { return nullptr; }
+    std::unique_ptr<platform::storage::Transaction> beginSnapshot() override { return nullptr; }
     bool tryLockTables() override { return true; }
     void execute(const std::vector<std::string>& /*statements*/) override {}
 };

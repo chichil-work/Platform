@@ -471,6 +471,25 @@ std::string PostgresDialect::insertRow(const std::string& table,
            ")";
 }
 
+std::string PostgresDialect::insertRows(const std::string& table,
+                                        const std::vector<std::string>& columns,
+                                        std::size_t rowCount) const {
+    std::string values;
+    std::size_t number = 0;
+    for (std::size_t row = 0; row < rowCount; ++row) {
+        values += row == 0 ? "(" : ", (";
+        for (std::size_t column = 0; column < columns.size(); ++column) {
+            values += (column == 0 ? "" : ", ") + parameter(++number);
+        }
+        values += ')';
+    }
+    return "INSERT INTO " + quotedName(table) + " (" + nameList(columns) + ") VALUES " + values;
+}
+
+std::size_t PostgresDialect::maxParameters() const noexcept {
+    return 65535;
+}
+
 std::string PostgresDialect::updateRow(const std::string& table,
                                        const std::vector<std::string>& columns) const {
     std::string assignments;

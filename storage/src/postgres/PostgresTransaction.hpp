@@ -3,6 +3,8 @@
 #include "Pqxx.hpp"
 #include <platform/storage/Transaction.hpp>
 
+#include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -14,11 +16,15 @@ constexpr long long kTablesLockKey = 7305812948;
 
 class PostgresTransaction : public Transaction {
 public:
-    explicit PostgresTransaction(pqxx::connection& connection);
+    enum class Mode { ReadWrite, Snapshot };
+
+    explicit PostgresTransaction(pqxx::connection& connection, Mode mode = Mode::ReadWrite);
 
     void execute(const std::string& sql) override;
     std::vector<Row> query(const std::string& sql) override;
     std::vector<Row> query(const std::string& sql, const Row& parameters) override;
+    void queryInBatches(const std::string& sql, std::size_t batchSize,
+                        const std::function<void(const std::vector<Row>&)>& consume) override;
     bool tableExists(const std::string& table) override;
     std::vector<TableDefinition> readTables() override;
     void lockDatabase() override;

@@ -3,6 +3,7 @@
 #include "../TranslateErrors.hpp"
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -107,7 +108,13 @@ ColumnDefinition parseColumn(const Transaction::Row& row) {
 
 } // namespace
 
-PostgresTransaction::PostgresTransaction(pqxx::connection& connection) : work_(connection) {}
+PostgresTransaction::PostgresTransaction(pqxx::connection& connection, Mode mode)
+    : work_(connection) {
+    if (mode == Mode::Snapshot) {
+        // Должна идти первой: снимок берётся при первом запросе транзакции.
+        execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    }
+}
 
 void PostgresTransaction::execute(const std::string& sql) {
     detail::translateErrors(kError, [&] { work_.exec(sql); });
@@ -130,6 +137,26 @@ std::vector<Transaction::Row> PostgresTransaction::query(const std::string& sql,
         }
         return toRows(work_.exec_params(sql, values));
     });
+}
+
+void PostgresTransaction::queryInBatches(
+    const std::string& sql, std::size_t batchSize,
+    const std::function<void(const std::vector<Row>&)>& consume) {
+    if (batchSize == 0) {
+        throw StorageError("Часть строк не может быть пустой");
+    }
+    // Курсор живёт до конца транзакции, если чтение прервётся исключением.
+    execute("DECLARE platform_batches NO SCROLL CURSOR FOR " + sql);
+    const std::string fetch =
+        "FETCH FORWARD " + std::to_string(batchSize) + " FROM platform_batches";
+    for (;;) {
+        const std::vector<Row> rows = query(fetch);
+        if (rows.empty()) {
+            break;
+        }
+        consume(rows);
+    }
+    execute("CLOSE platform_batches");
 }
 
 bool PostgresTransaction::tableExists(const std::string& table) {

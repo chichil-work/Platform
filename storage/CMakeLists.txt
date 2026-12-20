@@ -11,6 +11,7 @@ add_library(platform_storage STATIC
     include/platform/storage/SqlDialect.hpp
     include/platform/storage/StorageError.hpp
     include/platform/storage/TableDefinition.hpp
+    include/platform/storage/TableRows.hpp
     include/platform/storage/Transaction.hpp
     src/ColumnMove.cpp
     src/CompareTables.cpp
@@ -22,6 +23,7 @@ add_library(platform_storage STATIC
     src/RecordStorage.cpp
     src/Reorganization.cpp
     src/TableDefinition.cpp
+    src/TableRows.cpp
     src/TranslateErrors.hpp
     src/ValueText.cpp
     src/ValueText.hpp
