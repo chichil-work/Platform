@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BackupFile.hpp"
 #include "ConnectionPool.hpp"
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/ColumnMove.hpp>
@@ -9,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -135,6 +137,10 @@ public:
     // работающий сервер или другая команда, не удаляет - StorageError. Если самой базы в СУБД уже
     // нет, только убирает имя из списка.
     void drop(const std::string& name);
+    // Резервная копия базы в файл (D-075): все таблицы на один момент, в том числе на открытой
+    // базе и на базе, которой нужно обновление. Таблицы не меняет, блокировок не берёт.
+    // BackupError, если файл уже есть или его не записать; StorageError - ошибка базы.
+    BackupContents backup(const std::string& name, const std::filesystem::path& file);
 
     // Реорганизует таблицы. Ошибка самой реорганизации - это состояние Failed, а не исключение.
     InfobaseStatus update(const std::string& name, DataLossPolicy policy);

@@ -3,21 +3,60 @@
 #include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/kernel/Version.hpp>
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/DatabaseServer.hpp>
 #include <platform/storage/StorageError.hpp>
+#include <platform/storage/TableRows.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <string>
 #include <utility>
+#include <variant>
 
 namespace platform::server {
 
 namespace {
 
 using storage::StorageError;
+
+// Строк в одной части при чтении базы для копии.
+constexpr std::size_t kBackupBatch = 1000;
+
+std::size_t columnIndex(const storage::TableDefinition& table, const std::string& name) {
+    for (std::size_t i = 0; i < table.columns.size(); ++i) {
+        if (table.columns[i].name == name) {
+            return i;
+        }
+    }
+    throw StorageError("В таблице " + table.name + " нет колонки " + name);
+}
+
+// Версии модулей из служебной таблицы реорганизации. Нет таблицы - нет и версий.
+std::vector<BackupModule> moduleVersions(storage::Transaction& snapshot,
+                                         const storage::SqlDialect& dialect,
+                                         const std::vector<storage::TableDefinition>& tables) {
+    std::vector<BackupModule> modules;
+    for (const storage::TableDefinition& table : tables) {
+        if (table.name != storage::kModuleTable) {
+            continue;
+        }
+        const std::size_t moduleColumn = columnIndex(table, "module");
+        const std::size_t versionColumn = columnIndex(table, "version");
+        storage::readTableRows(snapshot, dialect, table, kBackupBatch,
+                               [&](const std::vector<storage::ValueRow>& rows) {
+                                   for (const storage::ValueRow& row : rows) {
+                                       modules.push_back(
+                                           {std::get<std::string>(row.at(moduleColumn)),
+                                            std::get<std::int64_t>(row.at(versionColumn))});
+                                   }
+                               });
+    }
+    return modules;
+}
 
 // Отделяет информационные базы от остальных баз в той же СУБД.
 constexpr const char* kDatabasePrefix = "infobase_";
@@ -241,6 +280,45 @@ void InfobaseManager::drop(const std::string& name) {
     // Если фиксация не удастся уже после удаления базы, имя останется в списке, а повторная
     // команда его уберёт.
     transaction->commit();
+}
+
+BackupContents InfobaseManager::backup(const std::string& name, const std::filesystem::path& file) {
+    const Infobase infobase = existing(name);
+    const auto connection = server_->connect(infobase.database);
+    std::vector<std::string> names;
+    for (const storage::TableDefinition& table : connection->begin()->readTables()) {
+        names.push_back(table.name);
+    }
+    const auto snapshot = connection->beginSnapshot();
+    snapshot->lockForReading(names);
+    const std::vector<storage::TableDefinition> tables = snapshot->readTables();
+    if (tables.size() != names.size() ||
+        !std::equal(tables.begin(), tables.end(), names.begin(),
+                    [](const storage::TableDefinition& table, const std::string& tableName) {
+                        return table.name == tableName;
+                    })) {
+        throw StorageError("Таблицы базы " + name +
+                           " изменились во время копии. Повторите команду");
+    }
+    // До создания файла: копия либо полная, либо её нет.
+    for (const storage::TableDefinition& table : tables) {
+        storage::requireKnownColumns(table);
+    }
+    BackupHeader header;
+    header.platformVersion = std::string(kernel::version());
+    header.sourceEngine = engineName(infobase.engine);
+    header.infobase = infobase.name;
+    header.locale = infobase.locale;
+    header.createdAt = kernel::DateTime::now().toString();
+    header.modules = moduleVersions(*snapshot, connection->dialect(), tables);
+    BackupWriter writer(file, header);
+    for (const storage::TableDefinition& table : tables) {
+        writer.beginTable(table);
+        storage::readTableRows(
+            *snapshot, connection->dialect(), table, kBackupBatch,
+            [&writer](const std::vector<storage::ValueRow>& rows) { writer.writeRows(rows); });
+    }
+    return writer.finish();
 }
 
 InfobaseStatus InfobaseManager::update(const std::string& name, DataLossPolicy policy) {

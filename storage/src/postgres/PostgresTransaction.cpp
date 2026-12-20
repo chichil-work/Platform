@@ -193,6 +193,18 @@ bool PostgresTransaction::tryLockTables() {
     return query("SELECT pg_try_advisory_xact_lock(" + key + ")").at(0).at(0) == "t";
 }
 
+void PostgresTransaction::lockForReading(const std::vector<std::string>& tables) {
+    if (tables.empty()) {
+        return;
+    }
+    std::string names;
+    for (const std::string& table : tables) {
+        names += (names.empty() ? "" : ", ") + work_.quote_name(table);
+    }
+    // Как у pg_dump: строки не блокируются, ALTER, TRUNCATE и DROP ждут конца транзакции.
+    execute("LOCK TABLE " + names + " IN ACCESS SHARE MODE");
+}
+
 void PostgresTransaction::checkReferences() {
     execute("SET CONSTRAINTS ALL IMMEDIATE");
     execute("SET CONSTRAINTS ALL DEFERRED");

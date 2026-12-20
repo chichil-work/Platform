@@ -1,0 +1,86 @@
+// Файл резервной копии информационной базы (D-075). Не зависит от СУБД: значения в тексте
+// платформы. Номера полей никогда не меняются и не используются повторно: копию старой сборки
+// читает новая. Номер удалённого поля заносится в reserved.
+//
+// Файл: "PLATFORM-BACKUP\n", затем части Frame подряд, перед каждой - её длина, 4 байта от
+// младшего. Порядок: header, для каждой таблицы table_start, rows (сколько угодно), table_end,
+// в конце footer.
+
+syntax = "proto3";
+
+package platform.server.backup.v1;
+
+message Module {
+  string name = 1;
+  sint64 version = 2;
+}
+
+// Паспорт копии.
+message Header {
+  // Версия формата файла: растёт, когда старая сборка уже не прочитает новый файл.
+  uint32 format = 1;
+  string platform_version = 2;
+  // СУБД, с которой снята копия: "postgresql".
+  string source_engine = 3;
+  string infobase = 4;
+  // Пусто - язык сортировки не задан.
+  string locale = 5;
+  // Время начала копии в UTC: "2026-12-20T10:20:30.123456Z".
+  string created_at = 6;
+  repeated Module modules = 7;
+}
+
+message Column {
+  string name = 1;
+  // boolean, integer, decimal, string, text, date, datetime, uuid.
+  string kind = 2;
+  sint32 precision = 3;
+  sint32 scale = 4;
+  uint64 max_length = 5;
+  bool not_null = 6;
+  bool primary_key = 7;
+  bool indexed = 8;
+  // Пусто - колонка не ссылается на другую таблицу.
+  string reference_table = 9;
+  bool reference_cascade = 10;
+}
+
+message TableStart {
+  string name = 1;
+  repeated Column columns = 2;
+}
+
+// Значение в тексте платформы.
+message Cell {
+  bool is_null = 1;
+  string text = 2;
+}
+
+message Row {
+  repeated Cell cells = 1;
+}
+
+message RowBatch {
+  repeated Row rows = 1;
+}
+
+message TableEnd {
+  uint64 rows = 1;
+}
+
+message Footer {
+  uint64 tables = 1;
+  uint64 rows = 2;
+  // CRC-32 всех байтов файла до footer: ловит обрыв и порчу, но не подделку.
+  uint32 crc32 = 3;
+}
+
+message Frame {
+  oneof part {
+    Header header = 1;
+    TableStart table_start = 2;
+    RowBatch rows = 3;
+    TableEnd table_end = 4;
+    Footer footer = 5;
+  }
+}

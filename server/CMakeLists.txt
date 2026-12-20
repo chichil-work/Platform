@@ -1,5 +1,33 @@
+# Формат файла резервной копии (D-075).
+set(protoRoot "${CMAKE_CURRENT_SOURCE_DIR}/proto")
+set(generatedRoot "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(protoFile "${protoRoot}/platform/server/backup.proto")
+set(generatedFiles
+    "${generatedRoot}/platform/server/backup.pb.cc"
+    "${generatedRoot}/platform/server/backup.pb.h"
+)
+
+file(MAKE_DIRECTORY "${generatedRoot}")
+add_custom_command(
+    OUTPUT ${generatedFiles}
+    COMMAND protobuf::protoc
+        "--proto_path=${protoRoot}"
+        "--cpp_out=${generatedRoot}"
+        "${protoFile}"
+    DEPENDS "${protoFile}" protobuf::protoc
+    COMMENT "Generating C++ from backup.proto"
+    VERBATIM
+)
+
+# Сгенерированный код не наш: строгие предупреждения к нему не применяются.
+add_library(platform_server_backup_proto STATIC ${generatedFiles})
+target_include_directories(platform_server_backup_proto SYSTEM PUBLIC "${generatedRoot}")
+target_link_libraries(platform_server_backup_proto PUBLIC protobuf::libprotobuf)
+
 # Функции сервера отдельно от main: их вызывают команды, тесты, а позже и менеджер сервера.
 add_library(platform_server_core STATIC
+    src/BackupFile.cpp
+    src/BackupFile.hpp
     src/CommandLine.cpp
     src/CommandLine.hpp
     src/ConnectionPool.cpp
@@ -21,6 +49,7 @@ target_include_directories(platform_server_core PUBLIC "${CMAKE_CURRENT_SOURCE_D
 find_package(Threads REQUIRED)
 target_link_libraries(platform_server_core
     PUBLIC platform::kernel platform::storage Threads::Threads
+    PRIVATE platform_server_backup_proto
 )
 # Все модули, которые добавил platform_add_module (D-058).
 platform_link_modules(platform_server_core)

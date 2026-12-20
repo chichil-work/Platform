@@ -30,6 +30,9 @@ constexpr const char* kHelp =
     "  platform_server list-infobases          показать информационные базы\n"
     "  platform_server drop-infobase ИМЯ       показать, что будет удалено\n"
     "      --allow-data-loss                   удалить базу безвозвратно\n"
+    "  platform_server backup-infobase ИМЯ ФАЙЛ\n"
+    "                                          сделать резервную копию базы, в том числе\n"
+    "                                          работающей\n"
     "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
     "      --allow-data-loss                   разрешить изменение значений, о котором\n"
     "                                          предупредил сервер\n"
@@ -177,9 +180,23 @@ int createInfobase(const std::string& name, const std::string& locale, InfobaseM
     return 0;
 }
 
-std::string megabytes(std::uint64_t bytes) {
-    constexpr std::uint64_t kMegabyte = 1024 * 1024;
+// Меньше мегабайта - в килобайтах с округлением вверх, иначе в мегабайтах.
+std::string sizeText(std::uint64_t bytes) {
+    constexpr std::uint64_t kKilobyte = 1024;
+    constexpr std::uint64_t kMegabyte = 1024 * kKilobyte;
+    if (bytes < kMegabyte) {
+        return std::to_string((bytes + kKilobyte - 1) / kKilobyte) + " КБ";
+    }
     return std::to_string((bytes + kMegabyte / 2) / kMegabyte) + " МБ";
+}
+
+int backupInfobase(const std::string& name, const std::string& file, InfobaseManager& manager,
+                   std::ostream& output) {
+    const BackupContents contents = manager.backup(name, file);
+    output << "Копия информационной базы " << name << " записана в " << file << '\n'
+           << "    таблиц: " << contents.tables.size() << ", строк: " << contents.rows << ", "
+           << sizeText(contents.bytes) << '\n';
+    return 0;
 }
 
 int dropInfobase(const std::string& name, DataLossPolicy policy, InfobaseManager& manager,
@@ -192,7 +209,7 @@ int dropInfobase(const std::string& name, DataLossPolicy policy, InfobaseManager
     const std::optional<std::uint64_t> size = manager.size(name);
     output << name << ": будет удалена безвозвратно\n";
     if (size) {
-        output << "    данные базы, " << megabytes(*size) << '\n';
+        output << "    данные базы, " << sizeText(*size) << '\n';
     } else {
         output << "    самой базы в PostgreSQL уже нет, из списка уберётся только имя\n";
     }
@@ -386,6 +403,9 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         }
         if (command == "drop-infobase" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
             return dropInfobase(arguments[1], DataLossPolicy::Allow, manager, output);
+        }
+        if (command == "backup-infobase" && arguments.size() == 3) {
+            return backupInfobase(arguments[1], arguments[2], manager, output);
         }
         if (command == "update-infobase" && arguments.size() == 2 && arguments[1] == kAll) {
             return updateAll(manager, output);

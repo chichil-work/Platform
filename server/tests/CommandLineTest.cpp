@@ -1,17 +1,26 @@
 #include "CommandLine.hpp"
 
+#include "BackupFile.hpp"
 #include "InfobaseTest.hpp"
+#include <platform/kernel/Version.hpp>
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 using platform::kernel::FieldType;
+using platform::server::BackupContents;
+using platform::server::BackupError;
 using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
+using platform::server::readBackup;
 using platform::server::runCommand;
 using platform::server::RunEnvironment;
 using platform::server::test::InfobaseTest;
@@ -72,6 +81,8 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"add-demo-data", "a", "b"},
         {"drop-infobase"},
         {"drop-infobase", "a", "--force"},
+        {"backup-infobase", "a"},
+        {"backup-infobase", "a", "f", "--force"},
         {"update-infobase", "--all", "a"},
         {"draft-migration"},
     };
@@ -165,6 +176,71 @@ TEST_F(InfobaseTest, DropInfobaseAsksAndKeepsOpenOne) {
 }
 
 // Смена типа: "12.50" в строку из трёх символов не помещается.
+// Копия открытой базы: файл только для владельца, паспорт и строки читаются, прежняя копия не
+// перезаписывается, обрезанная и испорченная копии не читаются.
+TEST_F(InfobaseTest, BackupInfobaseWritesCheckedFile) {
+    namespace fs = std::filesystem;
+    manager(firstVersion()).create(name_);
+    addBolt(name_);
+    const fs::path directory = fs::temp_directory_path() / name_;
+    fs::create_directories(directory);
+    const fs::path file = directory / "copy.backup";
+    const std::vector<std::string> backup = {"backup-infobase", name_, file.string()};
+    {
+        const OpenedInfobases opened = manager(firstVersion()).openAll(1);
+        ASSERT_EQ(opened.infobases.size(), 1U);
+        const Result made = run(backup, manager(firstVersion()));
+        EXPECT_EQ(made.code, 0) << made.errors;
+        EXPECT_TRUE(contains(made.output, "записана в " + file.string())) << made.output;
+    }
+    EXPECT_FALSE(fs::exists(file.string() + ".part"));
+    EXPECT_EQ(fs::status(file).permissions() & fs::perms::all,
+              fs::perms::owner_read | fs::perms::owner_write);
+
+    std::vector<std::string> titles;
+    const BackupContents contents =
+        readBackup(file, [&](const platform::storage::TableDefinition& table,
+                             const std::vector<platform::storage::ValueRow>& rows) {
+            if (table.name != "trade_product") {
+                return;
+            }
+            for (std::size_t i = 0; i < table.columns.size(); ++i) {
+                if (table.columns[i].name == "title") {
+                    for (const platform::storage::ValueRow& row : rows) {
+                        titles.push_back(std::get<std::string>(row.at(i)));
+                    }
+                }
+            }
+        });
+    EXPECT_EQ(contents.header.infobase, name_);
+    EXPECT_EQ(contents.header.locale, "ru-RU");
+    EXPECT_EQ(contents.header.sourceEngine, "postgresql");
+    EXPECT_EQ(contents.header.platformVersion, platform::kernel::version());
+    EXPECT_FALSE(contents.header.modules.empty());
+    EXPECT_EQ(titles, std::vector<std::string>{"Болт"});
+    EXPECT_EQ(contents.bytes, fs::file_size(file));
+
+    const Result again = run(backup, manager(firstVersion()));
+    EXPECT_EQ(again.code, 1);
+    EXPECT_TRUE(contains(again.errors, "уже есть")) << again.errors;
+    EXPECT_NO_THROW(readBackup(file));
+
+    std::string bytes(fs::file_size(file), '\0');
+    std::ifstream input(file, std::ios::binary);
+    input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    const auto damaged = [&](const std::string& content) {
+        const fs::path path = directory / "damaged.backup";
+        std::ofstream(path, std::ios::binary | std::ios::trunc) << content;
+        EXPECT_THROW(readBackup(path), BackupError);
+    };
+    damaged(bytes.substr(0, bytes.size() - 10));
+    std::string flipped = bytes;
+    flipped[flipped.size() / 2] = static_cast<char>(flipped[flipped.size() / 2] ^ 0x55);
+    damaged(flipped);
+    damaged("не копия");
+    fs::remove_all(directory);
+}
+
 TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     manager(firstVersion()).create(name_);
     addBolt(name_);
