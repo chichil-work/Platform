@@ -13,7 +13,7 @@ inline constexpr std::uint32_t kProtocolVersion = 1;
 
 inline constexpr std::uint16_t kDefaultPort = 7430;
 
-// Предел сообщения до Handshake: незнакомому клиенту большие сообщения не нужны.
+// Предел сообщения до входа пользователя: незнакомому клиенту большие сообщения не нужны.
 inline constexpr std::size_t kMaxGreetingBytes = 64 * 1024;
 
 // Почему сервер отказал. Те же числа - в envelope.proto.
@@ -28,7 +28,9 @@ enum class ErrorCode : int {
     // Таблицы базы ещё не обновлены под версию сервера (D-072).
     InfobaseNotUpdated = 5,
     InfobaseUnavailable = 6,
-    Internal = 7
+    Internal = 7,
+    // Неверный логин или пароль. Других подробностей нет: по ним подбирают логины.
+    AuthFailed = 8
 };
 
 // SHA-256 описания схемы, 32 байта (D-064).

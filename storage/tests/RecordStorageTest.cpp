@@ -302,6 +302,28 @@ TEST_F(RecordStorageTest, RequiresMandatoryFieldsExceptForDeletionMark) {
     }
 }
 
+// Правила platform_user проверяются и без проверки обязательных полей (D-026, D-065).
+TEST_F(RecordStorageTest, ProtectsUsers) {
+    Record administrator = load("platform_user", kAdministratorUserId).value();
+    administrator.setDeleted(true);
+    EXPECT_THROW(save(administrator), ValidationFailed);
+    EXPECT_FALSE(load("platform_user", kAdministratorUserId)->isDeleted());
+
+    administrator = load("platform_user", kAdministratorUserId).value();
+    administrator.set("login", std::string("admin"));
+    save(administrator);
+    Record user = newRecord("platform_user");
+    user.set("name", std::string("Иванов"));
+    user.set("login", std::string("ADMIN"));
+    EXPECT_THROW(save(user), ValidationFailed);
+    user.set("login", std::string("ivanov"));
+    EXPECT_NO_THROW(save(user));
+    // Свой логин не мешает.
+    administrator = load("platform_user", kAdministratorUserId).value();
+    administrator.set("name", std::string("Главный"));
+    EXPECT_NO_THROW(save(administrator));
+}
+
 // Пока документ со ссылкой на товар не сохранён до конца, сам товар можно менять.
 TEST_F(RecordStorageTest, ReferenceDoesNotBlockSavingTarget) {
     Record product = savedProduct("Болт");

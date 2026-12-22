@@ -2,6 +2,7 @@
 
 #include "BackupFile.hpp"
 #include "ConnectionPool.hpp"
+#include "LoginAttempts.hpp"
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/ColumnMove.hpp>
 #include <platform/storage/DatabaseServer.hpp>
@@ -113,9 +114,11 @@ public:
 
     const Infobase& infobase() const noexcept { return infobase_; }
     ConnectionPool& pool() noexcept { return pool_; }
+    LoginAttempts& loginAttempts() noexcept { return loginAttempts_; }
 
 private:
     Infobase infobase_;
+    LoginAttempts loginAttempts_;
     // Держит блокировку таблиц. Закрывается после пула.
     std::unique_ptr<storage::Connection> lock_;
     ConnectionPool pool_;
@@ -193,6 +196,12 @@ public:
     std::vector<storage::DeletedObject> purgeDeleted(const std::string& name);
 
     // Удалённые колонки базы с полями для переноса (D-052). База не меняется.
+    // Пароль пользователя с логином login (D-065). Возвращает имя пользователя. Можно и при
+    // работающем сервере: меняется только строка пароля. StorageError - нет такого пользователя,
+    // это Система, он помечен на удаление, пароль пуст или база не обновлена под эту версию.
+    std::string setPassword(const std::string& name, const std::string& login,
+                            const std::string& password);
+
     std::vector<storage::DeletedColumn> deletedColumns(const std::string& name);
     // Перенос значений удалённой колонки в поле (D-052, D-057): Ask - только посчитать, Allow -
     // перенести от имени Системы. Таблицы должны быть приведены к описанию, см. update.

@@ -1,6 +1,7 @@
 #include "FieldTypeText.hpp"
 #include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/storage/Accounts.hpp>
 #include <platform/storage/Reorganization.hpp>
 #include <platform/storage/StorageError.hpp>
 
@@ -194,16 +195,22 @@ private:
     // Служебные таблицы только дополняются: база должна открываться и старой сборкой.
     void ensureServiceTables() {
         const std::vector<TableDefinition> actual = transaction_.readTables();
+        // В новой базе служебные таблицы создаются молча.
+        const bool reorganized = findByName(actual, kModuleTable) != nullptr;
         std::vector<TableDefinition> missing;
         for (const TableDefinition& table : reorganizationTables()) {
             const TableDefinition* existing = findByName(actual, table.name);
             if (existing == nullptr) {
                 missing.push_back(table);
+                if (reorganized) {
+                    act("создана служебная таблица " + table.name);
+                }
                 continue;
             }
             for (const ColumnDefinition& column : table.columns) {
                 if (findByName(existing->columns, column.name) == nullptr) {
                     execute(dialect_.addColumn(table.name, column));
+                    act("добавлена колонка " + table.name + "." + column.name);
                 }
             }
         }
@@ -854,6 +861,10 @@ std::vector<TableDefinition> reorganizationTables() {
     const ColumnType moment{ColumnKind::DateTime};
     ColumnDefinition module = required("module", identifier);
     module.primaryKey = true;
+    // Хеш с параметрами и солью текстом, см. server/src/Password.hpp.
+    constexpr std::size_t kHashLength = 200;
+    ColumnDefinition userId = required("user_id", {ColumnKind::Uuid});
+    userId.primaryKey = true;
     return {
         {kModuleTable,
          {module, required("version", {ColumnKind::Integer}), required("updated_at", moment)}},
@@ -865,6 +876,10 @@ std::vector<TableDefinition> reorganizationTables() {
           required("original_name", identifier),
           required("reason", {ColumnKind::String, 0, 0, kReasonLength}),
           required("deleted_at", moment)}},
+        // Без внешнего ключа: служебные таблицы создаются раньше platform_user.
+        {kPasswordTable,
+         {userId, required("hash", {ColumnKind::String, 0, 0, kHashLength}),
+          required("updated_at", moment)}},
     };
 }
 

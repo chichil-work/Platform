@@ -113,6 +113,11 @@ public:
     // Изменённые значения тех же сохранений по возрастанию версии.
     // Колонки: version, table_name, row_id, column_name, old_value, new_value.
     virtual std::string selectChangeValues() const = 0;
+    // Пользователи по логину без учёта регистра, по возрастанию id. Параметр: логин.
+    // Колонки: id, name, deleted, хеш пароля или NULL.
+    virtual std::string selectAccounts() const = 0;
+    // Только platform_user, без таблицы паролей. Параметр: логин. Колонка: id.
+    virtual std::string selectUsersByLogin() const = 0;
 
     // Имя таблицы или колонки в SQL. Имена приходят и из базы, поэтому подходит любое.
     virtual std::string quoteName(std::string_view name) const = 0;

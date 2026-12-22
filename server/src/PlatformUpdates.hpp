@@ -5,7 +5,7 @@
 
 namespace platform::server {
 
-// Обновления служебного модуля platform: встроенные пользователи.
+// Обновления служебного модуля platform: встроенные пользователи и их логины.
 storage::ModuleUpdates platformUpdates();
 
 // Серверная часть служебного модуля.

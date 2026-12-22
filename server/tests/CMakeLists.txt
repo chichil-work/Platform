@@ -6,6 +6,7 @@ platform_add_test(
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
         NetworkServerTest.cpp
+        PasswordTest.cpp
         SettingsTest.cpp
         TradeUpgradeTest.cpp
     LIBS

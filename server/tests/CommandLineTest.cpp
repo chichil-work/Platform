@@ -85,6 +85,8 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"backup-infobase", "a", "f", "--force"},
         {"restore-infobase", "a"},
         {"restore-infobase", "a", "f", "--force"},
+        {"set-password", "a"},
+        {"set-password", "a", "b", "c"},
         {"update-infobase", "--all", "a"},
         {"draft-migration"},
     };
@@ -426,4 +428,29 @@ TEST_F(InfobaseTest, RunWaitsForExplicitUpdate) {
     EXPECT_EQ(updated.output, name_ + ": готова\n    добавлена колонка trade_product.note\n");
     EXPECT_EQ(run({"update-infobase", name_}, manager(second)).output, name_ + ": готова\n");
     EXPECT_TRUE(contains(run({"run"}, manager(second), stopAtOnce).output, "открыто баз: 1"));
+}
+
+TEST_F(InfobaseTest, SetPasswordCommand) {
+    manager(firstVersion()).create(name_);
+    RunEnvironment environment;
+    environment.readPassword = [] { return std::string("секрет"); };
+
+    Result result = run({"set-password", name_, "ADMIN"}, manager(firstVersion()), environment);
+    EXPECT_EQ(result.code, 0) << result.errors;
+    EXPECT_EQ(result.output, name_ + ": пароль пользователя «Администратор» задан\n");
+    // Повторно - замена, а не вторая строка.
+    EXPECT_EQ(run({"set-password", name_, "admin"}, manager(firstVersion()), environment).code, 0);
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM platform__password"), "1");
+    EXPECT_EQ(query(name_, "SELECT left(hash, 7) FROM platform__password"), "scrypt$");
+
+    result = run({"set-password", name_, "system"}, manager(firstVersion()), environment);
+    EXPECT_EQ(result.code, 1);
+    EXPECT_TRUE(contains(result.errors, "«Система» по сети не входит")) << result.errors;
+    result = run({"set-password", name_, "nobody"}, manager(firstVersion()), environment);
+    EXPECT_EQ(result.code, 1);
+    EXPECT_TRUE(contains(result.errors, "нет пользователя с логином «nobody»")) << result.errors;
+    environment.readPassword = [] { return std::string(); };
+    result = run({"set-password", name_, "user"}, manager(firstVersion()), environment);
+    EXPECT_EQ(result.code, 1);
+    EXPECT_TRUE(contains(result.errors, "Пароль не может быть пустым")) << result.errors;
 }

@@ -1,5 +1,6 @@
 #include "NetworkServer.hpp"
 
+#include "Login.hpp"
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/MessageChannel.hpp>
 #include <platform/protocol/Protocol.hpp>
@@ -22,9 +23,11 @@
 #include <pthread.h>
 
 #include <algorithm>
+#include <chrono>
 #include <csignal>
 #include <cstddef>
 #include <exception>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -107,6 +110,10 @@ struct NetworkServer::State {
 
     asio::awaitable<void> accept();
     asio::awaitable<InfobaseRegistry::Attempt> openInfobase(std::string name);
+    asio::awaitable<LoginCandidate> findCandidate(std::shared_ptr<OpenInfobase> infobase,
+                                                  std::string login);
+    asio::awaitable<std::optional<LoginUser>> checkPassword(LoginCandidate candidate,
+                                                            std::string password);
 
     asio::io_context context{1};
     asio::ssl::context tls{asio::ssl::context::tls_server};
@@ -129,47 +136,54 @@ struct NetworkServer::State {
 class NetworkServer::State::Session {
 public:
     Session(tcp::socket socket, State& server)
-        : server_(server), channel_(std::move(socket), server.tls) {}
+        : server_(server), channel_(std::move(socket), server.tls), delay_(server.context),
+          greetingDeadline_(std::chrono::steady_clock::now() + server.timeouts.handshake) {}
 
     asio::awaitable<void> run();
-    // Без начатого запроса соединение закрывается сразу, иначе - после ответа.
+    // Без начатого запроса соединение закрывается сразу, иначе - после ответа. Задержка входа
+    // прерывается.
     void stop() noexcept {
         if (!busy_) {
             channel_.close();
         }
+        delay_.cancel();
     }
 
 private:
     asio::awaitable<v1::Envelope> answer(const v1::Envelope& request);
     asio::awaitable<void> handshake(const v1::Handshake& request, v1::Envelope& reply);
+    asio::awaitable<void> login(const v1::Auth& request, v1::Envelope& reply);
 
     State& server_;
     protocol::MessageChannel channel_;
+    asio::steady_timer delay_;
+    // До входа срок общий на всё: отказы и Ping его не продлевают.
+    std::chrono::steady_clock::time_point greetingDeadline_;
     // Выбирается в Handshake.
     std::shared_ptr<OpenInfobase> infobase_;
+    // После входа.
+    std::optional<LoginUser> user_;
     // Запрос принят, ответ ещё не отправлен.
     bool busy_ = false;
 };
 
 asio::awaitable<void> NetworkServer::State::Session::run() {
-    channel_.expiresAfter(server_.timeouts.handshake);
+    channel_.expiresAt(greetingDeadline_);
     co_await channel_.stream().async_handshake(asio::ssl::stream_base::server, asio::use_awaitable);
     while (!server_.stopping) {
-        const std::size_t limit =
-            infobase_ ? protocol::kMaxMessageBytes : protocol::kMaxGreetingBytes;
+        const std::size_t limit = user_ ? protocol::kMaxMessageBytes : protocol::kMaxGreetingBytes;
         const v1::Envelope request = co_await channel_.read(limit);
         busy_ = true;
-        // ServerInfo и Ping до Handshake срок не продлевают.
-        const bool renews = infobase_ != nullptr || request.has_handshake();
-        if (renews) {
-            channel_.cancelDeadline();
-        }
+        // Пока сервер думает или ждёт задержки входа, срок не идёт.
+        channel_.cancelDeadline();
         const v1::Envelope reply = co_await answer(request);
-        if (renews) {
-            channel_.expiresAfter(infobase_ ? server_.timeouts.idle : server_.timeouts.handshake);
-        }
         co_await channel_.write(reply);
         busy_ = false;
+        if (user_) {
+            channel_.expiresAfter(server_.timeouts.idle);
+        } else {
+            channel_.expiresAt(greetingDeadline_);
+        }
     }
 }
 
@@ -186,6 +200,9 @@ asio::awaitable<v1::Envelope> NetworkServer::State::Session::answer(const v1::En
         break;
     case v1::Envelope::kHandshake:
         co_await handshake(request.handshake(), reply);
+        break;
+    case v1::Envelope::kAuth:
+        co_await login(request.auth(), reply);
         break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
@@ -248,6 +265,70 @@ asio::awaitable<void> NetworkServer::State::Session::handshake(const v1::Handsha
                  "Сервер проверяет информационную базу, повторите через минуту");
         break;
     }
+}
+
+asio::awaitable<void> NetworkServer::State::Session::login(const v1::Auth& request,
+                                                           v1::Envelope& reply) {
+    if (!infobase_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала выберите информационную базу");
+        co_return;
+    }
+    if (user_) {
+        setError(reply, ErrorCode::BadRequest, "Вход уже выполнен");
+        co_return;
+    }
+    std::optional<LoginUser> user;
+    std::string failure;
+    LoginAttempts& attempts = infobase_->loginAttempts();
+    const std::chrono::milliseconds firstDelay = server_.timeouts.loginDelay;
+    LoginCandidate candidate;
+    try {
+        candidate = co_await asio::co_spawn(*server_.workers,
+                                            server_.findCandidate(infobase_, request.login()),
+                                            asio::use_awaitable);
+        const auto now = LoginAttempts::Clock::now();
+        const auto slot = attempts.reserve(candidate.key, firstDelay, now);
+        if (slot > now) {
+            delay_.expires_at(slot);
+            error_code cancelled;
+            co_await delay_.async_wait(asio::redirect_error(asio::use_awaitable, cancelled));
+        }
+        if (server_.stopping) {
+            setError(reply, ErrorCode::InfobaseUnavailable, "Сервер останавливается");
+            co_return;
+        }
+        user = co_await asio::co_spawn(*server_.workers,
+                                       server_.checkPassword(candidate, request.password()),
+                                       asio::use_awaitable);
+    } catch (const std::exception& error) {
+        failure = error.what();
+    }
+    if (!failure.empty()) {
+        server_.log("Не удалось проверить пароль: " + failure);
+        setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
+        co_return;
+    }
+    if (!user) {
+        attempts.failed(candidate.key, firstDelay, LoginAttempts::Clock::now());
+        setError(reply, ErrorCode::AuthFailed, "Неверный логин или пароль");
+        co_return;
+    }
+    attempts.succeeded(candidate.key);
+    const kernel::Uuid::Bytes& id = user->id.bytes();
+    v1::AuthAccepted& accepted = *reply.mutable_auth_accepted();
+    accepted.set_user_id(reinterpret_cast<const char*>(id.data()), id.size());
+    accepted.set_user_name(user->name);
+    user_ = std::move(user);
+}
+
+asio::awaitable<LoginCandidate>
+NetworkServer::State::findCandidate(std::shared_ptr<OpenInfobase> infobase, std::string login) {
+    co_return findLoginCandidate(infobase->pool(), login);
+}
+
+asio::awaitable<std::optional<LoginUser>>
+NetworkServer::State::checkPassword(LoginCandidate candidate, std::string password) {
+    co_return checkLogin(candidate, password);
 }
 
 NetworkServer::State::State(const NetworkSettings& settings, InfobaseRegistry& infobases,

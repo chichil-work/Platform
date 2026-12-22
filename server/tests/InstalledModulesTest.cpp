@@ -88,6 +88,8 @@ TEST(InstalledModules, ReleasedFormatStays) {
     const ColumnType moment{ColumnKind::DateTime};
     ColumnDefinition module = required("module", name);
     module.primaryKey = true;
+    ColumnDefinition userId = required("user_id", {ColumnKind::Uuid});
+    userId.primaryKey = true;
     const std::vector<TableDefinition> released = {
         {"platform__module",
          {module, required("version", {ColumnKind::Integer}), required("updated_at", moment)}},
@@ -98,6 +100,9 @@ TEST(InstalledModules, ReleasedFormatStays) {
          {required("table_name", name), required("column_name", name),
           required("original_name", name), required("reason", {ColumnKind::String, 0, 0, 20}),
           required("deleted_at", moment)}},
+        {"platform__password",
+         {userId, required("hash", {ColumnKind::String, 0, 0, 200}),
+          required("updated_at", moment)}},
     };
     const std::vector<TableDefinition> tables = platform::storage::reorganizationTables();
     for (const TableDefinition& table : released) {
@@ -130,6 +135,7 @@ TEST_F(InfobaseTest, NewInfobaseHasUsersAndDemoDataOnce) {
     for (const BuiltinUser& user : builtinUsers()) {
         const std::string condition = " FROM platform_user WHERE id = '" + user.id.toString() + "'";
         EXPECT_EQ(query(name_, "SELECT name" + condition), user.name);
+        EXPECT_EQ(query(name_, "SELECT login" + condition), user.login);
         EXPECT_EQ(query(name_, "SELECT created_by" + condition), kSystemUserId.toString());
         EXPECT_EQ(query(name_, "SELECT updated_by" + condition), kSystemUserId.toString());
         EXPECT_EQ(query(name_, "SELECT version" + condition), "1");

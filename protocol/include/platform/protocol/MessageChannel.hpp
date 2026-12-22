@@ -39,6 +39,8 @@ public:
 
     // Закроет соединение через timeout, если срок не перенести и не отменить.
     void expiresAfter(std::chrono::milliseconds timeout);
+    // Срок уже прошёл - закроет сразу.
+    void expiresAt(std::chrono::steady_clock::time_point deadline);
     void cancelDeadline();
     // Соединение закрыто по сроку.
     bool expired() const noexcept;

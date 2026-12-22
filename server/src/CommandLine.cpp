@@ -55,6 +55,8 @@ constexpr const char* kHelp =
     "      --overwrite                         и в заполненные поля, где значение другое\n"
     "      --allow-data-loss                   перенести\n"
     "  platform_server add-demo-data ИМЯ       добавить демо-данные модулей\n"
+    "  platform_server set-password ИМЯ ЛОГИН  задать пароль пользователя базы; пароль\n"
+    "                                          спрашивается в терминале\n"
     "  platform_server help                    показать эту справку\n";
 
 void printLosses(const InfobaseStatus& status, std::ostream& output) {
@@ -425,6 +427,18 @@ int moveColumn(const std::string& name, const storage::ColumnMove& move, DataLos
     return 0;
 }
 
+int setPassword(const std::string& name, const std::string& login, InfobaseManager& manager,
+                const RunEnvironment& environment, std::ostream& output, std::ostream& errors) {
+    if (!environment.readPassword) {
+        errors << "Пароль не прочитать\n";
+        return 1;
+    }
+    const std::string password = environment.readPassword();
+    const std::string user = manager.setPassword(name, login, password);
+    output << name << ": пароль пользователя «" << user << "» задан\n";
+    return 0;
+}
+
 int addDemoData(const std::string& name, InfobaseManager& manager, std::ostream& output) {
     const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
     printStatus(status, output);
@@ -507,6 +521,9 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
             return moveColumn(
                 arguments[1], {arguments[2], arguments[3], arguments[4], options->overwrite},
                 options->confirmed ? DataLossPolicy::Allow : DataLossPolicy::Ask, manager, output);
+        }
+        if (command == "set-password" && arguments.size() == 3) {
+            return setPassword(arguments[1], arguments[2], manager, environment, output, errors);
         }
         if (command == "add-demo-data" && arguments.size() == 2) {
             return addDemoData(arguments[1], manager, output);

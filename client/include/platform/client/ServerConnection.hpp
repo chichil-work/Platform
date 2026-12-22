@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/Schema.hpp>
+#include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 
 #include <chrono>
@@ -41,6 +42,12 @@ struct ServerInfo {
     std::string platformVersion;
 };
 
+// Пользователь, который вошёл.
+struct User {
+    kernel::Uuid id;
+    std::string name;
+};
+
 // Соединение с сервером (D-070). Каждый вызов ждёт ответа, вызывать из одного потока.
 // Бросает ConnectionError, ServerError, а на непонятный ответ - protocol::ProtocolError.
 class ServerConnection {
@@ -57,6 +64,10 @@ public:
     // Сверяет версии и схемы и выбирает информационную базу, один раз на соединение. Клиент другой
     // версии не работает: ServerError с кодом VersionMismatch (D-071).
     void openInfobase(const std::string& name, const kernel::Schema& schema);
+    // Вход после openInfobase (D-065), один раз на соединение. Неверный логин или пароль -
+    // ServerError с кодом AuthFailed; после него сервер отвечает с растущей задержкой. До входа у
+    // соединения 10 секунд с подключения, поэтому пароль нужно спросить до него.
+    User login(const std::string& login, const std::string& password);
     // Сервер закрывает соединение после 5 минут без сообщений, ping его продлевает.
     void ping();
 

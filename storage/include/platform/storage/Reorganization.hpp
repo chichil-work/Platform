@@ -92,8 +92,10 @@ struct ReorganizationReport {
     std::vector<TableDifference> differences;
 };
 
-// Служебные таблицы реорганизации: версии модулей, прежние имена и удалённое (D-050). Их
-// устройство только растёт: база, которую открыла новая сборка, должна открываться и старой.
+// Служебные таблицы реорганизации: версии модулей, прежние имена и удалённое (D-050), а также
+// пароли (kPasswordTable, D-065). Их устройство только растёт: база, которую открыла новая сборка,
+// должна открываться и старой. Таблица или колонка, которой не хватает в уже реорганизованной
+// базе, - действие реорганизации: run такую базу не откроет (D-072).
 inline constexpr const char* kModuleTable = "platform__module";
 inline constexpr const char* kRenameTable = "platform__rename";
 inline constexpr const char* kDeletedTable = "platform__deleted";

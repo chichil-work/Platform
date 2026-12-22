@@ -2,7 +2,9 @@
 
 #include "../Hash.hpp"
 #include "../Overloaded.hpp"
+#include <platform/kernel/PlatformUser.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/storage/Accounts.hpp>
 #include <platform/storage/StorageError.hpp>
 
 #include <algorithm>
@@ -532,6 +534,18 @@ std::string PostgresDialect::selectChangeValues() const {
            " c ON c.\"id\" = v.\"change_id\""
            " WHERE c.\"record\" = $1 AND c.\"record_id\" = $2 AND c.\"version\" >= $3"
            " ORDER BY c.\"version\", v.\"table_name\", v.\"row_id\" NULLS FIRST, v.\"column_name\"";
+}
+
+std::string PostgresDialect::selectAccounts() const {
+    return "SELECT u.\"id\", u.\"name\", u.\"deleted\", p.\"hash\" FROM " +
+           quotedName(kernel::PlatformUser::kRecordName) + " u LEFT JOIN " +
+           quotedName(kPasswordTable) +
+           " p ON p.\"user_id\" = u.\"id\" WHERE lower(u.\"login\") = lower($1) ORDER BY u.\"id\"";
+}
+
+std::string PostgresDialect::selectUsersByLogin() const {
+    return "SELECT \"id\" FROM " + quotedName(kernel::PlatformUser::kRecordName) +
+           " WHERE lower(\"login\") = lower($1) ORDER BY \"id\"";
 }
 
 std::string PostgresDialect::quoteName(std::string_view name) const {

@@ -94,7 +94,11 @@ asio::awaitable<void> MessageChannel::send(std::string frame) {
 }
 
 void MessageChannel::expiresAfter(std::chrono::milliseconds timeout) {
-    core_->deadline.expires_after(timeout);
+    expiresAt(std::chrono::steady_clock::now() + timeout);
+}
+
+void MessageChannel::expiresAt(std::chrono::steady_clock::time_point deadline) {
+    core_->deadline.expires_at(deadline);
     core_->deadline.async_wait(
         [weak = std::weak_ptr<Core>(core_)](const boost::system::error_code& error) {
             const std::shared_ptr<Core> core = weak.lock();

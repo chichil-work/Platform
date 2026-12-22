@@ -15,6 +15,8 @@
 #include <boost/system/error_code.hpp>
 #include <boost/system/system_error.hpp>
 
+#include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <utility>
 
@@ -150,6 +152,22 @@ void ServerConnection::openInfobase(const std::string& name, const kernel::Schem
     if (!state_->request(std::move(message)).has_handshake_accepted()) {
         throw protocol::ProtocolError("Сервер прислал не то, что просили");
     }
+}
+
+User ServerConnection::login(const std::string& login, const std::string& password) {
+    v1::Envelope message;
+    v1::Auth& auth = *message.mutable_auth();
+    auth.set_login(login);
+    auth.set_password(password);
+    const v1::Envelope reply = state_->request(std::move(message));
+    kernel::Uuid::Bytes id{};
+    if (!reply.has_auth_accepted() || reply.auth_accepted().user_id().size() != id.size()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+    const std::string& bytes = reply.auth_accepted().user_id();
+    std::transform(bytes.begin(), bytes.end(), id.begin(),
+                   [](char byte) { return static_cast<std::uint8_t>(byte); });
+    return {kernel::Uuid(id), reply.auth_accepted().user_name()};
 }
 
 void ServerConnection::ping() {

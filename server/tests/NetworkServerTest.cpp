@@ -4,6 +4,7 @@
 #include "InfobaseTest.hpp"
 #include "TestCertificate.hpp"
 #include <platform/client/ServerConnection.hpp>
+#include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/MessageChannel.hpp>
@@ -31,7 +32,9 @@ using namespace std::chrono_literals;
 using platform::client::ConnectionError;
 using platform::client::ServerConnection;
 using platform::client::ServerError;
+using platform::client::User;
 using platform::kernel::FieldType;
+using platform::kernel::kAdministratorUserId;
 using platform::kernel::Schema;
 using platform::protocol::ErrorCode;
 using platform::server::DataLossPolicy;
@@ -126,6 +129,31 @@ TEST_F(InfobaseTest, ClosedInfobaseOpensAfterUpdate) {
     EXPECT_NO_THROW(connection.openInfobase(name_, next));
     // Теперь базу держит сервер.
     EXPECT_EQ(manager(next).update(name_, DataLossPolicy::Ask).state, InfobaseState::Busy);
+}
+
+// Неверный пароль удлиняет ожидание следующей попытки к той же учётной записи (D-065).
+TEST_F(InfobaseTest, ClientLogsIn) {
+    InfobaseManager databases = manager(firstVersion());
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    OpenedInfobases opened = databases.openAll(1);
+    const RunningServer server(manager(firstVersion()), std::move(opened), {10s, 5min, 200ms});
+
+    ServerConnection connection(server.address());
+    EXPECT_EQ(refusal([&] { connection.login("admin", "секрет"); }), ErrorCode::BadRequest);
+    connection.openInfobase(name_, firstVersion());
+    EXPECT_EQ(refusal([&] { connection.login("system", ""); }), ErrorCode::AuthFailed);
+    EXPECT_EQ(refusal([&] { connection.login("nobody", "секрет"); }), ErrorCode::AuthFailed);
+    EXPECT_EQ(refusal([&] { connection.login("admin", "неверный"); }), ErrorCode::AuthFailed);
+    const auto started = std::chrono::steady_clock::now();
+    EXPECT_EQ(refusal([&] { connection.login("ADMIN", "неверный"); }), ErrorCode::AuthFailed);
+    EXPECT_GE(std::chrono::steady_clock::now() - started, 200ms);
+
+    const User user = connection.login("Admin", "секрет");
+    EXPECT_EQ(user.id, kAdministratorUserId);
+    EXPECT_EQ(user.name, "Администратор");
+    EXPECT_EQ(refusal([&] { connection.login("admin", "секрет"); }), ErrorCode::BadRequest);
+    EXPECT_NO_THROW(connection.ping());
 }
 
 TEST(NetworkServer, ClosesWrongConnections) {

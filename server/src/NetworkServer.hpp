@@ -21,10 +21,12 @@ public:
 
 // Сроки соединения (D-063).
 struct NetworkTimeouts {
-    // От подключения до Handshake, вместе с рукопожатием TLS.
+    // От подключения до входа пользователя, вместе с рукопожатием TLS и Handshake.
     std::chrono::milliseconds handshake = std::chrono::seconds(10);
-    // Без сообщений после Handshake.
+    // Без сообщений после входа.
     std::chrono::milliseconds idle = std::chrono::minutes(5);
+    // Задержка после первого неверного пароля, дальше она удваивается (D-065).
+    std::chrono::milliseconds loginDelay = std::chrono::seconds(1);
 };
 
 // Принимает клиентов по TCP + TLS. Соединения обслуживает один поток, долгую работу с базой -

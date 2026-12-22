@@ -23,13 +23,26 @@ CROSS JOIN (SELECT '00000000-0000-8000-8000-000000000003'::uuid AS id) AS author
 ON CONFLICT (id) DO NOTHING
 )";
 
+// Логины встроенных пользователей (D-065). Логин, который уже задан, не меняется.
+constexpr const char* kSetBuiltinLogins = R"(
+UPDATE platform_user SET login = builtin.login
+FROM (VALUES
+    ('00000000-0000-8000-8000-000000000001', 'admin'),
+    ('00000000-0000-8000-8000-000000000002', 'user'),
+    ('00000000-0000-8000-8000-000000000003', 'system')
+) AS builtin (id, login)
+WHERE platform_user.id = builtin.id::uuid AND platform_user.login IS NULL
+)";
+
 } // namespace
 
 storage::ModuleUpdates platformUpdates() {
     return {std::string(kernel::kPlatformModuleName),
-            1,
+            2,
             {storage::sqlHandler(1, "create_builtin_users",
-                                 {{storage::DatabaseEngine::PostgreSql, kInsertBuiltinUsers}})}};
+                                 {{storage::DatabaseEngine::PostgreSql, kInsertBuiltinUsers}}),
+             storage::sqlHandler(2, "set_builtin_logins",
+                                 {{storage::DatabaseEngine::PostgreSql, kSetBuiltinLogins}})}};
 }
 
 const kernel::Module& PlatformServerModule::shared() const {

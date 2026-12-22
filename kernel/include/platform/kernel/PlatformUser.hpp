@@ -3,6 +3,7 @@
 #include <platform/kernel/FieldKey.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 
+#include <cstddef>
 #include <string>
 #include <string_view>
 
@@ -12,6 +13,10 @@ namespace platform::kernel {
 struct PlatformUser {
     static constexpr std::string_view kRecordName = "platform_user";
     static constexpr FieldKey<std::string> kName{"name"};
+    // Для входа (D-065). Сравнивается без учёта регистра и должен быть единственным в базе.
+    // Пусто - пользователь не входит.
+    static constexpr FieldKey<std::string> kLogin{"login"};
+    static constexpr std::size_t kMaxLoginLength = 64;
 
     static RecordDescriptor describe();
 };

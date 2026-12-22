@@ -111,7 +111,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-21</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-22</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -177,6 +177,13 @@ printf 'address = 127.0.0.1\ncertificate = %s\nkey = %s\n' \
   <pre class="out">Platform client 0.0.1
 Platform server 0.0.1</pre>
   <p>С чужим файлом сертификата, например <code>/etc/ssl/certs/ca-certificates.crt</code>, клиент должен отказаться: «Нет связи с сервером».</p>
+  <h3 id="password-check">Проверить пароль</h3>
+  <p>База <code>demo</code>, созданная до 3.3, сначала обновляется: <code>./build/release/bin/platform_server update-infobase demo</code> — среди действий «создана служебная таблица platform__password» и «версия модуля platform: 1 → 2». Затем:</p>
+  <pre>./build/release/bin/platform_server set-password demo admin
+psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__password p JOIN platform_user u ON u.id = p.user_id'</pre>
+  <pre class="out">demo: пароль пользователя «Администратор» задан
+admin|scrypt$15$8$1$</pre>
+  <p>Вход по сети проверяют тесты: консольный клиент научится входить в подзадаче 3.8.</p>
   <h3 id="drop-check">Удалить и снова создать базу</h3>
   <p>Проверяет <code>drop-infobase</code> (D-074) и работу сервера без баз. Все команды — из корня проекта, <code>S=./build/release/bin/platform_server</code>.</p>
   <ol>

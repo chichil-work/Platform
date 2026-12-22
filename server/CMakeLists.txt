@@ -38,9 +38,15 @@ add_library(platform_server_core STATIC
     src/InfobaseRegistry.hpp
     src/InstalledModules.cpp
     src/InstalledModules.hpp
+    src/Login.cpp
+    src/Login.hpp
+    src/LoginAttempts.cpp
+    src/LoginAttempts.hpp
     src/ModuleEntries.hpp
     src/NetworkServer.cpp
     src/NetworkServer.hpp
+    src/Password.cpp
+    src/Password.hpp
     src/PlatformUpdates.cpp
     src/PlatformUpdates.hpp
     src/Settings.cpp
@@ -52,7 +58,7 @@ target_include_directories(platform_server_core PUBLIC "${CMAKE_CURRENT_SOURCE_D
 # Threads: пул подключений берут из разных потоков, main ждёт сигнала через pthread_sigmask.
 target_link_libraries(platform_server_core
     PUBLIC platform::kernel platform::protocol platform::storage Threads::Threads
-    PRIVATE platform::transport platform_server_backup_proto
+    PRIVATE platform::transport platform_server_backup_proto OpenSSL::Crypto
 )
 # Все модули, которые добавил platform_add_module (D-058).
 platform_link_modules(platform_server_core)

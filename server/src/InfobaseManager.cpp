@@ -1,10 +1,12 @@
 #include "InfobaseManager.hpp"
 
+#include "Password.hpp"
 #include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/Version.hpp>
+#include <platform/storage/Accounts.hpp>
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/DatabaseServer.hpp>
 #include <platform/storage/StorageError.hpp>
@@ -493,6 +495,41 @@ std::vector<storage::DeletedObject> InfobaseManager::purgeDeleted(const std::str
         storage::purgeDeleted(*transaction, connection->dialect());
     transaction->commit();
     return purged;
+}
+
+std::string InfobaseManager::setPassword(const std::string& name, const std::string& login,
+                                         const std::string& password) {
+    if (password.empty()) {
+        throw StorageError("Пароль не может быть пустым");
+    }
+    const auto connection = server_->connect(existing(name).database);
+    const auto transaction = connection->begin();
+    if (!transaction->tableExists(storage::kPasswordTable) ||
+        !transaction->tableExists(std::string(kernel::PlatformUser::kRecordName))) {
+        throw StorageError("База " + name +
+                           " не обновлена под версию сервера: platform_server update-infobase " +
+                           name);
+    }
+    const std::vector<storage::Account> accounts =
+        storage::findAccounts(*transaction, connection->dialect(), login);
+    if (accounts.empty()) {
+        throw StorageError("В базе " + name + " нет пользователя с логином «" + login + "»");
+    }
+    if (accounts.size() > 1) {
+        throw StorageError("В базе " + name + " логин «" + login +
+                           "» у нескольких пользователей: смените его лишним");
+    }
+    const storage::Account& account = accounts.front();
+    if (account.id == kernel::kSystemUserId) {
+        throw StorageError("Пользователь «Система» по сети не входит, пароль ему не нужен");
+    }
+    if (account.deleted) {
+        throw StorageError("Пользователь «" + account.name + "» помечен на удаление");
+    }
+    storage::setPasswordHash(*transaction, connection->dialect(), account.id,
+                             hashPassword(password));
+    transaction->commit();
+    return account.name;
 }
 
 std::vector<storage::DeletedColumn> InfobaseManager::deletedColumns(const std::string& name) {

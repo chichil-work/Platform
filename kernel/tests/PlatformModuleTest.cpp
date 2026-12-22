@@ -19,6 +19,9 @@ TEST(PlatformModule, DescribesUsers) {
     ASSERT_NE(name, nullptr);
     EXPECT_TRUE(name->required);
     EXPECT_EQ(name->type, FieldType::string(100));
+    const auto* login = user->fields.find(PlatformUser::kLogin.name);
+    ASSERT_NE(login, nullptr);
+    EXPECT_FALSE(login->required);
 }
 
 // Эти id попадут в базы заказчиков: менять их нельзя.
@@ -32,6 +35,7 @@ TEST(PlatformModule, BuiltinUserIdsAreFixed) {
     EXPECT_EQ(builtinUsers()[2].id, kSystemUserId);
     for (const BuiltinUser& user : builtinUsers()) {
         EXPECT_FALSE(user.name.empty());
+        EXPECT_FALSE(user.login.empty());
         EXPECT_TRUE(isBuiltinUser(user.id));
     }
     EXPECT_FALSE(isBuiltinUser(Uuid{}));

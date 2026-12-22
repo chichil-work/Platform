@@ -7,9 +7,10 @@ namespace platform::kernel {
 
 const std::array<BuiltinUser, 3>& builtinUsers() noexcept {
     static constexpr std::array<BuiltinUser, 3> kUsers = {{
-        {kAdministratorUserId, "Администратор"},
-        {kRegularUserId, "Пользователь"},
-        {kSystemUserId, "Система"},
+        {kAdministratorUserId, "Администратор", "admin"},
+        {kRegularUserId, "Пользователь", "user"},
+        // По сети не входит (D-065), логин - чтобы его не занял другой пользователь.
+        {kSystemUserId, "Система", "system"},
     }};
     return kUsers;
 }

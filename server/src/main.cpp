@@ -6,6 +6,8 @@
 #include <platform/storage/DatabaseServer.hpp>
 
 #include <pthread.h>
+#include <termios.h>
+#include <unistd.h>
 
 #include <csignal>
 #include <cstdlib>
@@ -31,6 +33,40 @@ void waitForTerminationSignal() {
     }
 }
 
+// Одна строка из терминала без отображения. Не терминал (файл, канал) - строка как есть.
+std::string readLine(const char* prompt, bool hidden) {
+    termios previous{};
+    if (hidden) {
+        std::cerr << prompt << std::flush;
+        tcgetattr(STDIN_FILENO, &previous);
+        termios silent = previous;
+        silent.c_lflag &= ~static_cast<tcflag_t>(ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &silent);
+    }
+    std::string line;
+    const bool read = static_cast<bool>(std::getline(std::cin, line));
+    if (hidden) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &previous);
+        std::cerr << '\n';
+    }
+    if (!read) {
+        throw std::runtime_error("Пароль не введён");
+    }
+    return line;
+}
+
+// Пароль не берётся из аргументов: их видно в ps и в истории команд.
+std::string readPassword() {
+    if (isatty(STDIN_FILENO) == 0) {
+        return readLine("", false);
+    }
+    std::string password = readLine("Новый пароль: ", true);
+    if (readLine("Повторите пароль: ", true) != password) {
+        throw std::runtime_error("Пароли не совпадают, пароль не изменён");
+    }
+    return password;
+}
+
 } // namespace
 
 int main(int argc, char* argv[]) {
@@ -51,8 +87,9 @@ int main(int argc, char* argv[]) {
         }
         platform::server::InfobaseManager manager(std::move(database),
                                                   platform::server::installedModules());
-        return platform::server::runCommand(arguments, manager, std::cout, std::cerr,
-                                            {std::move(settings), waitForTerminationSignal});
+        return platform::server::runCommand(
+            arguments, manager, std::cout, std::cerr,
+            {std::move(settings), waitForTerminationSignal, readPassword});
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

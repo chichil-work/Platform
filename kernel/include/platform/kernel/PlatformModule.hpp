@@ -25,6 +25,7 @@ inline constexpr Uuid kSystemUserId{
 struct BuiltinUser {
     Uuid id;
     std::string_view name;
+    std::string_view login;
 };
 
 const std::array<BuiltinUser, 3>& builtinUsers() noexcept;

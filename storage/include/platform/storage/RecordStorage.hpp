@@ -84,7 +84,8 @@ public:
     // прежней.
     //   kernel::VersionConflict - запись уже другой версии, actual() == 0 - её нет в базе;
     //   ValidationFailed - не заполнены обязательные поля. Если меняется только пометка удаления
-    //   или required - Skip, поля не проверяются;
+    //   или required - Skip, поля не проверяются. Всегда: встроенный пользователь помечается на
+    //   удаление или логин пользователя уже занят;
     //   kernel::KernelError - изменения не подходят к описанию Record;
     //   StorageError - у пакета нет id, запись встречается в нём дважды или ошибка СУБД. Ссылки на
     //   несуществующие записи находит commit().
@@ -129,6 +130,8 @@ private:
     std::vector<RecordChange> readChanges(const std::string& record, const kernel::Uuid& id,
                                           std::int64_t from);
 
+    // Правила platform_user, ValidationFailed.
+    void checkUser(const kernel::ChangeSet& changes);
     kernel::Record saveRecord(const kernel::ChangeSet& changes, const kernel::Uuid& commit,
                               const kernel::Uuid& user, const kernel::DateTime& time,
                               RequiredFields required);

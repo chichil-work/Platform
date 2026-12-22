@@ -1,4 +1,6 @@
 #include "ValueText.hpp"
+#include <platform/kernel/PlatformModule.hpp>
+#include <platform/storage/Accounts.hpp>
 #include <platform/storage/RecordStorage.hpp>
 
 #include <algorithm>
@@ -294,6 +296,28 @@ std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, co
     return result;
 }
 
+// Встроенных пользователей нельзя пометить на удаление (D-026), логин не может быть занят (D-065).
+// Одновременные сохранения с одним логином эта проверка не ловит.
+void RecordStorage::checkUser(const kernel::ChangeSet& changes) {
+    if (changes.deleted.value_or(false) && kernel::isBuiltinUser(changes.id)) {
+        throw ValidationFailed(
+            changes.record, {{"deleted", "Встроенного пользователя нельзя пометить на удаление"}});
+    }
+    for (const kernel::FieldValue& field : changes.fields) {
+        const auto* login = std::get_if<std::string>(&field.value);
+        if (field.field != kernel::PlatformUser::kLogin.name || login == nullptr ||
+            login->empty()) {
+            continue;
+        }
+        for (const kernel::Uuid& user : findUsersByLogin(transaction_, dialect_, *login)) {
+            if (user != changes.id) {
+                throw ValidationFailed(changes.record,
+                                       {{"login", "Логин «" + *login + "» уже занят"}});
+            }
+        }
+    }
+}
+
 std::vector<RecordChange> RecordStorage::history(std::string_view record, const Uuid& id) {
     return readChanges(schema_.get(record)->name, id, 1);
 }
@@ -364,6 +388,9 @@ kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const
 
     // Только то, что действительно отличается от записи в базе.
     const kernel::ChangeSet actual = record.collectChanges();
+    if (descriptor->name == kernel::PlatformUser::kRecordName) {
+        checkUser(actual);
+    }
     const kernel::SaveStamp stamp{record.version() + 1, user, time};
     // При создании значения в журнал не пишутся: они лежат в самой записи.
     std::vector<ValueChange> journal;
