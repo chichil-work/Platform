@@ -34,17 +34,48 @@ FROM (VALUES
 WHERE platform_user.id = builtin.id::uuid AND platform_user.login IS NULL
 )";
 
+// Встроенная роль «Администратор информационной базы» (D-066) от имени Системы.
+constexpr const char* kInsertAdministratorRole = R"(
+INSERT INTO platform_role
+    (id, version, deleted, created_by, created_at, updated_by, updated_at, name)
+VALUES ('00000000-0000-8000-8000-000000000101', 1, false,
+        '00000000-0000-8000-8000-000000000003', now(),
+        '00000000-0000-8000-8000-000000000003', now(), 'Администратор информационной базы')
+ON CONFLICT (id) DO NOTHING
+)";
+
+// Строка роли у встроенного администратора. Если строка добавлена, запись администратора
+// изменилась: её версия растёт, автор изменения - Система.
+constexpr const char* kGrantAdministratorRole = R"(
+WITH added AS (
+    INSERT INTO platform_user__roles (id, record_id, line_number, role)
+    VALUES ('00000000-0000-8000-8000-000000000201', '00000000-0000-8000-8000-000000000001', 1,
+            '00000000-0000-8000-8000-000000000101')
+    ON CONFLICT (id) DO NOTHING
+    RETURNING record_id
+)
+UPDATE platform_user
+SET version = version + 1, updated_by = '00000000-0000-8000-8000-000000000003', updated_at = now()
+WHERE id IN (SELECT record_id FROM added)
+)";
+
 } // namespace
 
 storage::ModuleUpdates platformUpdates() {
     return {.module = std::string(kernel::kPlatformModuleName),
-            .version = 2,
+            .version = 3,
             .handlers = {storage::sqlHandler(1, "create_builtin_users",
                                              {{.engine = storage::DatabaseEngine::PostgreSql,
                                                .sql = kInsertBuiltinUsers}}),
                          storage::sqlHandler(2, "set_builtin_logins",
                                              {{.engine = storage::DatabaseEngine::PostgreSql,
-                                               .sql = kSetBuiltinLogins}})}};
+                                               .sql = kSetBuiltinLogins}}),
+                         storage::sqlHandler(3, "create_administrator_role",
+                                             {{.engine = storage::DatabaseEngine::PostgreSql,
+                                               .sql = kInsertAdministratorRole}}),
+                         storage::sqlHandler(3, "grant_administrator_role",
+                                             {{.engine = storage::DatabaseEngine::PostgreSql,
+                                               .sql = kGrantAdministratorRole}})}};
 }
 
 const kernel::Module& PlatformServerModule::shared() const {

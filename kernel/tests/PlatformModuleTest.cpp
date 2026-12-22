@@ -29,6 +29,7 @@ TEST(PlatformModule, BuiltinUserIdsAreFixed) {
     EXPECT_EQ(kAdministratorUserId.toString(), "00000000-0000-8000-8000-000000000001");
     EXPECT_EQ(kRegularUserId.toString(), "00000000-0000-8000-8000-000000000002");
     EXPECT_EQ(kSystemUserId.toString(), "00000000-0000-8000-8000-000000000003");
+    EXPECT_EQ(kInfobaseAdministratorRoleId.toString(), "00000000-0000-8000-8000-000000000101");
 
     EXPECT_EQ(builtinUsers()[0].id, kAdministratorUserId);
     EXPECT_EQ(builtinUsers()[1].id, kRegularUserId);

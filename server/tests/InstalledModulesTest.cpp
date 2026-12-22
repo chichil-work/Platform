@@ -18,6 +18,8 @@
 
 using platform::kernel::BuiltinUser;
 using platform::kernel::builtinUsers;
+using platform::kernel::kAdministratorUserId;
+using platform::kernel::kInfobaseAdministratorRoleId;
 using platform::kernel::kSystemUserId;
 using platform::server::InfobaseManager;
 using platform::server::installedModules;
@@ -138,8 +140,14 @@ TEST_F(InfobaseTest, NewInfobaseHasUsersAndDemoDataOnce) {
         EXPECT_EQ(query(name_, "SELECT login" + condition), user.login);
         EXPECT_EQ(query(name_, "SELECT created_by" + condition), kSystemUserId.toString());
         EXPECT_EQ(query(name_, "SELECT updated_by" + condition), kSystemUserId.toString());
-        EXPECT_EQ(query(name_, "SELECT version" + condition), "1");
+        // Администратору Система потом выдала роль «Администратор информационной базы».
+        EXPECT_EQ(query(name_, "SELECT version" + condition),
+                  user.id == kAdministratorUserId ? "2" : "1");
     }
+    EXPECT_EQ(query(name_, "SELECT name FROM platform_role"), "Администратор информационной базы");
+    EXPECT_EQ(query(name_, "SELECT role::text FROM platform_user__roles WHERE record_id = '" +
+                               kAdministratorUserId.toString() + "'"),
+              kInfobaseAdministratorRoleId.toString());
 
     const auto addDemoData = [this] {
         std::ostringstream output;

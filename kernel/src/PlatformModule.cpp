@@ -26,7 +26,7 @@ ModuleDescriptor PlatformModule::descriptor() const {
 }
 
 std::vector<RecordDescriptor> PlatformModule::records() const {
-    return {PlatformUser::describe()};
+    return {PlatformUser::describe(), PlatformRole::describe()};
 }
 
 } // namespace platform::kernel

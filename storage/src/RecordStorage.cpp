@@ -1,5 +1,6 @@
 #include "ValueText.hpp"
 #include <platform/kernel/PlatformModule.hpp>
+#include <platform/kernel/PlatformRole.hpp>
 #include <platform/storage/Accounts.hpp>
 #include <platform/storage/RecordStorage.hpp>
 
@@ -321,13 +322,33 @@ std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, co
     return result;
 }
 
-// Встроенных пользователей нельзя пометить на удаление (D-026), логин не может быть занят (D-065).
+// Встроенных пользователей нельзя пометить на удаление (D-026), логин не может быть занят (D-065),
+// встроенный администратор не лишается роли «Администратор информационной базы» (D-066).
 // Одновременные сохранения с одним логином эта проверка не ловит.
-void RecordStorage::checkUser(const kernel::ChangeSet& changes) {
+void RecordStorage::checkUser(const kernel::ChangeSet& changes, const kernel::Record& record) {
     if (changes.deleted.value_or(false) && kernel::isBuiltinUser(changes.id)) {
         throw ValidationFailed(
             changes.record, changes.id,
             {{"deleted", "Встроенного пользователя нельзя пометить на удаление"}});
+    }
+    const bool rolesChanged = std::any_of(changes.tableParts.begin(), changes.tableParts.end(),
+                                          [](const kernel::TablePartChange& part) {
+                                              return part.part == kernel::PlatformUser::kRoles;
+                                          });
+    if (changes.id == kernel::kAdministratorUserId && rolesChanged) {
+        const std::vector<kernel::Row>& roles =
+            record.tablePart(kernel::PlatformUser::kRoles).rows();
+        const bool administrator =
+            std::any_of(roles.begin(), roles.end(), [](const kernel::Row& row) {
+                return row.get(kernel::PlatformUser::kRole) == kernel::kInfobaseAdministratorRoleId;
+            });
+        if (!administrator) {
+            throw ValidationFailed(
+                changes.record, changes.id,
+                {{std::string(kernel::PlatformUser::kRoles),
+                  "Встроенного администратора нельзя лишить роли «Администратор информационной "
+                  "базы»"}});
+        }
     }
     for (const kernel::FieldValue& field : changes.fields) {
         const auto* login = std::get_if<std::string>(&field.value);
@@ -341,6 +362,13 @@ void RecordStorage::checkUser(const kernel::ChangeSet& changes) {
                                        {{"login", "Логин «" + *login + "» уже занят"}});
             }
         }
+    }
+}
+
+void RecordStorage::checkRole(const kernel::ChangeSet& changes) {
+    if (changes.deleted.value_or(false) && changes.id == kernel::kInfobaseAdministratorRoleId) {
+        throw ValidationFailed(changes.record, changes.id,
+                               {{"deleted", "Встроенную роль нельзя пометить на удаление"}});
     }
 }
 
@@ -436,7 +464,9 @@ kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const
     // Только то, что действительно отличается от записи в базе.
     const kernel::ChangeSet actual = record.collectChanges();
     if (descriptor->name == kernel::PlatformUser::kRecordName) {
-        checkUser(actual);
+        checkUser(actual, record);
+    } else if (descriptor->name == kernel::PlatformRole::kRecordName) {
+        checkRole(actual);
     }
     const kernel::SaveStamp stamp{record.version() + 1, user, time};
     // При создании значения в журнал не пишутся: они лежат в самой записи.

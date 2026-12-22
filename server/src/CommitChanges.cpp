@@ -1,5 +1,6 @@
 #include "CommitChanges.hpp"
 
+#include <platform/storage/AccessRights.hpp>
 #include <platform/storage/RecordStorage.hpp>
 
 #include <algorithm>
@@ -10,6 +11,20 @@
 namespace platform::server {
 
 namespace {
+
+// Изменения полей и строк и создание - право на изменение, пометка удаления - своё право.
+void checkRights(const storage::AccessRights& rights, const kernel::Commit& commit) {
+    for (const kernel::ChangeSet& changes : commit.changes) {
+        const bool onlyDeletion = changes.deleted && changes.baseVersion != 0 &&
+                                  changes.fields.empty() && changes.tableParts.empty();
+        if (!onlyDeletion && !rights.canChange(changes.record)) {
+            throw CommitForbidden("Нет права изменять записи " + changes.record);
+        }
+        if (changes.deleted && !rights.canMarkDeleted(changes.record)) {
+            throw CommitForbidden("Нет права помечать на удаление записи " + changes.record);
+        }
+    }
+}
 
 // Прежний ответ, если пакет уже сохранён.
 std::optional<std::vector<protocol::SavedRecord>>
@@ -51,6 +66,7 @@ std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const ker
                                                  const kernel::Commit& commit) {
     const ConnectionPool::Lease connection = pool.acquire();
     const std::unique_ptr<storage::Transaction> transaction = connection->begin();
+    checkRights(storage::loadAccessRights(*transaction, connection->dialect(), user), commit);
     // Повтор, присланный, пока первый пакет ещё сохраняется, ждёт его и находит в журнале.
     transaction->lockKey("commit " + commit.id.toString());
     storage::RecordStorage storage(*transaction, connection->dialect(), schema);

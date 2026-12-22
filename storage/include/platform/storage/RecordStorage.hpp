@@ -160,8 +160,10 @@ private:
     std::vector<RecordChange> readChanges(const std::string& record, const kernel::Uuid& id,
                                           std::int64_t from);
 
-    // Правила platform_user, ValidationFailed.
-    void checkUser(const kernel::ChangeSet& changes);
+    // Правила platform_user и platform_role, ValidationFailed. changes - изменения, record - запись
+    // после них.
+    void checkUser(const kernel::ChangeSet& changes, const kernel::Record& record);
+    static void checkRole(const kernel::ChangeSet& changes);
     kernel::Record saveRecord(const kernel::ChangeSet& changes, const kernel::Uuid& commit,
                               const kernel::Uuid& user, const kernel::DateTime& time,
                               RequiredFields required);

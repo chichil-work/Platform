@@ -49,7 +49,8 @@ TEST(TableDefinition, EveryRecordAndTablePartHasTable) {
     for (const TableDefinition& table : describeTables(makeTestSchema())) {
         names.push_back(table.name);
     }
-    EXPECT_EQ(names, (Names{"platform_user", "trade_product", "trade_unit", "trade_receipt",
+    EXPECT_EQ(names, (Names{"platform_user", "platform_user__roles", "platform_role",
+                            "platform_role__rights", "trade_product", "trade_unit", "trade_receipt",
                             "trade_receipt__lines", "platform_change", "platform_change_value"}));
 }
 

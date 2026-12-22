@@ -121,6 +121,10 @@ public:
     virtual std::string selectAccounts() const = 0;
     // Только platform_user, без таблицы паролей. Параметр: логин. Колонка: id.
     virtual std::string selectUsersByLogin() const = 0;
+    // Права пользователя по его ролям, не помеченным на удаление (D-066). Параметр: id
+    // пользователя, не помеченного на удаление. Колонки: role, record, read, change, mark_deleted;
+    // у роли без строк прав последние четыре пусты.
+    virtual std::string selectUserRights() const = 0;
 
     // Имя таблицы или колонки в SQL. Имена приходят и из базы, поэтому подходит любое.
     virtual std::string quoteName(std::string_view name) const = 0;

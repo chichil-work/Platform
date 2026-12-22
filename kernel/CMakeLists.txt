@@ -9,6 +9,7 @@ add_library(platform_kernel STATIC
     include/platform/kernel/FieldValues.hpp
     include/platform/kernel/Module.hpp
     include/platform/kernel/PlatformModule.hpp
+    include/platform/kernel/PlatformRole.hpp
     include/platform/kernel/PlatformUser.hpp
     include/platform/kernel/Record.hpp
     include/platform/kernel/RecordDescriptor.hpp
@@ -28,6 +29,7 @@ add_library(platform_kernel STATIC
     src/FieldValues.cpp
     src/Module.cpp
     src/PlatformModule.cpp
+    src/PlatformRole.cpp
     src/PlatformUser.cpp
     src/Record.cpp
     src/RecordDescriptor.cpp

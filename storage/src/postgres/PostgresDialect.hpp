@@ -56,6 +56,7 @@ public:
     std::string selectCommit() const override;
     std::string selectAccounts() const override;
     std::string selectUsersByLogin() const override;
+    std::string selectUserRights() const override;
     std::string quoteName(std::string_view name) const override;
     std::string selectRows(const std::string& table, const std::vector<std::string>& columns,
                            const std::vector<std::string>& orderBy) const override;

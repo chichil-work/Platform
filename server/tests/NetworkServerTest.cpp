@@ -5,6 +5,7 @@
 #include "TestCertificate.hpp"
 #include <platform/client/ServerConnection.hpp>
 #include <platform/kernel/PlatformModule.hpp>
+#include <platform/kernel/PlatformRole.hpp>
 #include <platform/kernel/PlatformUser.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
@@ -26,7 +27,9 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -40,8 +43,12 @@ using platform::client::User;
 using platform::kernel::Commit;
 using platform::kernel::FieldType;
 using platform::kernel::kAdministratorUserId;
+using platform::kernel::kInfobaseAdministratorRoleId;
+using platform::kernel::kRegularUserId;
+using platform::kernel::PlatformRole;
 using platform::kernel::PlatformUser;
 using platform::kernel::Record;
+using platform::kernel::Row;
 using platform::kernel::Schema;
 using platform::kernel::Uuid;
 using platform::protocol::ErrorCode;
@@ -272,6 +279,93 @@ TEST_F(InfobaseTest, ClientCommits) {
     EXPECT_EQ(refusal([&] { connection.commit({Uuid::generateV7(), {orphan.collectChanges()}}); }),
               ErrorCode::MissingReference);
     EXPECT_NO_THROW(connection.ping());
+}
+
+// Права - объединение прав ролей пользователя, роли выдают обычным Commit (D-066, D-080).
+TEST_F(InfobaseTest, ClientRespectsRights) {
+    const Schema schema = firstVersion();
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    databases.setPassword(name_, "user", "пароль");
+    OpenedInfobases opened = databases.openAll(1);
+    const RunningServer server(manager(schema), std::move(opened));
+    const auto connect = [&](const std::string& login, const std::string& password) {
+        auto connection = std::make_unique<ServerConnection>(server.address());
+        connection->openInfobase(name_, schema);
+        connection->login(login, password);
+        return connection;
+    };
+    const auto admin = connect("admin", "секрет");
+    const auto user = connect("user", "пароль");
+    const auto save = [](ServerConnection& connection, Record& record) {
+        const std::vector<SavedRecord> saved =
+            connection.commit({Uuid::generateV7(), {record.collectChanges()}});
+        record.acceptChanges(saved.at(0).stamp.value());
+        return record.version();
+    };
+    const auto commitRefusal = [](ServerConnection& connection, const Record& record) {
+        return refusal([&] { connection.commit({Uuid::generateV7(), {record.collectChanges()}}); });
+    };
+    const auto load = [&schema](ServerConnection& connection, std::string_view record,
+                                const Uuid& id) {
+        const std::vector<FetchResult> fetched = connection.fetch({{std::string(record), id}});
+        return Record::fromSnapshot(schema.get(record), fetched.at(0).snapshot.value());
+    };
+
+    Record product = Record::create(schema.get("trade_product"));
+    product.set("title", std::string("Болт"));
+    save(*admin, product);
+    const FetchItem item{"trade_product", product.id()};
+    // Без ролей запись не отличить от той, которой нет.
+    EXPECT_EQ(user->fetch({item}).at(0).status, FetchStatus::Missing);
+    product.set("title", std::string("Гайка"));
+    EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
+
+    Record role = Record::create(schema.get(PlatformRole::kRecordName));
+    role.set(PlatformRole::kName, std::string("Кладовщик"));
+    Row& products = role.tablePart(PlatformRole::kRights).addRow();
+    const Uuid productRights = products.id();
+    products.set(PlatformRole::kRecord, std::string("trade_product"));
+    products.set(PlatformRole::kRead, true);
+    save(*admin, role);
+    Record regular = load(*admin, PlatformUser::kRecordName, kRegularUserId);
+    regular.tablePart(PlatformUser::kRoles).addRow().set(PlatformUser::kRole, role.id());
+    save(*admin, regular);
+
+    // Только чтение.
+    EXPECT_EQ(user->fetch({item}).at(0).status, FetchStatus::Changed);
+    EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
+
+    // Изменение товаров, а роли - только у администратора, даже с правом в роли.
+    role.tablePart(PlatformRole::kRights).findRow(productRights)->set(PlatformRole::kChange, true);
+    Row& roles = role.tablePart(PlatformRole::kRights).addRow();
+    roles.set(PlatformRole::kRecord, std::string(PlatformRole::kRecordName));
+    roles.set(PlatformRole::kRead, true);
+    roles.set(PlatformRole::kChange, true);
+    save(*admin, role);
+    EXPECT_EQ(save(*user, product), 2);
+    product.setDeleted(true);
+    EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
+    role.set(PlatformRole::kName, std::string("Главный кладовщик"));
+    EXPECT_EQ(commitRefusal(*user, role), ErrorCode::AccessDenied);
+
+    // Встроенный администратор не теряет доступ.
+    const auto invalidPath = [](ServerConnection& connection, const Record& record) {
+        try {
+            connection.commit({Uuid::generateV7(), {record.collectChanges()}});
+        } catch (const CommitInvalid& invalid) {
+            return invalid.errors().at(0).path;
+        }
+        return std::string();
+    };
+    Record self = load(*admin, PlatformUser::kRecordName, kAdministratorUserId);
+    const Uuid granted = self.tablePart(PlatformUser::kRoles).rows().at(0).id();
+    self.tablePart(PlatformUser::kRoles).removeRow(granted);
+    EXPECT_EQ(invalidPath(*admin, self), PlatformUser::kRoles);
+    Record administrators = load(*admin, PlatformRole::kRecordName, kInfobaseAdministratorRoleId);
+    administrators.setDeleted(true);
+    EXPECT_EQ(invalidPath(*admin, administrators), "deleted");
 }
 
 TEST(NetworkServer, ClosesWrongConnections) {

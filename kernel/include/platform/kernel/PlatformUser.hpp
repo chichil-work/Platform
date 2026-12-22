@@ -2,6 +2,7 @@
 
 #include <platform/kernel/FieldKey.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/kernel/Uuid.hpp>
 
 #include <cstddef>
 #include <string>
@@ -17,6 +18,10 @@ struct PlatformUser {
     // Пусто - пользователь не входит.
     static constexpr FieldKey<std::string> kLogin{"login"};
     static constexpr std::size_t kMaxLoginLength = 64;
+
+    // Роли пользователя (D-066): в строке - ссылка на platform_role.
+    static constexpr std::string_view kRoles = "roles";
+    static constexpr FieldKey<Uuid> kRole{"role"};
 
     static RecordDescriptor describe();
 };

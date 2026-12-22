@@ -2,6 +2,7 @@
 
 #include "../Hash.hpp"
 #include "../Overloaded.hpp"
+#include <platform/kernel/PlatformRole.hpp>
 #include <platform/kernel/PlatformUser.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/Accounts.hpp>
@@ -552,6 +553,19 @@ std::string PostgresDialect::selectAccounts() const {
 std::string PostgresDialect::selectUsersByLogin() const {
     return "SELECT \"id\" FROM " + quotedName(kernel::PlatformUser::kRecordName) +
            " WHERE lower(\"login\") = lower($1) ORDER BY \"id\"";
+}
+
+std::string PostgresDialect::selectUserRights() const {
+    const std::string user = quotedName(kernel::PlatformUser::kRecordName);
+    const std::string roles = quotedName(kernel::tablePartTableName(
+        kernel::PlatformUser::kRecordName, kernel::PlatformUser::kRoles));
+    const std::string role = quotedName(kernel::PlatformRole::kRecordName);
+    const std::string rights = quotedName(kernel::tablePartTableName(
+        kernel::PlatformRole::kRecordName, kernel::PlatformRole::kRights));
+    return "SELECT r.\"id\", p.\"record\", p.\"read\", p.\"change\", p.\"mark_deleted\" FROM " +
+           user + " u JOIN " + roles + " ur ON ur.\"record_id\" = u.\"id\" JOIN " + role +
+           " r ON r.\"id\" = ur.\"role\" AND NOT r.\"deleted\" LEFT JOIN " + rights +
+           " p ON p.\"record_id\" = r.\"id\" WHERE u.\"id\" = $1 AND NOT u.\"deleted\"";
 }
 
 std::string PostgresDialect::quoteName(std::string_view name) const {

@@ -139,7 +139,8 @@ struct NetworkServer::State {
     asio::awaitable<std::optional<LoginUser>> checkPassword(LoginCandidate candidate,
                                                             std::string password);
     asio::awaitable<std::vector<protocol::FetchResult>>
-    fetch(std::shared_ptr<OpenInfobase> infobase, std::vector<protocol::FetchItem> items);
+    fetch(std::shared_ptr<OpenInfobase> infobase, kernel::Uuid user,
+          std::vector<protocol::FetchItem> items);
     asio::awaitable<std::vector<protocol::SavedRecord>>
     commit(std::shared_ptr<OpenInfobase> infobase, kernel::Uuid user, kernel::Commit changes);
 
@@ -385,8 +386,9 @@ asio::awaitable<void> NetworkServer::State::Session::fetch(const v1::Fetch& requ
     std::vector<protocol::FetchResult> results;
     std::string failure;
     try {
-        results = co_await asio::co_spawn(
-            *server_.workers, server_.fetch(infobase_, std::move(items)), asio::use_awaitable);
+        results = co_await asio::co_spawn(*server_.workers,
+                                          server_.fetch(infobase_, user_->id, std::move(items)),
+                                          asio::use_awaitable);
     } catch (const std::exception& error) {
         failure = error.what();
     }
@@ -466,6 +468,9 @@ asio::awaitable<void> NetworkServer::State::Session::commit(const v1::Commit& re
         saved = co_await asio::co_spawn(*server_.workers,
                                         server_.commit(infobase_, user_->id, std::move(changes)),
                                         asio::use_awaitable);
+    } catch (const CommitForbidden& forbidden) {
+        refused = true;
+        setError(reply, ErrorCode::AccessDenied, forbidden.what());
     } catch (const storage::RecordConflict& conflict) {
         refused = true;
         v1::VersionConflict& message = *reply.mutable_commit_rejected()->mutable_conflict();
@@ -528,9 +533,9 @@ NetworkServer::State::checkPassword(LoginCandidate candidate, std::string passwo
 }
 
 asio::awaitable<std::vector<protocol::FetchResult>>
-NetworkServer::State::fetch(std::shared_ptr<OpenInfobase> infobase,
+NetworkServer::State::fetch(std::shared_ptr<OpenInfobase> infobase, kernel::Uuid user,
                             std::vector<protocol::FetchItem> items) {
-    co_return fetchRecords(infobase->pool(), schema, items);
+    co_return fetchRecords(infobase->pool(), schema, user, items);
 }
 
 asio::awaitable<std::vector<protocol::SavedRecord>>
