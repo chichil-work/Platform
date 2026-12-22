@@ -32,6 +32,8 @@ add_library(platform_server_core STATIC
     src/CommandLine.hpp
     src/ConnectionPool.cpp
     src/ConnectionPool.hpp
+    src/Fetch.cpp
+    src/Fetch.hpp
     src/InfobaseManager.cpp
     src/InfobaseManager.hpp
     src/InfobaseRegistry.cpp

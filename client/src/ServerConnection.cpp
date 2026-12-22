@@ -2,6 +2,7 @@
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/MessageChannel.hpp>
 #include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/RecordMessages.hpp>
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>
@@ -16,6 +17,7 @@
 #include <boost/system/system_error.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <utility>
@@ -168,6 +170,48 @@ User ServerConnection::login(const std::string& login, const std::string& passwo
     std::transform(bytes.begin(), bytes.end(), id.begin(),
                    [](char byte) { return static_cast<std::uint8_t>(byte); });
     return {kernel::Uuid(id), reply.auth_accepted().user_name()};
+}
+
+std::vector<protocol::FetchResult>
+ServerConnection::fetch(const std::vector<protocol::FetchItem>& items) {
+    v1::Envelope message;
+    v1::Fetch& request = *message.mutable_fetch();
+    for (const protocol::FetchItem& item : items) {
+        v1::FetchItem& itemMessage = *request.add_items();
+        const kernel::Uuid::Bytes& id = item.id.bytes();
+        itemMessage.set_record(item.record);
+        itemMessage.set_id(reinterpret_cast<const char*>(id.data()), id.size());
+        itemMessage.set_known_version(item.knownVersion);
+    }
+    const v1::Envelope reply = state_->request(std::move(message));
+    if (!reply.has_fetched() ||
+        static_cast<std::size_t>(reply.fetched().results_size()) != items.size()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+    std::vector<protocol::FetchResult> results;
+    results.reserve(items.size());
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const v1::FetchResult& result = reply.fetched().results(static_cast<int>(i));
+        switch (result.result_case()) {
+        case v1::FetchResult::kUpToDate:
+            results.push_back({protocol::FetchStatus::UpToDate});
+            break;
+        case v1::FetchResult::kMissing:
+            results.push_back({protocol::FetchStatus::Missing});
+            break;
+        case v1::FetchResult::kSnapshot: {
+            kernel::RecordSnapshot snapshot = protocol::fromMessage(result.snapshot());
+            if (snapshot.record != items[i].record || snapshot.id != items[i].id) {
+                throw protocol::ProtocolError("Сервер прислал не ту запись");
+            }
+            results.push_back({protocol::FetchStatus::Changed, std::move(snapshot)});
+            break;
+        }
+        case v1::FetchResult::RESULT_NOT_SET:
+            throw protocol::ProtocolError("Сервер прислал не то, что просили");
+        }
+    }
+    return results;
 }
 
 void ServerConnection::ping() {

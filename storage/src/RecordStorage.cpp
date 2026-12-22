@@ -258,6 +258,10 @@ std::optional<kernel::Record> RecordStorage::load(std::string_view record, const
     return kernel::Record::fromSnapshot(descriptor, stored->snapshot);
 }
 
+std::int64_t RecordStorage::version(std::string_view record, const Uuid& id) {
+    return readVersion(*schema_.get(record), id);
+}
+
 std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, const Uuid& user,
                                                 RequiredFields required) {
     if (user.isNil()) {

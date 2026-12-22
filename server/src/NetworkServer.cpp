@@ -1,10 +1,12 @@
 #include "NetworkServer.hpp"
 
+#include "Fetch.hpp"
 #include "Login.hpp"
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/MessageChannel.hpp>
 #include <platform/protocol/Protocol.hpp>
 #include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/RecordMessages.hpp>
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>
@@ -26,12 +28,14 @@
 #include <chrono>
 #include <csignal>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <optional>
 #include <set>
 #include <sstream>
 #include <thread>
 #include <utility>
+#include <vector>
 
 namespace platform::server {
 
@@ -114,6 +118,8 @@ struct NetworkServer::State {
                                                   std::string login);
     asio::awaitable<std::optional<LoginUser>> checkPassword(LoginCandidate candidate,
                                                             std::string password);
+    asio::awaitable<std::vector<protocol::FetchResult>>
+    fetch(std::shared_ptr<OpenInfobase> infobase, std::vector<protocol::FetchItem> items);
 
     asio::io_context context{1};
     asio::ssl::context tls{asio::ssl::context::tls_server};
@@ -121,6 +127,8 @@ struct NetworkServer::State {
     InfobaseRegistry& registry;
     Log log;
     NetworkTimeouts timeouts;
+    // Своя копия: конфигурация, переданная в конструктор, может жить меньше сервера.
+    kernel::Schema schema;
     std::string fingerprint;
     std::string modules;
     tcp::endpoint endpoint;
@@ -153,6 +161,7 @@ private:
     asio::awaitable<v1::Envelope> answer(const v1::Envelope& request);
     asio::awaitable<void> handshake(const v1::Handshake& request, v1::Envelope& reply);
     asio::awaitable<void> login(const v1::Auth& request, v1::Envelope& reply);
+    asio::awaitable<void> fetch(const v1::Fetch& request, v1::Envelope& reply);
 
     State& server_;
     protocol::MessageChannel channel_;
@@ -203,6 +212,9 @@ asio::awaitable<v1::Envelope> NetworkServer::State::Session::answer(const v1::En
         break;
     case v1::Envelope::kAuth:
         co_await login(request.auth(), reply);
+        break;
+    case v1::Envelope::kFetch:
+        co_await fetch(request.fetch(), reply);
         break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
@@ -321,6 +333,67 @@ asio::awaitable<void> NetworkServer::State::Session::login(const v1::Auth& reque
     user_ = std::move(user);
 }
 
+asio::awaitable<void> NetworkServer::State::Session::fetch(const v1::Fetch& request,
+                                                           v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    if (static_cast<std::size_t>(request.items_size()) > protocol::kMaxFetchItems) {
+        setError(reply, ErrorCode::BadRequest,
+                 "В одном запросе не больше " + std::to_string(protocol::kMaxFetchItems) +
+                     " записей");
+        co_return;
+    }
+    std::vector<protocol::FetchItem> items;
+    items.reserve(static_cast<std::size_t>(request.items_size()));
+    for (const v1::FetchItem& item : request.items()) {
+        kernel::Uuid::Bytes id{};
+        if (item.id().size() != id.size() || !server_.schema.find(item.record())) {
+            setError(reply, ErrorCode::BadRequest,
+                     "Неверный id или Record «" + item.record() + "»");
+            co_return;
+        }
+        std::transform(item.id().begin(), item.id().end(), id.begin(),
+                       [](char byte) { return static_cast<std::uint8_t>(byte); });
+        items.push_back({item.record(), kernel::Uuid(id), item.known_version()});
+    }
+
+    std::vector<protocol::FetchResult> results;
+    std::string failure;
+    try {
+        results = co_await asio::co_spawn(
+            *server_.workers, server_.fetch(infobase_, std::move(items)), asio::use_awaitable);
+    } catch (const std::exception& error) {
+        failure = error.what();
+    }
+    if (!failure.empty()) {
+        server_.log("Не удалось прочитать записи: " + failure);
+        setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
+        co_return;
+    }
+    v1::Fetched& fetched = *reply.mutable_fetched();
+    for (const protocol::FetchResult& result : results) {
+        v1::FetchResult& message = *fetched.add_results();
+        switch (result.status) {
+        case protocol::FetchStatus::UpToDate:
+            message.mutable_up_to_date();
+            break;
+        case protocol::FetchStatus::Changed:
+            protocol::toMessage(*result.snapshot, *message.mutable_snapshot());
+            break;
+        case protocol::FetchStatus::Missing:
+            message.mutable_missing();
+            break;
+        }
+    }
+    if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
+        reply.clear_fetched();
+        setError(reply, ErrorCode::ResponseTooLarge,
+                 "Записи не помещаются в один ответ, запросите их по частям");
+    }
+}
+
 asio::awaitable<LoginCandidate>
 NetworkServer::State::findCandidate(std::shared_ptr<OpenInfobase> infobase, std::string login) {
     co_return findLoginCandidate(infobase->pool(), login);
@@ -331,9 +404,15 @@ NetworkServer::State::checkPassword(LoginCandidate candidate, std::string passwo
     co_return checkLogin(candidate, password);
 }
 
+asio::awaitable<std::vector<protocol::FetchResult>>
+NetworkServer::State::fetch(std::shared_ptr<OpenInfobase> infobase,
+                            std::vector<protocol::FetchItem> items) {
+    co_return fetchRecords(infobase->pool(), schema, items);
+}
+
 NetworkServer::State::State(const NetworkSettings& settings, InfobaseRegistry& infobases,
                             const Configuration& configuration, Log logLine, NetworkTimeouts limits)
-    : registry(infobases), log(std::move(logLine)), timeouts(limits),
+    : registry(infobases), log(std::move(logLine)), timeouts(limits), schema(configuration.schema),
       fingerprint(protocol::schemaFingerprint(configuration.schema)),
       modules(moduleVersions(configuration)) {
     protocol::requireModernTls(tls);

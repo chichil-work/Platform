@@ -1,4 +1,5 @@
 #include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/records.pb.h>
 
 #include <algorithm>
@@ -226,8 +227,7 @@ Result decode(std::string_view bytes, Result (*read)(const Message&)) {
 
 } // namespace
 
-std::string encode(const kernel::RecordSnapshot& snapshot) {
-    v1::RecordSnapshot message;
+void toMessage(const kernel::RecordSnapshot& snapshot, v1::RecordSnapshot& message) {
     message.set_record(snapshot.record);
     message.set_id(toBytes(snapshot.id));
     message.set_version(snapshot.version);
@@ -249,6 +249,19 @@ std::string encode(const kernel::RecordSnapshot& snapshot) {
             writeFields(rowMessage, row.fields);
         }
     }
+}
+
+kernel::RecordSnapshot fromMessage(const v1::RecordSnapshot& message) {
+    try {
+        return readSnapshot(message);
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
+std::string encode(const kernel::RecordSnapshot& snapshot) {
+    v1::RecordSnapshot message;
+    toMessage(snapshot, message);
     return serialize(message);
 }
 

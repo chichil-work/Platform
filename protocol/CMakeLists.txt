@@ -48,6 +48,7 @@ platform_enable_sanitizers(platform_protocol)
 # заголовке, поэтому подключать только PRIVATE.
 add_library(platform_transport STATIC
     include/platform/protocol/MessageChannel.hpp
+    include/platform/protocol/RecordMessages.hpp
     src/MessageChannel.cpp
 )
 add_library(platform::transport ALIAS platform_transport)

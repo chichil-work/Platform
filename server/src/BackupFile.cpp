@@ -23,7 +23,7 @@ constexpr std::string_view kMagic = "PLATFORM-BACKUP\n";
 constexpr std::size_t kLengthBytes = 4;
 // Больше одна часть файла не бывает: строки пишутся частями примерно по kBatchBytes.
 constexpr std::uint32_t kMaxFrameBytes = 256U * 1024U * 1024U;
-constexpr std::size_t kBatchBytes = static_cast<const std::size_t>(4U * 1024U * 1024U);
+constexpr std::size_t kBatchBytes = std::size_t{4} * 1024 * 1024;
 
 constexpr std::array<std::uint32_t, 256> makeCrcTable() noexcept {
     std::array<std::uint32_t, 256> table{};

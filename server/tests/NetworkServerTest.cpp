@@ -5,6 +5,8 @@
 #include "TestCertificate.hpp"
 #include <platform/client/ServerConnection.hpp>
 #include <platform/kernel/PlatformModule.hpp>
+#include <platform/kernel/PlatformUser.hpp>
+#include <platform/kernel/Record.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/MessageChannel.hpp>
@@ -35,8 +37,14 @@ using platform::client::ServerError;
 using platform::client::User;
 using platform::kernel::FieldType;
 using platform::kernel::kAdministratorUserId;
+using platform::kernel::PlatformUser;
+using platform::kernel::Record;
 using platform::kernel::Schema;
+using platform::kernel::Uuid;
 using platform::protocol::ErrorCode;
+using platform::protocol::FetchItem;
+using platform::protocol::FetchResult;
+using platform::protocol::FetchStatus;
 using platform::server::DataLossPolicy;
 using platform::server::InfobaseManager;
 using platform::server::InfobaseRegistry;
@@ -153,6 +161,42 @@ TEST_F(InfobaseTest, ClientLogsIn) {
     EXPECT_EQ(user.id, kAdministratorUserId);
     EXPECT_EQ(user.name, "Администратор");
     EXPECT_EQ(refusal([&] { connection.login("admin", "секрет"); }), ErrorCode::BadRequest);
+    EXPECT_NO_THROW(connection.ping());
+}
+
+TEST_F(InfobaseTest, ClientFetches) {
+    InfobaseManager databases = manager(firstVersion());
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    OpenedInfobases opened = databases.openAll(1);
+    const RunningServer server(manager(firstVersion()), std::move(opened));
+
+    ServerConnection connection(server.address());
+    connection.openInfobase(name_, firstVersion());
+    const FetchItem admin{std::string(PlatformUser::kRecordName), kAdministratorUserId};
+    EXPECT_EQ(refusal([&] { connection.fetch({admin}); }), ErrorCode::BadRequest);
+    connection.login("admin", "секрет");
+
+    const std::vector<FetchResult> first =
+        connection.fetch({admin, {admin.record, Uuid::generateV7()}});
+    ASSERT_EQ(first.size(), 2U);
+    ASSERT_EQ(first[0].status, FetchStatus::Changed);
+    const Record user = Record::fromSnapshot(firstVersion().get(admin.record), *first[0].snapshot);
+    EXPECT_EQ(user.get(PlatformUser::kName), "Администратор");
+    EXPECT_EQ(first[1].status, FetchStatus::Missing);
+
+    // Та же версия - без снимка, другая - снимок.
+    const std::vector<FetchResult> second = connection.fetch(
+        {{admin.record, admin.id, user.version()}, {admin.record, admin.id, user.version() + 1}});
+    ASSERT_EQ(second.size(), 2U);
+    EXPECT_EQ(second[0].status, FetchStatus::UpToDate);
+    EXPECT_FALSE(second[0].snapshot);
+    EXPECT_EQ(second[1].status, FetchStatus::Changed);
+    EXPECT_TRUE(connection.fetch({}).empty());
+
+    EXPECT_EQ(refusal([&] { connection.fetch({{"nothing", admin.id}}); }), ErrorCode::BadRequest);
+    const std::vector<FetchItem> tooMany(platform::protocol::kMaxFetchItems + 1, admin);
+    EXPECT_EQ(refusal([&] { connection.fetch(tooMany); }), ErrorCode::BadRequest);
     EXPECT_NO_THROW(connection.ping());
 }
 

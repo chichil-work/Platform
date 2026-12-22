@@ -1,9 +1,12 @@
 #pragma once
 
+#include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/Schema.hpp>
+#include <platform/kernel/Uuid.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 namespace platform::protocol {
@@ -15,6 +18,9 @@ inline constexpr std::uint16_t kDefaultPort = 7430;
 
 // Предел сообщения до входа пользователя: незнакомому клиенту большие сообщения не нужны.
 inline constexpr std::size_t kMaxGreetingBytes = 64 * 1024;
+
+// Записей в одном Fetch (D-078).
+inline constexpr std::size_t kMaxFetchItems = 1000;
 
 // Почему сервер отказал. Те же числа - в envelope.proto.
 enum class ErrorCode : int {
@@ -30,7 +36,32 @@ enum class ErrorCode : int {
     InfobaseUnavailable = 6,
     Internal = 7,
     // Неверный логин или пароль. Других подробностей нет: по ним подбирают логины.
-    AuthFailed = 8
+    AuthFailed = 8,
+    // Ответ не помещается в одно сообщение: запросите меньше записей.
+    ResponseTooLarge = 9
+};
+
+// Запись, которую просит клиент.
+struct FetchItem {
+    std::string record;
+    kernel::Uuid id;
+    // Версия, которая есть у клиента, 0 - никакой.
+    std::int64_t knownVersion = 0;
+};
+
+enum class FetchStatus {
+    // У клиента та же версия.
+    UpToDate,
+    // В snapshot - запись другой версии, в том числе помеченная на удаление.
+    Changed,
+    // Записи в базе нет.
+    Missing
+};
+
+struct FetchResult {
+    FetchStatus status = FetchStatus::Missing;
+    // Только у Changed.
+    std::optional<kernel::RecordSnapshot> snapshot = {};
 };
 
 // SHA-256 описания схемы, 32 байта (D-064).

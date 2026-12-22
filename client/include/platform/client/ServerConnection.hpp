@@ -9,6 +9,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace platform::client {
 
@@ -68,6 +69,9 @@ public:
     // ServerError с кодом AuthFailed; после него сервер отвечает с растущей задержкой. До входа у
     // соединения 10 секунд с подключения, поэтому пароль нужно спросить до него.
     User login(const std::string& login, const std::string& password);
+    // Записи по id после входа, результаты в порядке items. Не больше protocol::kMaxFetchItems
+    // записей; если ответ не помещается в сообщение - ServerError с кодом ResponseTooLarge.
+    std::vector<protocol::FetchResult> fetch(const std::vector<protocol::FetchItem>& items);
     // Сервер закрывает соединение после 5 минут без сообщений, ping его продлевает.
     void ping();
 
