@@ -1,0 +1,28 @@
+// Этот файл не меняется никогда (D-071): по нему загрузчик любой, даже очень старой, версии узнаёт,
+// какой клиент нужен серверу. Так же навсегда закреплены поля 1-4 в Envelope и кадр: 4 байта длины,
+// старший байт первым, затем Envelope.
+
+syntax = "proto3";
+
+package platform.protocol.v1;
+
+message ServerInfoRequest {
+  // ОС и процессор клиента, например "linux-x86_64": от них зависит список файлов.
+  string target = 1;
+}
+
+message DeliveryFile {
+  // Путь внутри каталога версии, через "/".
+  string path = 1;
+  uint64 size = 2;
+  // 32 байта.
+  bytes sha256 = 3;
+}
+
+message ServerInfo {
+  string platform_version = 1;
+  // SHA-256 списка файлов. Вместе с platform_version - версия поставки. Пусто - сервер файлы
+  // клиента не раздаёт (до этапа 5).
+  bytes delivery_hash = 2;
+  repeated DeliveryFile files = 3;
+}

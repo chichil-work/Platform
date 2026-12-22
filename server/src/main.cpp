@@ -19,7 +19,7 @@
 namespace {
 
 // Ждёт SIGINT или SIGTERM. Сигналы блокируются в этом потоке, чтобы их получил sigwait, а не
-// обработчик по умолчанию. Других потоков у сервера пока нет; в 3.2 ожидание перейдёт к Asio.
+// обработчик по умолчанию. Потоки сети блокируют их у себя сами, см. NetworkServer::start.
 void waitForTerminationSignal() {
     sigset_t signals;
     sigemptyset(&signals);

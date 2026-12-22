@@ -35,4 +35,8 @@ private:
     std::vector<std::shared_ptr<const RecordDescriptor>> records_;
 };
 
+// Описание всех Record текстом: имена, типы, обязательность, табличные части. Всё по алфавиту:
+// порядок модулей и полей на текст не влияет. По нему клиент и сервер сверяют схемы (D-064).
+std::string describeSchema(const Schema& schema);
+
 } // namespace platform::kernel

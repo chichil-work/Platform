@@ -439,16 +439,34 @@ std::vector<InfobaseStatus> InfobaseManager::updateAll() {
 OpenedInfobases InfobaseManager::openAll(std::size_t poolSize) {
     OpenedInfobases opened;
     for (const Infobase& infobase : list()) {
-        Updated updated = updateTables(infobase, DataLossPolicy::Ask, true);
-        // Ready здесь значит: реорганизация ничего бы не сделала.
-        if (updated.status.state == InfobaseState::Ready) {
-            auto connect = [server = server_, database = infobase.database] {
-                return server->connect(database);
-            };
-            opened.infobases.push_back(std::make_unique<OpenInfobase>(
-                infobase, std::move(updated.connection), std::move(connect), poolSize));
+        OpenedInfobase one = openOne(infobase, poolSize);
+        if (one.infobase) {
+            opened.infobases.push_back(std::move(one.infobase));
         }
-        opened.statuses.push_back(std::move(updated.status));
+        opened.statuses.push_back(std::move(one.status));
+    }
+    return opened;
+}
+
+std::optional<OpenedInfobase> InfobaseManager::open(const std::string& name, std::size_t poolSize) {
+    const std::vector<Infobase> infobases = list();
+    const Infobase* infobase = findInfobase(infobases, name);
+    if (infobase == nullptr) {
+        return std::nullopt;
+    }
+    return openOne(*infobase, poolSize);
+}
+
+OpenedInfobase InfobaseManager::openOne(const Infobase& infobase, std::size_t poolSize) {
+    Updated updated = updateTables(infobase, DataLossPolicy::Ask, true);
+    OpenedInfobase opened{std::move(updated.status), nullptr};
+    // Ready здесь значит: реорганизация ничего бы не сделала.
+    if (opened.status.state == InfobaseState::Ready) {
+        auto connect = [server = server_, database = infobase.database] {
+            return server->connect(database);
+        };
+        opened.infobase = std::make_unique<OpenInfobase>(infobase, std::move(updated.connection),
+                                                         std::move(connect), poolSize);
     }
     return opened;
 }

@@ -5,12 +5,17 @@ platform_add_test(
         ConnectionPoolTest.cpp
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
+        NetworkServerTest.cpp
         SettingsTest.cpp
         TradeUpgradeTest.cpp
     LIBS
+        platform::client_core
         platform::server_core
         platform::trade
+        platform::transport
 )
+
+platform_asio_sources(NetworkServerTest.cpp)
 
 # Временные базы для тестов: TestDatabase.hpp.
 target_include_directories(platform_server_tests PRIVATE "${PROJECT_SOURCE_DIR}/storage/tests")

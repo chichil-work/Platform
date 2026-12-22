@@ -125,6 +125,7 @@ TEST_F(InfobaseTest, RunHoldsInfobasesUntilStopped) {
     EXPECT_EQ(started.code, 0) << started.errors;
     EXPECT_TRUE(contains(started.output, name_ + ": готова\nСервер работает, открыто баз: 1"))
         << started.output;
+    EXPECT_TRUE(contains(started.output, "Сеть выключена")) << started.output;
     EXPECT_TRUE(contains(started.output, "Сервер остановлен")) << started.output;
     EXPECT_EQ(busy.code, 1);
     EXPECT_TRUE(contains(busy.output, name_ + ": занята работающим сервером")) << busy.output;

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <platform/protocol/Protocol.hpp>
+
 #include <cstddef>
+#include <cstdint>
 #include <iosfwd>
 #include <stdexcept>
 #include <string>
@@ -16,6 +19,19 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Где сервер принимает клиентов (D-063).
+struct NetworkSettings {
+    // IP-адрес сетевого интерфейса. 0.0.0.0 - все.
+    std::string address = "0.0.0.0";
+    std::uint16_t port = protocol::kDefaultPort;
+    // Файлы PEM: цепочка сертификатов сервера и закрытый ключ без пароля. Оба пусты - сеть
+    // выключена: без TLS сервер клиентов не принимает.
+    std::string certificate;
+    std::string key;
+
+    bool enabled() const noexcept { return !certificate.empty(); }
+};
+
 // Настройки сервера из файла "ключ = значение" (D-062).
 struct Settings {
     // Адрес PostgreSQL в формате libpq без dbname: "host=db.local user=platform". Пусто - сервер
@@ -23,6 +39,7 @@ struct Settings {
     std::string postgres;
     // Сколько подключений к PostgreSQL может открыть каждая открытая база для запросов клиентов.
     std::size_t poolSize = 4;
+    NetworkSettings network = {};
 
     // Откуда взяты настройки.
     std::string path = kDefaultSettingsPath;
@@ -42,7 +59,8 @@ struct SettingsFile {
 SettingsFile takeSettingsFile(std::vector<std::string>& arguments);
 
 // Разбирает текст файла. Пустые строки и строки, которые начинаются с #, пропускаются.
-// Строка без =, неизвестный или повторный ключ, неверное значение и пароль в адресе PostgreSQL -
+// Строка без =, неизвестный или повторный ключ, неверное значение, certificate без key или наоборот
+// и пароль в адресе PostgreSQL -
 // SettingsError с путём и номером строки: "server.conf:3: ...".
 Settings parseSettings(std::istream& text, const std::string& path);
 

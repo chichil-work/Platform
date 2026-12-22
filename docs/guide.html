@@ -111,7 +111,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-20</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-21</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -121,7 +121,7 @@
   <h3>1. Пакеты</h3>
   <pre>sudo apt install build-essential cmake git pkg-config clang-format clang-tidy \
   libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
-  postgresql libpqxx-dev</pre>
+  libboost-dev libssl-dev postgresql libpqxx-dev</pre>
   <h3>2. Право создавать базы</h3>
   <p>Базы создаёт сам сервер платформы, но разрешение на это даёт администратор PostgreSQL:</p>
   <pre>sudo -u postgres createuser --createdb "$USER"</pre>
@@ -152,7 +152,7 @@
 <section id="run">
   <h2>Запуск сервера</h2>
   <pre>./build/release/bin/platform_server run</pre>
-  <p>Сервер проверяет информационные базы, открывает те, которым не нужно обновление, и работает до Ctrl+C. Таблицы он не меняет (D-072): после сборки с новыми Record базу обновляют командой <code>update-infobase demo</code> или <code>update-infobase --all</code>. Клиентов по сети сервер пока не принимает (подзадача 3.2). Файл настроек, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>. На машине разработчика файл настроек не нужен: без него сервер подключается к PostgreSQL на этой же машине.</p>
+  <p>Сервер проверяет информационные базы, открывает те, которым не нужно обновление, и работает до Ctrl+C. Таблицы он не меняет (D-072): после сборки с новыми Record базу обновляют командой <code>update-infobase demo</code> или <code>update-infobase --all</code>. Клиентов по сети сервер принимает, если в настройках есть сертификат, см. <a href="#network-check">проверку</a>. Файл настроек, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>. На машине разработчика файл настроек не нужен: без него сервер подключается к PostgreSQL на этой же машине.</p>
   <h3 id="run-check">Проверить блокировку открытых баз</h3>
   <p>В первом терминале запустите сервер:</p>
   <pre>./build/release/bin/platform_server run</pre>
@@ -162,6 +162,21 @@
 код 1</pre>
   <p>Второй <code>run</code> в это время должен напечатать «Сервер уже запущен» и завершиться с кодом 1.</p>
   <p>Остановите сервер в первом терминале (Ctrl+C, он напишет «Сервер остановлен») и повторите команду во втором: теперь «demo: готова», код 0.</p>
+  <h3 id="network-check">Проверить подключение по сети</h3>
+  <p>Нужны свой сертификат и файл настроек. Они лежат вне проекта, в <code>~/platform-dev</code>:</p>
+  <pre>mkdir -p ~/platform-dev
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 3650 \
+  -subj "/CN=platform" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+  -keyout ~/platform-dev/server.key -out ~/platform-dev/server.crt
+printf 'address = 127.0.0.1\ncertificate = %s\nkey = %s\n' \
+  ~/platform-dev/server.crt ~/platform-dev/server.key &gt; ~/platform-dev/server.conf</pre>
+  <p>В первом терминале:</p>
+  <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre>
+  <p>Последняя строка — «Клиенты подключаются по адресу 127.0.0.1:7430». Во втором:</p>
+  <pre>./build/release/bin/platform_client server-info 127.0.0.1 7430 ~/platform-dev/server.crt</pre>
+  <pre class="out">Platform client 0.0.1
+Platform server 0.0.1</pre>
+  <p>С чужим файлом сертификата, например <code>/etc/ssl/certs/ca-certificates.crt</code>, клиент должен отказаться: «Нет связи с сервером».</p>
   <h3 id="drop-check">Удалить и снова создать базу</h3>
   <p>Проверяет <code>drop-infobase</code> (D-074) и работу сервера без баз. Все команды — из корня проекта, <code>S=./build/release/bin/platform_server</code>.</p>
   <ol>

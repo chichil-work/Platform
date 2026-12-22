@@ -1,6 +1,7 @@
 #include "Settings.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <istream>
@@ -15,7 +16,12 @@ namespace {
 constexpr const char* kConfigOption = "--config";
 constexpr std::string_view kPostgresKey = "postgres";
 constexpr std::string_view kPoolSizeKey = "pool_size";
+constexpr std::string_view kAddressKey = "address";
+constexpr std::string_view kPortKey = "port";
+constexpr std::string_view kCertificateKey = "certificate";
+constexpr std::string_view kPrivateKeyKey = "key";
 constexpr std::size_t kMaxPoolSize = 100;
+constexpr std::size_t kMaxPort = 65535;
 
 std::string_view trim(std::string_view text) {
     constexpr std::string_view kSpaces = " \t\r";
@@ -26,17 +32,17 @@ std::string_view trim(std::string_view text) {
     return text.substr(first, text.find_last_not_of(kSpaces) - first + 1);
 }
 
-// Целое от 1 до kMaxPoolSize.
-std::optional<std::size_t> parsePoolSize(std::string_view value) {
-    if (value.empty() || value.size() > 3 ||
+// Целое от 1 до max.
+std::optional<std::size_t> parseNumber(std::string_view value, std::size_t max) {
+    if (value.empty() || value.size() > 5 ||
         !std::all_of(value.begin(), value.end(), [](char c) { return c >= '0' && c <= '9'; })) {
         return std::nullopt;
     }
-    const auto size = static_cast<std::size_t>(std::stoul(std::string(value)));
-    if (size < 1 || size > kMaxPoolSize) {
+    const auto number = static_cast<std::size_t>(std::stoul(std::string(value)));
+    if (number < 1 || number > max) {
         return std::nullopt;
     }
-    return size;
+    return number;
 }
 
 // Пароль в адресе libpq: "password=..." или "password = ...".
@@ -86,11 +92,23 @@ Settings parseSettings(std::istream& text, const std::string& path) {
                     "пароль PostgreSQL в файл настроек не пишется, храните его в ~/.pgpass");
             }
         } else if (key == kPoolSizeKey) {
-            const std::optional<std::size_t> size = parsePoolSize(value);
+            const std::optional<std::size_t> size = parseNumber(value, kMaxPoolSize);
             if (!size) {
                 throw error("pool_size - целое число от 1 до " + std::to_string(kMaxPoolSize));
             }
             settings.poolSize = *size;
+        } else if (key == kAddressKey) {
+            settings.network.address = value;
+        } else if (key == kPortKey) {
+            const std::optional<std::size_t> port = parseNumber(value, kMaxPort);
+            if (!port) {
+                throw error("port - целое число от 1 до " + std::to_string(kMaxPort));
+            }
+            settings.network.port = static_cast<std::uint16_t>(*port);
+        } else if (key == kCertificateKey) {
+            settings.network.certificate = value;
+        } else if (key == kPrivateKeyKey) {
+            settings.network.key = value;
         } else {
             throw error("неизвестный ключ \"" + key + "\"");
         }
@@ -98,6 +116,9 @@ Settings parseSettings(std::istream& text, const std::string& path) {
             throw error("ключ " + key + " уже задан выше");
         }
         keys.push_back(key);
+    }
+    if (settings.network.certificate.empty() != settings.network.key.empty()) {
+        throw SettingsError(path + ": certificate и key задаются вместе");
     }
     return settings;
 }

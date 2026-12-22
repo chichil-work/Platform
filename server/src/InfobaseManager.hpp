@@ -129,6 +129,13 @@ struct OpenedInfobases {
     std::vector<std::unique_ptr<OpenInfobase>> infobases;
 };
 
+// Попытка открыть одну базу.
+struct OpenedInfobase {
+    InfobaseStatus status;
+    // nullptr, если база не готова.
+    std::unique_ptr<OpenInfobase> infobase;
+};
+
 // Создаёт информационные базы, ведёт их список и реорганизует таблицы.
 // Список хранится в служебной базе, она создаётся при первом обращении.
 // Любая неудача - storage::StorageError.
@@ -136,6 +143,8 @@ class InfobaseManager {
 public:
     InfobaseManager(std::unique_ptr<storage::DatabaseServer> server, Configuration configuration,
                     std::string catalogDatabase = "platform_catalog");
+
+    const Configuration& configuration() const noexcept { return configuration_; }
 
     // По алфавиту.
     std::vector<Infobase> list();
@@ -170,6 +179,9 @@ public:
     // блокирует их таблицы и создаёт пул из poolSize подключений (D-072). Остальные - NeedsUpdate
     // или другое закрытое состояние. Открытые базы могут пережить InfobaseManager.
     OpenedInfobases openAll(std::size_t poolSize);
+    // То же с одной базой, для клиента, который пришёл к закрытой (D-072). nullopt - базы нет в
+    // списке.
+    std::optional<OpenedInfobase> open(const std::string& name, std::size_t poolSize);
 
     // Блокировка списка баз до закрытия подключения: на одном списке работает один сервер
     // (D-072). nullptr - её держит другой процесс platform_server run.
@@ -202,6 +214,7 @@ private:
     // StorageError, если такой базы нет.
     Infobase existing(const std::string& name);
     std::unique_ptr<storage::Connection> openCatalog();
+    OpenedInfobase openOne(const Infobase& infobase, std::size_t poolSize);
     // StorageError, если таблицы базы держит работающий сервер или другая команда.
     void requireUnlocked(const Infobase& infobase);
     // Удаляет прежнюю базу и даёт её имя в СУБД развёрнутой копии loaded, меняет язык в списке.

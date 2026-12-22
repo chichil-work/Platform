@@ -10,6 +10,7 @@
 - CMake ≥ 3.22
 - C++20: GCC 13 (так собирает CI на Ubuntu 24.04); другие компиляторы не проверяются
 - Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)
+- Boost ≥ 1.81 (Asio) и OpenSSL 3: пакеты `libboost-dev libssl-dev` (Debian/Ubuntu)
 - PostgreSQL 16: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)
 - Для тестов без доступа в интернет: пакеты `libgtest-dev libgmock-dev` (Debian/Ubuntu)
 
@@ -39,8 +40,10 @@ sudo -u postgres createuser --createdb "$USER"
 ```bash
 ./build/debug/bin/platform_server create-infobase demo   # один раз
 ./build/debug/bin/platform_server run        # до Ctrl+C
-./build/debug/bin/platform_client
+./build/debug/bin/platform_client server-info АДРЕС ПОРТ СЕРТИФИКАТ   # проверить связь
 ```
+
+Клиентов по сети сервер принимает, если в файле настроек есть `certificate` и `key`; как их создать — `docs/guide.html`, «Проверить подключение по сети».
 
 Все команды сервера: `platform_server help`, подробно — `docs/admin.html`.
 

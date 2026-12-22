@@ -17,18 +17,27 @@ using platform::server::takeSettingsFile;
 TEST(Settings, ReadsFileAndNamesWrongLine) {
     std::istringstream text("# PostgreSQL\n\n"
                             "  postgres = host=db.local user=platform  \n"
-                            "pool_size=8\n");
+                            "pool_size=8\n"
+                            "port = 7431\n"
+                            "certificate = server.crt\n"
+                            "key = server.key\n");
     const Settings settings = parseSettings(text, "server.conf");
     EXPECT_EQ(settings.postgres, "host=db.local user=platform");
     EXPECT_EQ(settings.poolSize, 8U);
     EXPECT_TRUE(settings.loaded);
+    EXPECT_EQ(settings.network.address, "0.0.0.0");
+    EXPECT_EQ(settings.network.port, 7431);
+    EXPECT_TRUE(settings.network.enabled());
+    EXPECT_EQ(settings.network.key, "server.key");
 
     const std::vector<std::pair<std::string, std::string>> wrong = {
         {"postgres\n", "server.conf:1: "},
-        {"# порт\nport = 5432\n", "server.conf:2: "},
+        {"# порт\nprot = 5432\n", "server.conf:2: "},
         {"pool_size = 0\n", "server.conf:1: "},
         {"pool_size = 101\n", "server.conf:1: "},
         {"pool_size = x\n", "server.conf:1: "},
+        {"port = 65536\n", "server.conf:1: "},
+        {"certificate = server.crt\n", "server.conf: "},
         {"postgres = a\npostgres = b\n", "server.conf:2: "},
         {"postgres = host=db.local password=secret\n", "server.conf:1: "},
     };

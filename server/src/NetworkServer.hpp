@@ -1,0 +1,60 @@
+#pragma once
+
+#include "InfobaseManager.hpp"
+#include "InfobaseRegistry.hpp"
+#include "Settings.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <stdexcept>
+#include <string>
+
+namespace platform::server {
+
+// Сеть не запустить: неверный адрес, занятый порт, не читается сертификат.
+class NetworkError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
+// Сроки соединения (D-063).
+struct NetworkTimeouts {
+    // От подключения до Handshake, вместе с рукопожатием TLS.
+    std::chrono::milliseconds handshake = std::chrono::seconds(10);
+    // Без сообщений после Handshake.
+    std::chrono::milliseconds idle = std::chrono::minutes(5);
+};
+
+// Принимает клиентов по TCP + TLS. Соединения обслуживает один поток, долгую работу с базой -
+// рабочие потоки.
+class NetworkServer {
+public:
+    // Строка в вывод сервера. Вызывается из разных потоков.
+    using Log = std::function<void(const std::string&)>;
+
+    // Занимает адрес и читает сертификат: NetworkError. registry и configuration должны жить
+    // дольше.
+    NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry,
+                  const Configuration& configuration, Log log, NetworkTimeouts timeouts = {});
+    NetworkServer(const NetworkServer&) = delete;
+    NetworkServer& operator=(const NetworkServer&) = delete;
+    // Останавливает, если не остановлен.
+    ~NetworkServer();
+
+    // "0.0.0.0:7430". Если в настройках порт 0, порт здесь настоящий.
+    std::string address() const;
+    std::uint16_t port() const;
+
+    // Вызывать один раз. Потоки сервера не получают SIGINT и SIGTERM: их ждёт main.
+    void start();
+    // Новых клиентов не принимает, дожидается ответов на начатые запросы и закрывает соединения.
+    void stop();
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+} // namespace platform::server

@@ -1,13 +1,18 @@
 #include "CommandLine.hpp"
 
+#include "InfobaseRegistry.hpp"
+#include "NetworkServer.hpp"
 #include <platform/kernel/Version.hpp>
 
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace platform::server {
@@ -24,7 +29,8 @@ constexpr const char* kHelp =
     "  --config ФАЙЛ   файл настроек, по умолчанию /etc/platform/server.conf\n"
     "\n"
     "  platform_server run                     запустить сервер: открыть базы, которым не нужно\n"
-    "                                          обновление, и работать до Ctrl+C или SIGTERM\n"
+    "                                          обновление, и принимать клиентов до Ctrl+C\n"
+    "                                          или SIGTERM\n"
     "  platform_server create-infobase ИМЯ     создать информационную базу\n"
     "      --locale ЯЗЫК                       язык сортировки, по умолчанию ru-RU\n"
     "  platform_server list-infobases          показать информационные базы\n"
@@ -169,10 +175,31 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
     if (needsUpdate) {
         output << "Обновить все закрытые базы: platform_server update-infobase " << kAll << '\n';
     }
-    output << "Сервер работает, открыто баз: " << opened.infobases.size()
-           << ". Остановить: Ctrl+C или SIGTERM" << std::endl;
+    const std::size_t openCount = opened.infobases.size();
+    std::mutex outputMutex;
+    const auto log = [&output, &outputMutex](const std::string& line) {
+        const std::lock_guard lock(outputMutex);
+        output << line << std::endl;
+    };
+    InfobaseRegistry registry(manager, settings.poolSize, std::move(opened.infobases), log);
+    std::unique_ptr<NetworkServer> network;
+    if (settings.network.enabled()) {
+        network = std::make_unique<NetworkServer>(settings.network, registry,
+                                                  manager.configuration(), log);
+    }
+    log("Сервер работает, открыто баз: " + std::to_string(openCount) +
+        ". Остановить: Ctrl+C или SIGTERM");
+    if (network) {
+        log("Клиенты подключаются по адресу " + network->address());
+        network->start();
+    } else {
+        log("Сеть выключена: в настройках нет certificate и key");
+    }
     environment.waitForStop();
-    opened.infobases.clear();
+    if (network) {
+        network->stop();
+    }
+    registry.clear();
     output << "Сервер остановлен\n";
     return 0;
 }

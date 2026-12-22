@@ -42,6 +42,10 @@ endif()
 
 # Здесь, а не в подкаталогах: найденные цели нужны всем, кто линкуется с нашими библиотеками.
 find_package(Protobuf REQUIRED)
+find_package(OpenSSL 3.0 REQUIRED)
+# Только заголовки: Asio (D-063).
+find_package(Boost 1.81 REQUIRED)
+find_package(Threads REQUIRED)
 include(PlatformPqxx)
 
 add_subdirectory(kernel)

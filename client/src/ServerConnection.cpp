@@ -1,0 +1,163 @@
+#include <platform/client/ServerConnection.hpp>
+#include <platform/kernel/Version.hpp>
+#include <platform/protocol/MessageChannel.hpp>
+#include <platform/protocol/RecordCodec.hpp>
+
+#include <boost/asio/awaitable.hpp>
+#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/connect.hpp>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/ssl/context.hpp>
+#include <boost/asio/ssl/host_name_verification.hpp>
+#include <boost/asio/ssl/verify_mode.hpp>
+#include <boost/asio/use_awaitable.hpp>
+#include <boost/system/error_code.hpp>
+#include <boost/system/system_error.hpp>
+
+#include <exception>
+#include <utility>
+
+namespace platform::client {
+
+namespace asio = boost::asio;
+namespace v1 = protocol::v1;
+
+using tcp = asio::ip::tcp;
+
+struct ServerConnection::State {
+    State(ServerAddress server, std::chrono::milliseconds limit);
+
+    // Выполняет операцию до конца или до срока. После ошибки соединение закрыто.
+    void run(asio::awaitable<void> operation);
+    // Отправляет запрос и ждёт ответа на него. Отказ сервера - ServerError.
+    v1::Envelope request(v1::Envelope message);
+
+    asio::awaitable<void> connect();
+    asio::awaitable<void> exchange(const v1::Envelope& message, v1::Envelope& reply);
+
+    ServerAddress address;
+    std::chrono::milliseconds timeout;
+    asio::io_context context{1};
+    asio::ssl::context tls{asio::ssl::context::tls_client};
+    std::unique_ptr<protocol::MessageChannel> channel;
+    std::uint64_t lastRequest = 0;
+};
+
+ServerConnection::State::State(ServerAddress server, std::chrono::milliseconds limit)
+    : address(std::move(server)), timeout(limit) {
+    protocol::requireModernTls(tls);
+    boost::system::error_code error;
+    tls.load_verify_file(address.trustedCertificates, error);
+    if (error) {
+        throw ConnectionError("Не удалось прочитать доверенные сертификаты " +
+                              address.trustedCertificates + ": " + error.message());
+    }
+    channel = std::make_unique<protocol::MessageChannel>(tcp::socket(context), tls);
+    channel->stream().set_verify_mode(asio::ssl::verify_peer);
+    channel->stream().set_verify_callback(asio::ssl::host_name_verification(address.host));
+}
+
+void ServerConnection::State::run(asio::awaitable<void> operation) {
+    std::exception_ptr failure;
+    context.restart();
+    channel->expiresAfter(timeout);
+    asio::co_spawn(context, std::move(operation), [this, &failure](std::exception_ptr error) {
+        failure = std::move(error);
+        // Иначе context.run() ждал бы срока.
+        channel->cancelDeadline();
+    });
+    context.run();
+    if (!failure) {
+        return;
+    }
+    channel->close();
+    try {
+        std::rethrow_exception(failure);
+    } catch (const boost::system::system_error& error) {
+        const std::string server = address.host + ":" + std::to_string(address.port);
+        if (channel->expired()) {
+            throw ConnectionError("Сервер " + server + " не ответил вовремя");
+        }
+        throw ConnectionError("Нет связи с сервером " + server + ": " + error.code().message());
+    }
+}
+
+v1::Envelope ServerConnection::State::request(v1::Envelope message) {
+    message.set_request(++lastRequest);
+    v1::Envelope reply;
+    run(exchange(message, reply));
+    if (reply.has_error()) {
+        throw ServerError(static_cast<protocol::ErrorCode>(reply.error().code()),
+                          reply.error().message());
+    }
+    return reply;
+}
+
+asio::awaitable<void> ServerConnection::State::connect() {
+    tcp::resolver resolver(context);
+    const std::string port = std::to_string(address.port);
+    const tcp::resolver::results_type endpoints =
+        co_await resolver.async_resolve(address.host, port, asio::use_awaitable);
+    // Пока искали имя, срок мог выйти впустую: сокет ещё не был открыт.
+    channel->expiresAfter(timeout);
+    co_await asio::async_connect(channel->stream().lowest_layer(), endpoints, asio::use_awaitable);
+    channel->stream().lowest_layer().set_option(tcp::no_delay(true));
+    co_await channel->stream().async_handshake(asio::ssl::stream_base::client, asio::use_awaitable);
+}
+
+asio::awaitable<void> ServerConnection::State::exchange(const v1::Envelope& message,
+                                                        v1::Envelope& reply) {
+    co_await channel->write(message);
+    reply = co_await channel->read(protocol::kMaxMessageBytes);
+    if (reply.request() != message.request()) {
+        throw protocol::ProtocolError("Сервер ответил не на тот запрос");
+    }
+}
+
+ServerConnection::ServerConnection(const ServerAddress& address, std::chrono::milliseconds timeout)
+    : state_(std::make_unique<State>(address, timeout)) {
+    state_->run(state_->connect());
+}
+
+ServerConnection::~ServerConnection() = default;
+
+ServerInfo ServerConnection::serverInfo() {
+    v1::Envelope message;
+    message.mutable_server_info_request();
+    const v1::Envelope reply = state_->request(std::move(message));
+    if (!reply.has_server_info()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+    return {reply.server_info().platform_version()};
+}
+
+void ServerConnection::openInfobase(const std::string& name, const kernel::Schema& schema) {
+    // Сервер другой версии может не понять Handshake, а ServerInfo не меняется никогда.
+    const std::string version(kernel::version());
+    const ServerInfo info = serverInfo();
+    if (info.platformVersion != version) {
+        throw ServerError(protocol::ErrorCode::VersionMismatch,
+                          "Версия клиента " + version + ", а сервера " + info.platformVersion +
+                              ": нужен клиент той же версии");
+    }
+    v1::Envelope message;
+    v1::Handshake& handshake = *message.mutable_handshake();
+    handshake.set_protocol_version(protocol::kProtocolVersion);
+    handshake.set_platform_version(version);
+    handshake.set_infobase(name);
+    handshake.set_schema_fingerprint(protocol::schemaFingerprint(schema));
+    if (!state_->request(std::move(message)).has_handshake_accepted()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+}
+
+void ServerConnection::ping() {
+    v1::Envelope message;
+    message.mutable_ping();
+    if (!state_->request(std::move(message)).has_pong()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+}
+
+} // namespace platform::client
