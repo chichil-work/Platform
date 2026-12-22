@@ -100,9 +100,11 @@ std::optional<Parameters> parse(const std::string& text) {
 
 // Для сверки без хеша: та же работа, что с настоящим.
 const Parameters& dummy() {
-    static const Parameters parameters{kCostLog2, kBlockSize, kParallelism,
-                                       std::vector<unsigned char>(kSaltBytes, 0),
-                                       std::vector<unsigned char>(kHashBytes, 0)};
+    static const Parameters parameters{.costLog2 = kCostLog2,
+                                       .blockSize = kBlockSize,
+                                       .parallelism = kParallelism,
+                                       .salt = std::vector<unsigned char>(kSaltBytes, 0),
+                                       .hash = std::vector<unsigned char>(kHashBytes, 0)};
     return parameters;
 }
 

@@ -110,7 +110,9 @@ Configuration installedModules() {
                                         updates.back().module);
         }
     }
-    return {kernel::buildSchema(shared), std::move(updates), allDemoData};
+    return {.schema = kernel::buildSchema(shared),
+            .modules = std::move(updates),
+            .demoData = allDemoData};
 }
 
 } // namespace platform::server

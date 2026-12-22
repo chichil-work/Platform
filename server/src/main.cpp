@@ -87,9 +87,10 @@ int main(int argc, char* argv[]) {
         }
         platform::server::InfobaseManager manager(std::move(database),
                                                   platform::server::installedModules());
-        return platform::server::runCommand(
-            arguments, manager, std::cout, std::cerr,
-            {std::move(settings), waitForTerminationSignal, readPassword});
+        return platform::server::runCommand(arguments, manager, std::cout, std::cerr,
+                                            {.settings = std::move(settings),
+                                             .waitForStop = waitForTerminationSignal,
+                                             .readPassword = readPassword});
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

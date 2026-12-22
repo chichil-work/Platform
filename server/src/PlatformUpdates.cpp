@@ -37,12 +37,14 @@ WHERE platform_user.id = builtin.id::uuid AND platform_user.login IS NULL
 } // namespace
 
 storage::ModuleUpdates platformUpdates() {
-    return {std::string(kernel::kPlatformModuleName),
-            2,
-            {storage::sqlHandler(1, "create_builtin_users",
-                                 {{storage::DatabaseEngine::PostgreSql, kInsertBuiltinUsers}}),
-             storage::sqlHandler(2, "set_builtin_logins",
-                                 {{storage::DatabaseEngine::PostgreSql, kSetBuiltinLogins}})}};
+    return {.module = std::string(kernel::kPlatformModuleName),
+            .version = 2,
+            .handlers = {storage::sqlHandler(1, "create_builtin_users",
+                                             {{.engine = storage::DatabaseEngine::PostgreSql,
+                                               .sql = kInsertBuiltinUsers}}),
+                         storage::sqlHandler(2, "set_builtin_logins",
+                                             {{.engine = storage::DatabaseEngine::PostgreSql,
+                                               .sql = kSetBuiltinLogins}})}};
 }
 
 const kernel::Module& PlatformServerModule::shared() const {
