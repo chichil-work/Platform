@@ -536,6 +536,12 @@ std::string PostgresDialect::selectChangeValues() const {
            " ORDER BY c.\"version\", v.\"table_name\", v.\"row_id\" NULLS FIRST, v.\"column_name\"";
 }
 
+std::string PostgresDialect::selectCommit() const {
+    return std::string("SELECT \"record\", \"record_id\", \"version\", \"changed_by\", "
+                       "\"changed_at\" FROM ") +
+           quotedName(kChangeTable) + " WHERE \"commit_id\" = $1 ORDER BY \"id\"";
+}
+
 std::string PostgresDialect::selectAccounts() const {
     return "SELECT u.\"id\", u.\"name\", u.\"deleted\", p.\"hash\" FROM " +
            quotedName(kernel::PlatformUser::kRecordName) + " u LEFT JOIN " +

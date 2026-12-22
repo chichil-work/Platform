@@ -1,0 +1,79 @@
+#include "CommitChanges.hpp"
+
+#include <platform/storage/RecordStorage.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <memory>
+#include <optional>
+
+namespace platform::server {
+
+namespace {
+
+// Прежний ответ, если пакет уже сохранён.
+std::optional<std::vector<protocol::SavedRecord>>
+replay(storage::RecordStorage& storage, const kernel::Commit& commit, const kernel::Uuid& user) {
+    const std::vector<storage::CommittedRecord> journal = storage.committed(commit.id);
+    if (journal.empty()) {
+        // Пакета не было или он ничего не изменил: применить его ещё раз безопасно.
+        return std::nullopt;
+    }
+    for (const storage::CommittedRecord& item : journal) {
+        if (item.stamp.user != user) {
+            throw CommitMismatch("Пакет с таким id сохранил другой пользователь");
+        }
+    }
+    std::vector<protocol::SavedRecord> saved;
+    saved.reserve(commit.changes.size());
+    for (const kernel::ChangeSet& changes : commit.changes) {
+        const auto found = std::find_if(
+            journal.begin(), journal.end(), [&changes](const storage::CommittedRecord& item) {
+                return item.record == changes.record && item.id == changes.id;
+            });
+        if (found != journal.end()) {
+            saved.push_back({found->stamp.version, found->stamp});
+        } else if (changes.baseVersion == 0) {
+            throw CommitMismatch("Пакет с таким id уже сохранён, но без записи " + changes.record +
+                                 " " + changes.id.toString());
+        } else {
+            // Запись тогда не изменилась.
+            saved.push_back({changes.baseVersion});
+        }
+    }
+    return saved;
+}
+
+} // namespace
+
+std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const kernel::Schema& schema,
+                                                 const kernel::Uuid& user,
+                                                 const kernel::Commit& commit) {
+    const ConnectionPool::Lease connection = pool.acquire();
+    const std::unique_ptr<storage::Transaction> transaction = connection->begin();
+    // Повтор, присланный, пока первый пакет ещё сохраняется, ждёт его и находит в журнале.
+    transaction->lockKey("commit " + commit.id.toString());
+    storage::RecordStorage storage(*transaction, connection->dialect(), schema);
+    if (std::optional<std::vector<protocol::SavedRecord>> previous =
+            replay(storage, commit, user)) {
+        return std::move(*previous);
+    }
+
+    const std::vector<kernel::Record> records = storage.save(commit, user);
+    transaction->commit();
+    std::vector<protocol::SavedRecord> saved;
+    saved.reserve(records.size());
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        const kernel::Record& record = records[i];
+        if (record.version() == commit.changes[i].baseVersion) {
+            saved.push_back({record.version()});
+            continue;
+        }
+        const kernel::AuditInfo& audit = record.audit().value();
+        saved.push_back({record.version(),
+                         kernel::SaveStamp{record.version(), audit.updatedBy, audit.updatedAt}});
+    }
+    return saved;
+}
+
+} // namespace platform::server

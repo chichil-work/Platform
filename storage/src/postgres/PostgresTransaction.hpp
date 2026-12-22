@@ -29,6 +29,7 @@ public:
     std::vector<TableDefinition> readTables() override;
     void lockDatabase() override;
     bool tryLockTables() override;
+    void lockKey(const std::string& key) override;
     void lockForReading(const std::vector<std::string>& tables) override;
     void checkReferences() override;
     void commit() override;

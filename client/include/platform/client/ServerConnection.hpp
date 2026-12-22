@@ -1,5 +1,7 @@
 #pragma once
 
+#include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/Record.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
@@ -39,6 +41,42 @@ private:
     protocol::ErrorCode code_;
 };
 
+// Пакет не сохранён: запись уже другой версии. Соединение остаётся открытым.
+class CommitConflict : public ServerError {
+public:
+    CommitConflict(std::string record, const kernel::Uuid& id, std::int64_t expected,
+                   std::int64_t actual);
+
+    const std::string& record() const noexcept { return record_; }
+    const kernel::Uuid& id() const noexcept { return id_; }
+    // Версия, от которой сделаны изменения.
+    std::int64_t expected() const noexcept { return expected_; }
+    // Версия в базе, 0 - записи нет.
+    std::int64_t actual() const noexcept { return actual_; }
+
+private:
+    std::string record_;
+    kernel::Uuid id_;
+    std::int64_t expected_;
+    std::int64_t actual_;
+};
+
+// Пакет не сохранён: ошибки проверки одной записи. Соединение остаётся открытым.
+class CommitInvalid : public ServerError {
+public:
+    CommitInvalid(std::string record, const kernel::Uuid& id,
+                  std::vector<kernel::ValidationError> errors);
+
+    const std::string& record() const noexcept { return record_; }
+    const kernel::Uuid& id() const noexcept { return id_; }
+    const std::vector<kernel::ValidationError>& errors() const noexcept { return errors_; }
+
+private:
+    std::string record_;
+    kernel::Uuid id_;
+    std::vector<kernel::ValidationError> errors_;
+};
+
 struct ServerInfo {
     std::string platformVersion;
 };
@@ -72,6 +110,14 @@ public:
     // Записи по id после входа, результаты в порядке items. Не больше protocol::kMaxFetchItems
     // записей; если ответ не помещается в сообщение - ServerError с кодом ResponseTooLarge.
     std::vector<protocol::FetchResult> fetch(const std::vector<protocol::FetchItem>& items);
+    // Сохраняет пакет от имени вошедшего пользователя: все записи или ни одной. Результаты в
+    // порядке пакета, их принимает Record::acceptChanges. id пакета создаёт вызывающий. Если
+    // после отправки пришёл ConnectionError, тот же пакет с тем же id повторяют в новом
+    // соединении: сервер узнаёт его и отвечает прежним результатом. Не больше
+    // protocol::kMaxCommitChanges записей.
+    //   CommitConflict, CommitInvalid; ServerError с кодом MissingReference - ссылка на запись,
+    //   которой нет.
+    std::vector<protocol::SavedRecord> commit(const kernel::Commit& commit);
     // Сервер закрывает соединение после 5 минут без сообщений, ping его продлевает.
     void ping();
 

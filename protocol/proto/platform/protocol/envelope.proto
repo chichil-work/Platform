@@ -19,6 +19,10 @@ enum ErrorCode {
   ERROR_CODE_INTERNAL = 7;
   ERROR_CODE_AUTH_FAILED = 8;
   ERROR_CODE_RESPONSE_TOO_LARGE = 9;
+  // 10 и 11 в Error не приходят: у конфликта и ошибок проверки свой ответ CommitRejected.
+  ERROR_CODE_CONFLICT = 10;
+  ERROR_CODE_VALIDATION_FAILED = 11;
+  ERROR_CODE_MISSING_REFERENCE = 12;
 }
 
 message Error {
@@ -86,6 +90,59 @@ message Fetched {
   repeated FetchResult results = 1;
 }
 
+// Пакет изменений (D-046, D-067), после входа. Не больше 1000 записей (D-079).
+message Commit {
+  // 16 байт, создаёт клиент. После обрыва пакет повторяют с тем же id.
+  bytes id = 1;
+  repeated ChangeSet changes = 2;
+}
+
+message SavedRecord {
+  // false - запись на самом деле не изменилась: версия и служебные поля прежние.
+  bool changed = 1;
+  int64 version = 2;
+  // 16 байт.
+  bytes updated_by = 3;
+  // Микросекунд от 1970-01-01T00:00:00Z.
+  sint64 updated_at = 4;
+}
+
+// Пакет сохранён. Записи в порядке запроса.
+message Committed {
+  repeated SavedRecord records = 1;
+}
+
+message VersionConflict {
+  string record = 1;
+  // 16 байт.
+  bytes id = 2;
+  // Версия, от которой сделаны изменения.
+  int64 expected_version = 3;
+  // Версия в базе, 0 - записи нет.
+  int64 actual_version = 4;
+}
+
+message FieldError {
+  // "title" или "lines[2].quantity", строки с 1.
+  string path = 1;
+  string message = 2;
+}
+
+message ValidationFailure {
+  string record = 1;
+  // 16 байт.
+  bytes id = 2;
+  repeated FieldError errors = 3;
+}
+
+// Пакет не сохранён, ни одна запись не изменилась.
+message CommitRejected {
+  oneof reason {
+    VersionConflict conflict = 1;
+    ValidationFailure validation = 2;
+  }
+}
+
 message Envelope {
   // Номер запроса, его выбирает клиент. Ответ несёт номер своего запроса, сообщение по почину
   // сервера - 0.
@@ -102,5 +159,8 @@ message Envelope {
     AuthAccepted auth_accepted = 10;
     Fetch fetch = 11;
     Fetched fetched = 12;
+    Commit commit = 13;
+    Committed committed = 14;
+    CommitRejected commit_rejected = 15;
   }
 }

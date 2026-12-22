@@ -16,15 +16,34 @@
 
 namespace platform::storage {
 
-// Запись не сохранена: не заполнены обязательные поля.
+// Запись не сохранена: не заполнены обязательные поля или нарушено правило платформы.
 class ValidationFailed : public StorageError {
 public:
-    ValidationFailed(const std::string& record, std::vector<kernel::ValidationError> errors);
+    ValidationFailed(const std::string& record, const kernel::Uuid& id,
+                     std::vector<kernel::ValidationError> errors);
 
+    const std::string& record() const noexcept;
+    const kernel::Uuid& id() const noexcept;
     const std::vector<kernel::ValidationError>& errors() const noexcept;
 
 private:
+    std::string record_;
+    kernel::Uuid id_;
     std::vector<kernel::ValidationError> errors_;
+};
+
+// Запись пакета уже другой версии: VersionConflict с именем Record и id записи.
+class RecordConflict : public kernel::VersionConflict {
+public:
+    RecordConflict(std::string record, const kernel::Uuid& id, std::int64_t expected,
+                   std::int64_t actual);
+
+    const std::string& record() const noexcept;
+    const kernel::Uuid& id() const noexcept;
+
+private:
+    std::string record_;
+    kernel::Uuid id_;
 };
 
 // Изменённое значение в журнале. Значения - текстом, который не зависит от СУБД.
@@ -51,6 +70,13 @@ struct RecordChange {
     kernel::DateTime time;
     // Пусто у создания: значения новой записи в журнал не пишутся.
     std::vector<ValueChange> values = {};
+};
+
+// Запись, которую изменил пакет, по журналу.
+struct CommittedRecord {
+    std::string record;
+    kernel::Uuid id;
+    kernel::SaveStamp stamp;
 };
 
 // Проверять ли обязательные поля при сохранении.
@@ -84,7 +110,7 @@ public:
     // пакета. Версии, автора и время ставит сама, время у всего пакета одно. Каждое сохранение
     // пишет в журнал изменений. Если запись на самом деле не изменилась, её версия остаётся
     // прежней.
-    //   kernel::VersionConflict - запись уже другой версии, actual() == 0 - её нет в базе;
+    //   RecordConflict - запись уже другой версии, actual() == 0 - её нет в базе;
     //   ValidationFailed - не заполнены обязательные поля. Если меняется только пометка удаления
     //   или required - Skip, поля не проверяются. Всегда: встроенный пользователь помечается на
     //   удаление или логин пользователя уже занят;
@@ -98,6 +124,8 @@ public:
     // Сохранения записи из журнала по возрастанию версии. Изменения, сделанные шагами миграций
     // готовым SQL, сюда не попадают.
     std::vector<RecordChange> history(std::string_view record, const kernel::Uuid& id);
+    // Записи, которые изменил пакет commit. Пусто - пакета не было или он ничего не изменил.
+    std::vector<CommittedRecord> committed(const kernel::Uuid& commit);
 
     // Запись в версии version: текущее состояние, в котором отменены более новые изменения.
     // Поля, которых больше нет, пропускаются, значения разбираются по нынешнему типу поля.

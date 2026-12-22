@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
@@ -22,6 +23,9 @@ inline constexpr std::size_t kMaxGreetingBytes = 64 * 1024;
 // Записей в одном Fetch (D-078).
 inline constexpr std::size_t kMaxFetchItems = 1000;
 
+// Записей в одном Commit (D-079).
+inline constexpr std::size_t kMaxCommitChanges = 1000;
+
 // Почему сервер отказал. Те же числа - в envelope.proto.
 enum class ErrorCode : int {
     Unspecified = 0,
@@ -38,7 +42,13 @@ enum class ErrorCode : int {
     // Неверный логин или пароль. Других подробностей нет: по ним подбирают логины.
     AuthFailed = 8,
     // Ответ не помещается в одно сообщение: запросите меньше записей.
-    ResponseTooLarge = 9
+    ResponseTooLarge = 9,
+    // Запись пакета уже другой версии.
+    Conflict = 10,
+    // Не заполнены обязательные поля или нарушено правило платформы.
+    ValidationFailed = 11,
+    // Запись пакета ссылается на запись, которой нет.
+    MissingReference = 12
 };
 
 // Запись, которую просит клиент.
@@ -62,6 +72,13 @@ struct FetchResult {
     FetchStatus status = FetchStatus::Missing;
     // Только у Changed.
     std::optional<kernel::RecordSnapshot> snapshot = {};
+};
+
+// Что стало с записью пакета.
+struct SavedRecord {
+    std::int64_t version = 0;
+    // Кто и когда сохранил. nullopt - запись на самом деле не изменилась, версия прежняя.
+    std::optional<kernel::SaveStamp> stamp = {};
 };
 
 // SHA-256 описания схемы, 32 байта (D-064).

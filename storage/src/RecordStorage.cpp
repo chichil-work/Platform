@@ -237,12 +237,33 @@ private:
 
 } // namespace
 
-ValidationFailed::ValidationFailed(const std::string& record,
+ValidationFailed::ValidationFailed(const std::string& record, const Uuid& id,
                                    std::vector<kernel::ValidationError> errors)
-    : StorageError(describeErrors(record, errors)), errors_(std::move(errors)) {}
+    : StorageError(describeErrors(record, errors)), record_(record), id_(id),
+      errors_(std::move(errors)) {}
+
+const std::string& ValidationFailed::record() const noexcept {
+    return record_;
+}
+
+const Uuid& ValidationFailed::id() const noexcept {
+    return id_;
+}
 
 const std::vector<kernel::ValidationError>& ValidationFailed::errors() const noexcept {
     return errors_;
+}
+
+RecordConflict::RecordConflict(std::string record, const Uuid& id, std::int64_t expected,
+                               std::int64_t actual)
+    : kernel::VersionConflict(expected, actual), record_(std::move(record)), id_(id) {}
+
+const std::string& RecordConflict::record() const noexcept {
+    return record_;
+}
+
+const Uuid& RecordConflict::id() const noexcept {
+    return id_;
 }
 
 RecordStorage::RecordStorage(Transaction& transaction, const SqlDialect& dialect,
@@ -305,7 +326,8 @@ std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, co
 void RecordStorage::checkUser(const kernel::ChangeSet& changes) {
     if (changes.deleted.value_or(false) && kernel::isBuiltinUser(changes.id)) {
         throw ValidationFailed(
-            changes.record, {{"deleted", "Встроенного пользователя нельзя пометить на удаление"}});
+            changes.record, changes.id,
+            {{"deleted", "Встроенного пользователя нельзя пометить на удаление"}});
     }
     for (const kernel::FieldValue& field : changes.fields) {
         const auto* login = std::get_if<std::string>(&field.value);
@@ -315,11 +337,28 @@ void RecordStorage::checkUser(const kernel::ChangeSet& changes) {
         }
         for (const kernel::Uuid& user : findUsersByLogin(transaction_, dialect_, *login)) {
             if (user != changes.id) {
-                throw ValidationFailed(changes.record,
+                throw ValidationFailed(changes.record, changes.id,
                                        {{"login", "Логин «" + *login + "» уже занят"}});
             }
         }
     }
+}
+
+std::vector<CommittedRecord> RecordStorage::committed(const Uuid& commit) {
+    std::vector<CommittedRecord> records;
+    for (const Transaction::Row& row :
+         transaction_.query(dialect_.selectCommit(), {dialect_.toText(commit)})) {
+        CommittedRecord item;
+        item.record = row.at(0).value();
+        item.id = std::get<Uuid>(dialect_.fromText(row.at(1), ColumnKind::Uuid));
+        item.stamp.version =
+            std::get<std::int64_t>(dialect_.fromText(row.at(2), ColumnKind::Integer));
+        item.stamp.user = std::get<Uuid>(dialect_.fromText(row.at(3), ColumnKind::Uuid));
+        item.stamp.time =
+            std::get<kernel::DateTime>(dialect_.fromText(row.at(4), ColumnKind::DateTime));
+        records.push_back(std::move(item));
+    }
+    return records;
 }
 
 std::vector<RecordChange> RecordStorage::history(std::string_view record, const Uuid& id) {
@@ -380,13 +419,17 @@ kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const
     kernel::Record record = lockRecord(descriptor, changes.id, lines);
     const kernel::Record original = record;
 
-    record.applyChanges(changes);
+    try {
+        record.applyChanges(changes);
+    } catch (const kernel::VersionConflict& conflict) {
+        throw RecordConflict(changes.record, changes.id, conflict.expected(), conflict.actual());
+    }
     if (!record.isModified()) {
         return record;
     }
     if (required == RequiredFields::Check && !record.changesOnlyDeletionMark()) {
         if (std::vector<kernel::ValidationError> errors = record.validate(); !errors.empty()) {
-            throw ValidationFailed(changes.record, std::move(errors));
+            throw ValidationFailed(changes.record, changes.id, std::move(errors));
         }
     }
 

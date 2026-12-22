@@ -17,10 +17,13 @@
 #include <boost/system/system_error.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace platform::client {
 
@@ -28,6 +31,25 @@ namespace asio = boost::asio;
 namespace v1 = protocol::v1;
 
 using tcp = asio::ip::tcp;
+
+namespace {
+
+std::string toBytes(const kernel::Uuid& id) {
+    const kernel::Uuid::Bytes& bytes = id.bytes();
+    return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+kernel::Uuid readUuid(const std::string& bytes) {
+    kernel::Uuid::Bytes id{};
+    if (bytes.size() != id.size()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+    std::transform(bytes.begin(), bytes.end(), id.begin(),
+                   [](char byte) { return static_cast<std::uint8_t>(byte); });
+    return kernel::Uuid(id);
+}
+
+} // namespace
 
 struct ServerConnection::State {
     State(ServerAddress server, std::chrono::milliseconds limit);
@@ -172,6 +194,18 @@ User ServerConnection::login(const std::string& login, const std::string& passwo
     return {kernel::Uuid(id), reply.auth_accepted().user_name()};
 }
 
+CommitConflict::CommitConflict(std::string record, const kernel::Uuid& id, std::int64_t expected,
+                               std::int64_t actual)
+    : ServerError(protocol::ErrorCode::Conflict,
+                  "Запись уже изменил другой пользователь, обновите её и повторите"),
+      record_(std::move(record)), id_(id), expected_(expected), actual_(actual) {}
+
+CommitInvalid::CommitInvalid(std::string record, const kernel::Uuid& id,
+                             std::vector<kernel::ValidationError> errors)
+    : ServerError(protocol::ErrorCode::ValidationFailed,
+                  errors.empty() ? "Запись не прошла проверку" : errors.front().message),
+      record_(std::move(record)), id_(id), errors_(std::move(errors)) {}
+
 std::vector<protocol::FetchResult>
 ServerConnection::fetch(const std::vector<protocol::FetchItem>& items) {
     v1::Envelope message;
@@ -212,6 +246,49 @@ ServerConnection::fetch(const std::vector<protocol::FetchItem>& items) {
         }
     }
     return results;
+}
+
+std::vector<protocol::SavedRecord> ServerConnection::commit(const kernel::Commit& commit) {
+    v1::Envelope message;
+    v1::Commit& request = *message.mutable_commit();
+    request.set_id(toBytes(commit.id));
+    for (const kernel::ChangeSet& changes : commit.changes) {
+        protocol::toMessage(changes, *request.add_changes());
+    }
+    const v1::Envelope reply = state_->request(std::move(message));
+    if (reply.has_commit_rejected()) {
+        const v1::CommitRejected& rejected = reply.commit_rejected();
+        if (rejected.has_conflict()) {
+            const v1::VersionConflict& conflict = rejected.conflict();
+            throw CommitConflict(conflict.record(), readUuid(conflict.id()),
+                                 conflict.expected_version(), conflict.actual_version());
+        }
+        if (rejected.has_validation()) {
+            const v1::ValidationFailure& validation = rejected.validation();
+            std::vector<kernel::ValidationError> errors;
+            for (const v1::FieldError& error : validation.errors()) {
+                errors.push_back({error.path(), error.message()});
+            }
+            throw CommitInvalid(validation.record(), readUuid(validation.id()), std::move(errors));
+        }
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+    if (!reply.has_committed() ||
+        static_cast<std::size_t>(reply.committed().records_size()) != commit.changes.size()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+    std::vector<protocol::SavedRecord> saved;
+    saved.reserve(commit.changes.size());
+    for (const v1::SavedRecord& record : reply.committed().records()) {
+        protocol::SavedRecord item{record.version()};
+        if (record.changed()) {
+            const kernel::DateTime time(
+                kernel::DateTime::TimePoint{std::chrono::microseconds{record.updated_at()}});
+            item.stamp = kernel::SaveStamp{record.version(), readUuid(record.updated_by()), time};
+        }
+        saved.push_back(std::move(item));
+    }
+    return saved;
 }
 
 void ServerConnection::ping() {

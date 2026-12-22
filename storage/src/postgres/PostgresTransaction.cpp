@@ -13,6 +13,22 @@ namespace platform::storage::postgres {
 namespace {
 
 constexpr const char* kError = "Ошибка PostgreSQL";
+// SQLSTATE foreign_key_violation.
+constexpr const char* kForeignKeyViolation = "23503";
+
+// Нарушенная ссылка - MissingReference, остальное - как translateErrors.
+template <typename Action> void checkingReferences(Action action) {
+    try {
+        action();
+    } catch (const pqxx::sql_error& error) {
+        if (error.sqlstate() == kForeignKeyViolation) {
+            throw MissingReference(std::string("Ссылка на запись, которой нет: ") + error.what());
+        }
+        throw StorageError(std::string(kError) + ": " + error.what());
+    } catch (const std::exception& error) {
+        throw StorageError(std::string(kError) + ": " + error.what());
+    }
+}
 
 // Одна строка на колонку. Индекс и внешний ключ учитываются, только если они из одной колонки.
 constexpr const char* kReadColumns = R"(
@@ -205,13 +221,18 @@ void PostgresTransaction::lockForReading(const std::vector<std::string>& tables)
     execute("LOCK TABLE " + names + " IN ACCESS SHARE MODE");
 }
 
+void PostgresTransaction::lockKey(const std::string& key) {
+    // Ключ из двух чисел: такие блокировки не пересекаются с блокировками из одного числа.
+    query("SELECT pg_advisory_xact_lock(7305, hashtext($1))", {key});
+}
+
 void PostgresTransaction::checkReferences() {
-    execute("SET CONSTRAINTS ALL IMMEDIATE");
+    checkingReferences([this] { work_.exec("SET CONSTRAINTS ALL IMMEDIATE"); });
     execute("SET CONSTRAINTS ALL DEFERRED");
 }
 
 void PostgresTransaction::commit() {
-    detail::translateErrors(kError, [this] { work_.commit(); });
+    checkingReferences([this] { work_.commit(); });
 }
 
 } // namespace platform::storage::postgres

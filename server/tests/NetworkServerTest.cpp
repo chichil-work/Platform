@@ -31,10 +31,13 @@
 #include <vector>
 
 using namespace std::chrono_literals;
+using platform::client::CommitConflict;
+using platform::client::CommitInvalid;
 using platform::client::ConnectionError;
 using platform::client::ServerConnection;
 using platform::client::ServerError;
 using platform::client::User;
+using platform::kernel::Commit;
 using platform::kernel::FieldType;
 using platform::kernel::kAdministratorUserId;
 using platform::kernel::PlatformUser;
@@ -45,6 +48,7 @@ using platform::protocol::ErrorCode;
 using platform::protocol::FetchItem;
 using platform::protocol::FetchResult;
 using platform::protocol::FetchStatus;
+using platform::protocol::SavedRecord;
 using platform::server::DataLossPolicy;
 using platform::server::InfobaseManager;
 using platform::server::InfobaseRegistry;
@@ -197,6 +201,76 @@ TEST_F(InfobaseTest, ClientFetches) {
     EXPECT_EQ(refusal([&] { connection.fetch({{"nothing", admin.id}}); }), ErrorCode::BadRequest);
     const std::vector<FetchItem> tooMany(platform::protocol::kMaxFetchItems + 1, admin);
     EXPECT_EQ(refusal([&] { connection.fetch(tooMany); }), ErrorCode::BadRequest);
+    EXPECT_NO_THROW(connection.ping());
+}
+
+TEST_F(InfobaseTest, ClientCommits) {
+    const Schema schema = productSchema(
+        {{"title", FieldType::text(), true}, {"owner", FieldType::reference("platform_user")}});
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    OpenedInfobases opened = databases.openAll(1);
+    const RunningServer server(manager(schema), std::move(opened));
+    const auto newProduct = [&schema](const std::string& title) {
+        Record product = Record::create(schema.get("trade_product"));
+        product.set("title", title);
+        return product;
+    };
+
+    ServerConnection connection(server.address());
+    connection.openInfobase(name_, schema);
+    Record product = newProduct("Болт");
+    const Commit create{Uuid::generateV7(), {product.collectChanges()}};
+    EXPECT_EQ(refusal([&] { connection.commit(create); }), ErrorCode::BadRequest);
+    connection.login("admin", "секрет");
+
+    const std::vector<SavedRecord> created = connection.commit(create);
+    ASSERT_EQ(created.size(), 1U);
+    ASSERT_TRUE(created[0].stamp);
+    EXPECT_EQ(created[0].version, 1);
+    EXPECT_EQ(created[0].stamp->user, kAdministratorUserId);
+    // Повтор после обрыва: прежний ответ, запись второй раз не создаётся.
+    const std::vector<SavedRecord> repeated = connection.commit(create);
+    ASSERT_EQ(repeated.size(), 1U);
+    ASSERT_TRUE(repeated[0].stamp);
+    EXPECT_EQ(repeated[0].stamp->time, created[0].stamp->time);
+    product.acceptChanges(*created[0].stamp);
+
+    Record stale = product;
+    product.set("title", std::string("Гайка"));
+    const Commit update{Uuid::generateV7(), {product.collectChanges()}};
+    EXPECT_EQ(connection.commit(update).at(0).version, 2);
+    EXPECT_EQ(connection.commit(update).at(0).version, 2);
+    const std::vector<FetchResult> fetched = connection.fetch({{"trade_product", product.id()}});
+    ASSERT_EQ(fetched.at(0).status, FetchStatus::Changed);
+    EXPECT_EQ(fetched[0].snapshot->version, 2);
+
+    stale.set("title", std::string("Шайба"));
+    try {
+        connection.commit({Uuid::generateV7(), {stale.collectChanges()}});
+        ADD_FAILURE() << "конфликта нет";
+    } catch (const CommitConflict& conflict) {
+        EXPECT_EQ(conflict.id(), product.id());
+        EXPECT_EQ(conflict.expected(), 1);
+        EXPECT_EQ(conflict.actual(), 2);
+    }
+
+    const Record untitled = Record::create(schema.get("trade_product"));
+    try {
+        connection.commit({Uuid::generateV7(), {untitled.collectChanges()}});
+        ADD_FAILURE() << "проверка не сработала";
+    } catch (const CommitInvalid& invalid) {
+        EXPECT_EQ(invalid.id(), untitled.id());
+        ASSERT_EQ(invalid.errors().size(), 1U);
+        EXPECT_EQ(invalid.errors()[0].path, "title");
+    }
+
+    // Владелец - пользователь, которого нет.
+    Record orphan = newProduct("Винт");
+    orphan.set("owner", Uuid::generateV7());
+    EXPECT_EQ(refusal([&] { connection.commit({Uuid::generateV7(), {orphan.collectChanges()}}); }),
+              ErrorCode::MissingReference);
     EXPECT_NO_THROW(connection.ping());
 }
 

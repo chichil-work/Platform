@@ -30,6 +30,8 @@ add_library(platform_server_core STATIC
     src/BackupFile.hpp
     src/CommandLine.cpp
     src/CommandLine.hpp
+    src/CommitChanges.cpp
+    src/CommitChanges.hpp
     src/ConnectionPool.cpp
     src/ConnectionPool.hpp
     src/Fetch.cpp

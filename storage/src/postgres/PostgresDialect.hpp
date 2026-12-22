@@ -53,6 +53,7 @@ public:
                                const std::vector<std::string>& columns) const override;
     std::string selectChanges() const override;
     std::string selectChangeValues() const override;
+    std::string selectCommit() const override;
     std::string selectAccounts() const override;
     std::string selectUsersByLogin() const override;
     std::string quoteName(std::string_view name) const override;

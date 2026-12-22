@@ -10,4 +10,10 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Запись ссылается на запись, которой нет. Находит фиксация транзакции или checkReferences.
+class MissingReference : public StorageError {
+public:
+    using StorageError::StorageError;
+};
+
 } // namespace platform::storage

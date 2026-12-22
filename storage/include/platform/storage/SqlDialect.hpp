@@ -113,6 +113,9 @@ public:
     // Изменённые значения тех же сохранений по возрастанию версии.
     // Колонки: version, table_name, row_id, column_name, old_value, new_value.
     virtual std::string selectChangeValues() const = 0;
+    // Сохранения одного пакета. Параметр: commit_id.
+    // Колонки: record, record_id, version, changed_by, changed_at.
+    virtual std::string selectCommit() const = 0;
     // Пользователи по логину без учёта регистра, по возрастанию id. Параметр: логин.
     // Колонки: id, name, deleted, хеш пароля или NULL.
     virtual std::string selectAccounts() const = 0;

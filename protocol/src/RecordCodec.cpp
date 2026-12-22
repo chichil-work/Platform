@@ -265,8 +265,7 @@ std::string encode(const kernel::RecordSnapshot& snapshot) {
     return serialize(message);
 }
 
-std::string encode(const kernel::ChangeSet& changes) {
-    v1::ChangeSet message;
+void toMessage(const kernel::ChangeSet& changes, v1::ChangeSet& message) {
     message.set_record(changes.record);
     message.set_id(toBytes(changes.id));
     message.set_base_version(changes.baseVersion);
@@ -291,6 +290,19 @@ std::string encode(const kernel::ChangeSet& changes) {
             }
         }
     }
+}
+
+kernel::ChangeSet fromMessage(const v1::ChangeSet& message) {
+    try {
+        return readChangeSet(message);
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
+std::string encode(const kernel::ChangeSet& changes) {
+    v1::ChangeSet message;
+    toMessage(changes, message);
     return serialize(message);
 }
 

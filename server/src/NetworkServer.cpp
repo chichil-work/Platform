@@ -1,12 +1,16 @@
 #include "NetworkServer.hpp"
 
+#include "CommitChanges.hpp"
 #include "Fetch.hpp"
 #include "Login.hpp"
+#include <platform/kernel/Error.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/MessageChannel.hpp>
 #include <platform/protocol/Protocol.hpp>
 #include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/RecordMessages.hpp>
+#include <platform/storage/RecordStorage.hpp>
+#include <platform/storage/StorageError.hpp>
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>
@@ -68,6 +72,22 @@ private:
     sigset_t previous_{};
 };
 
+std::string idBytes(const kernel::Uuid& id) {
+    const kernel::Uuid::Bytes& bytes = id.bytes();
+    return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+// nullopt, если не 16 байт.
+std::optional<kernel::Uuid> readId(const std::string& bytes) {
+    kernel::Uuid::Bytes id{};
+    if (bytes.size() != id.size()) {
+        return std::nullopt;
+    }
+    std::transform(bytes.begin(), bytes.end(), id.begin(),
+                   [](char byte) { return static_cast<std::uint8_t>(byte); });
+    return kernel::Uuid(id);
+}
+
 void setError(v1::Envelope& reply, ErrorCode code, const std::string& message) {
     v1::Error& error = *reply.mutable_error();
     error.set_code(static_cast<v1::ErrorCode>(code));
@@ -120,6 +140,8 @@ struct NetworkServer::State {
                                                             std::string password);
     asio::awaitable<std::vector<protocol::FetchResult>>
     fetch(std::shared_ptr<OpenInfobase> infobase, std::vector<protocol::FetchItem> items);
+    asio::awaitable<std::vector<protocol::SavedRecord>>
+    commit(std::shared_ptr<OpenInfobase> infobase, kernel::Uuid user, kernel::Commit changes);
 
     asio::io_context context{1};
     asio::ssl::context tls{asio::ssl::context::tls_server};
@@ -162,6 +184,7 @@ private:
     asio::awaitable<void> handshake(const v1::Handshake& request, v1::Envelope& reply);
     asio::awaitable<void> login(const v1::Auth& request, v1::Envelope& reply);
     asio::awaitable<void> fetch(const v1::Fetch& request, v1::Envelope& reply);
+    asio::awaitable<void> commit(const v1::Commit& request, v1::Envelope& reply);
 
     State& server_;
     protocol::MessageChannel channel_;
@@ -215,6 +238,9 @@ asio::awaitable<v1::Envelope> NetworkServer::State::Session::answer(const v1::En
         break;
     case v1::Envelope::kFetch:
         co_await fetch(request.fetch(), reply);
+        break;
+    case v1::Envelope::kCommit:
+        co_await commit(request.commit(), reply);
         break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
@@ -326,9 +352,8 @@ asio::awaitable<void> NetworkServer::State::Session::login(const v1::Auth& reque
         co_return;
     }
     attempts.succeeded(candidate.key);
-    const kernel::Uuid::Bytes& id = user->id.bytes();
     v1::AuthAccepted& accepted = *reply.mutable_auth_accepted();
-    accepted.set_user_id(reinterpret_cast<const char*>(id.data()), id.size());
+    accepted.set_user_id(idBytes(user->id));
     accepted.set_user_name(user->name);
     user_ = std::move(user);
 }
@@ -348,15 +373,13 @@ asio::awaitable<void> NetworkServer::State::Session::fetch(const v1::Fetch& requ
     std::vector<protocol::FetchItem> items;
     items.reserve(static_cast<std::size_t>(request.items_size()));
     for (const v1::FetchItem& item : request.items()) {
-        kernel::Uuid::Bytes id{};
-        if (item.id().size() != id.size() || !server_.schema.find(item.record())) {
+        const std::optional<kernel::Uuid> id = readId(item.id());
+        if (!id || !server_.schema.find(item.record())) {
             setError(reply, ErrorCode::BadRequest,
                      "Неверный id или Record «" + item.record() + "»");
             co_return;
         }
-        std::transform(item.id().begin(), item.id().end(), id.begin(),
-                       [](char byte) { return static_cast<std::uint8_t>(byte); });
-        items.push_back({item.record(), kernel::Uuid(id), item.known_version()});
+        items.push_back({item.record(), *id, item.known_version()});
     }
 
     std::vector<protocol::FetchResult> results;
@@ -394,6 +417,106 @@ asio::awaitable<void> NetworkServer::State::Session::fetch(const v1::Fetch& requ
     }
 }
 
+asio::awaitable<void> NetworkServer::State::Session::commit(const v1::Commit& request,
+                                                            v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    if (static_cast<std::size_t>(request.changes_size()) > protocol::kMaxCommitChanges) {
+        setError(reply, ErrorCode::BadRequest,
+                 "В одном пакете не больше " + std::to_string(protocol::kMaxCommitChanges) +
+                     " записей");
+        co_return;
+    }
+    const std::optional<kernel::Uuid> id = readId(request.id());
+    if (!id || id->isNil()) {
+        setError(reply, ErrorCode::BadRequest, "У пакета нет id");
+        co_return;
+    }
+    kernel::Commit changes{*id};
+    std::set<std::pair<std::string, kernel::Uuid>> seen;
+    std::string invalid;
+    try {
+        for (const v1::ChangeSet& message : request.changes()) {
+            kernel::ChangeSet change = protocol::fromMessage(message);
+            if (!server_.schema.find(change.record)) {
+                invalid = "Неизвестный Record «" + change.record + "»";
+                break;
+            }
+            if (!seen.emplace(change.record, change.id).second) {
+                invalid = "Запись " + change.record + " " + change.id.toString() +
+                          " встречается в пакете дважды";
+                break;
+            }
+            changes.changes.push_back(std::move(change));
+        }
+    } catch (const protocol::ProtocolError& error) {
+        invalid = error.what();
+    }
+    if (!invalid.empty()) {
+        setError(reply, ErrorCode::BadRequest, invalid);
+        co_return;
+    }
+
+    std::vector<protocol::SavedRecord> saved;
+    std::string failure;
+    bool refused = false;
+    try {
+        saved = co_await asio::co_spawn(*server_.workers,
+                                        server_.commit(infobase_, user_->id, std::move(changes)),
+                                        asio::use_awaitable);
+    } catch (const storage::RecordConflict& conflict) {
+        refused = true;
+        v1::VersionConflict& message = *reply.mutable_commit_rejected()->mutable_conflict();
+        message.set_record(conflict.record());
+        message.set_id(idBytes(conflict.id()));
+        message.set_expected_version(conflict.expected());
+        message.set_actual_version(conflict.actual());
+    } catch (const storage::ValidationFailed& validation) {
+        refused = true;
+        v1::ValidationFailure& message = *reply.mutable_commit_rejected()->mutable_validation();
+        message.set_record(validation.record());
+        message.set_id(idBytes(validation.id()));
+        for (const kernel::ValidationError& error : validation.errors()) {
+            v1::FieldError& field = *message.add_errors();
+            field.set_path(error.path);
+            field.set_message(error.message);
+        }
+    } catch (const storage::MissingReference&) {
+        refused = true;
+        setError(reply, ErrorCode::MissingReference,
+                 "Запись пакета ссылается на запись, которой нет в базе");
+    } catch (const CommitMismatch& mismatch) {
+        refused = true;
+        setError(reply, ErrorCode::BadRequest, mismatch.what());
+    } catch (const kernel::KernelError& error) {
+        // Изменения не подходят к описанию Record: текст платформы, не СУБД.
+        refused = true;
+        setError(reply, ErrorCode::BadRequest, error.what());
+    } catch (const std::exception& error) {
+        failure = error.what();
+    }
+    if (refused) {
+        co_return;
+    }
+    if (!failure.empty()) {
+        server_.log("Не удалось сохранить пакет: " + failure);
+        setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
+        co_return;
+    }
+    v1::Committed& committed = *reply.mutable_committed();
+    for (const protocol::SavedRecord& record : saved) {
+        v1::SavedRecord& message = *committed.add_records();
+        message.set_version(record.version);
+        if (record.stamp) {
+            message.set_changed(true);
+            message.set_updated_by(idBytes(record.stamp->user));
+            message.set_updated_at(record.stamp->time.timePoint().time_since_epoch().count());
+        }
+    }
+}
+
 asio::awaitable<LoginCandidate>
 NetworkServer::State::findCandidate(std::shared_ptr<OpenInfobase> infobase, std::string login) {
     co_return findLoginCandidate(infobase->pool(), login);
@@ -408,6 +531,12 @@ asio::awaitable<std::vector<protocol::FetchResult>>
 NetworkServer::State::fetch(std::shared_ptr<OpenInfobase> infobase,
                             std::vector<protocol::FetchItem> items) {
     co_return fetchRecords(infobase->pool(), schema, items);
+}
+
+asio::awaitable<std::vector<protocol::SavedRecord>>
+NetworkServer::State::commit(std::shared_ptr<OpenInfobase> infobase, kernel::Uuid user,
+                             kernel::Commit changes) {
+    co_return commitChanges(infobase->pool(), schema, user, changes);
 }
 
 NetworkServer::State::State(const NetworkSettings& settings, InfobaseRegistry& infobases,
