@@ -111,7 +111,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-22</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-23</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -178,7 +178,6 @@ printf 'address = 127.0.0.1\ncertificate = %s\nkey = %s\n' \
 Platform server 0.0.1</pre>
   <p>С чужим файлом сертификата, например <code>/etc/ssl/certs/ca-certificates.crt</code>, клиент должен отказаться: «Нет связи с сервером».</p>
   <h3 id="password-check">Проверить пароль</h3>
-  <p>База <code>demo</code>, созданная до 3.3, сначала обновляется: <code>./build/release/bin/platform_server update-infobase demo</code> — среди действий «создана служебная таблица platform__password» и «версия модуля platform: 1 → 2». Затем:</p>
   <pre>./build/release/bin/platform_server set-password demo admin
 psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__password p JOIN platform_user u ON u.id = p.user_id'</pre>
   <pre class="out">demo: пароль пользователя «Администратор» задан
@@ -246,7 +245,7 @@ $S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код
 <!-- BEGIN:new-step -->
 <section id="new-step">
   <h2>Изменить Record</h2>
-  <p>Для разработчика модулей. Каждый Record демо-модуля — в своих файлах (D-055): в <code>modules/trade/shared/include/platform/trade/records/Product.hpp</code> имя и ключи полей, в <code>modules/trade/shared/src/records/Product.cpp</code> описание полей — функция <code>describe()</code>. Список Record модуля сборка собирает сама по этим папкам (D-056). Таблицы под них сервер строит сам, сравнивая описание с базой (D-049): шагов миграций больше нет.</p>
+  <p>Для разработчика модулей. Каждый Record демо-модуля — в своих файлах (D-055): в <code>modules/trade/shared/include/platform/trade/records/Product.hpp</code> имя и ключи полей, в <code>modules/trade/shared/src/records/Product.cpp</code> описание полей — функция <code>describe()</code>. Список Record модуля сборка собирает сама по этим папкам (D-056). Таблицы под них сервер строит сам, сравнивая описание с базой (D-049).</p>
   <p><b>Добавить Record</b> — два новых файла с одним именем по образцу <code>records/Unit.hpp</code> и <code>records/Unit.cpp</code>, больше ничего; пример — в <a href="#full-cycle">полном цикле</a>. <b>Убрать Record</b> — удалить оба файла.</p>
   <p><b>Добавить поле</b> — допишите его в описание. <b>Удалить</b> — уберите; колонку с данными сервер не удалит, а переименует в <code>имя__deleted</code> и вернёт, если поле снова появится (<a href="admin.html#deleted">удалённые колонки</a>). <b>Сменить тип</b> — поменяйте; если ни одно значение не изменится (строка станет длиннее, дробное без дробной части станет целым), сервер сменит тип сам, иначе спросит администратора и сохранит прежние значения копией (<a href="admin.html#data-loss">смена типа</a>).</p>
   <p><b>Переименовать</b> поле, табличную часть или Record — поменяйте имя и перечислите прежние в <code>previousNames</code>. Прежние имена не удаляйте: по ним базы, которые ещё не обновлены, найдут колонку с данными, а прежняя сборка сервера вернёт имя обратно.</p>
@@ -306,7 +305,7 @@ kernel::RecordDescriptor Supplier::describe() {
   <p>Больше ничего: сборка найдёт новые файлы сама. Имя файлов и имя <code>struct</code> должны совпадать.</p>
   <p>Сервер напишет «создана таблица trade_supplier». Посмотреть: <code>psql -d infobase_demo -c '\d trade_supplier'</code> — служебные колонки (<code>id</code>, <code>version</code>, <code>deleted</code>, авторы и время) сервер добавил сам.</p>
   <p><b>2. Поле «Организация».</b> В <code>Supplier.cpp</code>, в поля поставщика после <code>title</code>: <code>{"organization", FieldType::integer()},</code>. Сервер напишет «добавлена колонка trade_supplier.organization».</p>
-  <p><b>3. Данные.</b> Клиента ещё нет, поэтому для опыта — SQL. Так записи не попадут в журнал изменений; в рабочей базе так не делают.</p>
+  <p><b>3. Данные.</b> Консольный клиент пока не сохраняет записи, поэтому для опыта — SQL. Так записи не попадут в журнал изменений; в рабочей базе так не делают.</p>
   <pre>psql -d infobase_demo -c "INSERT INTO trade_supplier
   (id, version, deleted, created_by, created_at, updated_by, updated_at, title, organization)
   SELECT gen_random_uuid(), 1, false, u, now(), u, now(), t, o
@@ -348,7 +347,7 @@ kernel::RecordDescriptor Supplier::describe() {
 <!-- BEGIN:new-module -->
 <section id="new-module">
   <h2>Новый модуль</h2>
-  <p>С подзадачи 2.17 (D-058) модуль подключается без правки файлов платформы. Модуль в <code>modules/</code> сборка находит сама; модуль в своём репозитории подключается опцией <code>PLATFORM_MODULE_DIRS</code>.</p>
+  <p>Модуль подключается без правки файлов платформы (D-058). Модуль в <code>modules/</code> сборка находит сама; модуль в своём репозитории подключается опцией <code>PLATFORM_MODULE_DIRS</code>.</p>
   <p><b>1. Каталог модуля</b>, например <code>~/Work/acme</code>, по образцу <code>modules/trade</code>:</p>
   <pre>acme/
   CMakeLists.txt

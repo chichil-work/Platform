@@ -121,8 +121,8 @@ public:
     std::vector<kernel::Record> save(const kernel::Commit& commit, const kernel::Uuid& user,
                                      RequiredFields required = RequiredFields::Check);
 
-    // Сохранения записи из журнала по возрастанию версии. Изменения, сделанные шагами миграций
-    // готовым SQL, сюда не попадают.
+    // Сохранения записи из журнала по возрастанию версии. Изменения, сделанные обработчиками
+    // обновления готовым SQL, сюда не попадают.
     std::vector<RecordChange> history(std::string_view record, const kernel::Uuid& id);
     // Записи, которые изменил пакет commit. Пусто - пакета не было или он ничего не изменил.
     std::vector<CommittedRecord> committed(const kernel::Uuid& commit);

@@ -19,7 +19,7 @@ inline constexpr Uuid kAdministratorUserId{
     Uuid::Bytes{0, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0, 0, 1}};
 inline constexpr Uuid kRegularUserId{
     Uuid::Bytes{0, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0, 0, 2}};
-// Миграции, фоновые задания, сборщик мусора.
+// Обновления базы, фоновые задания, сборщик мусора.
 inline constexpr Uuid kSystemUserId{
     Uuid::Bytes{0, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0, 0, 3}};
 
