@@ -114,6 +114,7 @@ public:
 
     const Infobase& infobase() const noexcept { return infobase_; }
     ConnectionPool& pool() noexcept { return pool_; }
+    std::size_t poolSize() const noexcept { return pool_.size(); }
     LoginAttempts& loginAttempts() noexcept { return loginAttempts_; }
 
 private:

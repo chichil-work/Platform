@@ -43,6 +43,8 @@ public:
     ConnectionPool(const ConnectionPool&) = delete;
     ConnectionPool& operator=(const ConnectionPool&) = delete;
 
+    std::size_t size() const noexcept { return size_; }
+
     // Свободное подключение, новое, если открыто меньше size, иначе ждёт, пока вернут.
     // Не удалось подключиться - StorageError, место в пуле остаётся свободным.
     Lease acquire();

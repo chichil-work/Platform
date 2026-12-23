@@ -1,0 +1,125 @@
+#include "Replies.hpp"
+
+#include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/RecordMessages.hpp>
+#include <platform/protocol/UuidBytes.hpp>
+
+#include <cstddef>
+#include <optional>
+#include <set>
+#include <utility>
+
+namespace platform::server {
+
+namespace v1 = protocol::v1;
+
+using protocol::ErrorCode;
+
+void setError(v1::Envelope& reply, ErrorCode code, const std::string& message) {
+    v1::Error& error = *reply.mutable_error();
+    error.set_code(static_cast<v1::ErrorCode>(code));
+    error.set_message(message);
+}
+
+std::vector<protocol::FetchItem> readFetch(const v1::Fetch& request, const kernel::Schema& schema) {
+    if (static_cast<std::size_t>(request.items_size()) > protocol::kMaxFetchItems) {
+        throw InvalidRequest("В одном запросе не больше " +
+                             std::to_string(protocol::kMaxFetchItems) + " записей");
+    }
+    std::vector<protocol::FetchItem> items;
+    items.reserve(static_cast<std::size_t>(request.items_size()));
+    for (const v1::FetchItem& item : request.items()) {
+        const std::optional<kernel::Uuid> id = protocol::uuidFromBytes(item.id());
+        if (!id || !schema.find(item.record())) {
+            throw InvalidRequest("Неверный id или Record «" + item.record() + "»");
+        }
+        items.push_back({item.record(), *id, item.known_version()});
+    }
+    return items;
+}
+
+kernel::Commit readCommit(const v1::Commit& request, const kernel::Schema& schema) {
+    if (static_cast<std::size_t>(request.changes_size()) > protocol::kMaxCommitChanges) {
+        throw InvalidRequest("В одном пакете не больше " +
+                             std::to_string(protocol::kMaxCommitChanges) + " записей");
+    }
+    const std::optional<kernel::Uuid> id = protocol::uuidFromBytes(request.id());
+    if (!id || id->isNil()) {
+        throw InvalidRequest("У пакета нет id");
+    }
+    kernel::Commit commit{*id};
+    std::set<std::pair<std::string, kernel::Uuid>> seen;
+    try {
+        for (const v1::ChangeSet& message : request.changes()) {
+            kernel::ChangeSet change = protocol::fromMessage(message);
+            if (!schema.find(change.record)) {
+                throw InvalidRequest("Неизвестный Record «" + change.record + "»");
+            }
+            if (!seen.emplace(change.record, change.id).second) {
+                throw InvalidRequest("Запись " + change.record + " " + change.id.toString() +
+                                     " встречается в пакете дважды");
+            }
+            commit.changes.push_back(std::move(change));
+        }
+    } catch (const protocol::ProtocolError& error) {
+        throw InvalidRequest(error.what());
+    }
+    return commit;
+}
+
+void setFetched(v1::Envelope& reply, const std::vector<protocol::FetchResult>& results) {
+    v1::Fetched& fetched = *reply.mutable_fetched();
+    for (const protocol::FetchResult& result : results) {
+        v1::FetchResult& message = *fetched.add_results();
+        switch (result.status) {
+        case protocol::FetchStatus::UpToDate:
+            message.mutable_up_to_date();
+            break;
+        case protocol::FetchStatus::Changed:
+            protocol::toMessage(*result.snapshot, *message.mutable_snapshot());
+            break;
+        case protocol::FetchStatus::Missing:
+            message.mutable_missing();
+            break;
+        }
+    }
+    if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
+        reply.clear_fetched();
+        setError(reply, ErrorCode::ResponseTooLarge,
+                 "Записи не помещаются в один ответ, запросите их по частям");
+    }
+}
+
+void setCommitted(v1::Envelope& reply, const std::vector<protocol::SavedRecord>& saved) {
+    v1::Committed& committed = *reply.mutable_committed();
+    for (const protocol::SavedRecord& record : saved) {
+        v1::SavedRecord& message = *committed.add_records();
+        message.set_version(record.version);
+        if (record.stamp) {
+            message.set_changed(true);
+            message.set_updated_by(protocol::uuidToBytes(record.stamp->user));
+            message.set_updated_at(record.stamp->time.timePoint().time_since_epoch().count());
+        }
+    }
+}
+
+void setConflict(v1::Envelope& reply, const storage::RecordConflict& conflict) {
+    v1::VersionConflict& message = *reply.mutable_commit_rejected()->mutable_conflict();
+    message.set_record(conflict.record());
+    message.set_id(protocol::uuidToBytes(conflict.id()));
+    message.set_expected_version(conflict.expected());
+    message.set_actual_version(conflict.actual());
+}
+
+void setValidationFailure(v1::Envelope& reply, const storage::ValidationFailed& validation) {
+    v1::ValidationFailure& message = *reply.mutable_commit_rejected()->mutable_validation();
+    message.set_record(validation.record());
+    message.set_id(protocol::uuidToBytes(validation.id()));
+    for (const kernel::ValidationError& error : validation.errors()) {
+        v1::FieldError& field = *message.add_errors();
+        field.set_path(error.path);
+        field.set_message(error.message);
+    }
+}
+
+} // namespace platform::server

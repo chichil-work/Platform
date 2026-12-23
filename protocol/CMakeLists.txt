@@ -31,8 +31,10 @@ target_link_libraries(platform_protocol_proto PUBLIC protobuf::libprotobuf)
 add_library(platform_protocol STATIC
     include/platform/protocol/Protocol.hpp
     include/platform/protocol/RecordCodec.hpp
+    include/platform/protocol/UuidBytes.hpp
     src/Protocol.cpp
     src/RecordCodec.cpp
+    src/UuidBytes.cpp
 )
 add_library(platform::protocol ALIAS platform_protocol)
 

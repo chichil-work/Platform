@@ -27,9 +27,11 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -366,6 +368,64 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     Record administrators = load(*admin, PlatformRole::kRecordName, kInfobaseAdministratorRoleId);
     administrators.setDeleted(true);
     EXPECT_EQ(invalidPath(*admin, administrators), "deleted");
+}
+
+// У каждой базы свои рабочие потоки: запросы, которые ждут одну, не задерживают другую (D-083).
+TEST_F(InfobaseTest, SlowInfobaseDoesNotStopOthers) {
+    const Schema schema = firstVersion();
+    const std::string other = name_ + "_b";
+    InfobaseManager databases = manager(schema);
+    for (const std::string& infobase : {name_, other}) {
+        databases.create(infobase);
+        databases.setPassword(infobase, "admin", "секрет");
+    }
+    OpenedInfobases opened = databases.openAll(1);
+    ASSERT_EQ(opened.infobases.size(), 2U);
+    const RunningServer running(manager(schema), std::move(opened));
+    const auto connect = [&](const std::string& infobase) {
+        auto connection = std::make_unique<ServerConnection>(running.address());
+        connection->openInfobase(infobase, schema);
+        connection->login("admin", "секрет");
+        return connection;
+    };
+    // Больше, чем было общих потоков до D-083.
+    std::vector<std::unique_ptr<ServerConnection>> slow;
+    for (int i = 0; i < 5; ++i) {
+        slow.push_back(connect(name_));
+    }
+    const auto quick = connect(other);
+    const FetchItem product{"trade_product", Uuid::generateV7()};
+
+    std::vector<std::future<std::vector<FetchResult>>> waiting;
+    // Объявлены после waiting: при неудаче блокировка снимается раньше, чем ждут ответов.
+    const auto blocker = server()->connect("infobase_" + name_);
+    auto lock = blocker->begin();
+    lock->execute("LOCK TABLE trade_product IN ACCESS EXCLUSIVE MODE");
+    for (const auto& connection : slow) {
+        waiting.push_back(std::async(std::launch::async, [&product, client = connection.get()] {
+            return client->fetch({product});
+        }));
+    }
+    const auto lockWaiters = [this] {
+        return query(name_, "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE datname = current_database() AND wait_event_type = 'Lock'");
+    };
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (lockWaiters() == "0" && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    ASSERT_NE(lockWaiters(), "0");
+    // Остальным запросам нужно время дойти до сервера и встать в очередь.
+    std::this_thread::sleep_for(500ms);
+
+    EXPECT_EQ(quick->fetch({product}).at(0).status, FetchStatus::Missing);
+    for (const auto& answer : waiting) {
+        EXPECT_EQ(answer.wait_for(0ms), std::future_status::timeout);
+    }
+    lock.reset();
+    for (auto& answer : waiting) {
+        EXPECT_EQ(answer.get().at(0).status, FetchStatus::Missing);
+    }
 }
 
 TEST(NetworkServer, ClosesWrongConnections) {

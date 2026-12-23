@@ -1,10 +1,11 @@
 #include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/RecordMessages.hpp>
+#include <platform/protocol/UuidBytes.hpp>
 #include <platform/protocol/records.pb.h>
 
-#include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <optional>
 #include <utility>
 #include <variant>
 
@@ -13,11 +14,6 @@ namespace platform::protocol {
 namespace {
 
 // --- Kernel -> Protobuf ---
-
-std::string toBytes(const kernel::Uuid& id) {
-    const kernel::Uuid::Bytes& bytes = id.bytes();
-    return std::string(bytes.begin(), bytes.end());
-}
 
 std::int64_t toMicroseconds(const kernel::DateTime& value) noexcept {
     return value.timePoint().time_since_epoch().count();
@@ -43,7 +39,7 @@ struct ValueWriter {
     void operator()(const kernel::DateTime& value) const {
         message.set_date_time_value(toMicroseconds(value));
     }
-    void operator()(const kernel::Uuid& value) const { message.set_uuid_value(toBytes(value)); }
+    void operator()(const kernel::Uuid& value) const { message.set_uuid_value(uuidToBytes(value)); }
 };
 
 // Сообщение - любое, у которого есть repeated FieldValue fields.
@@ -79,14 +75,12 @@ template <typename Message> std::string serialize(const Message& message) {
 // --- Protobuf -> Kernel ---
 
 kernel::Uuid readUuid(const std::string& bytes) {
-    kernel::Uuid::Bytes result{};
-    if (bytes.size() != result.size()) {
+    const std::optional<kernel::Uuid> id = uuidFromBytes(bytes);
+    if (!id) {
         throw ProtocolError("UUID должен быть из 16 байт, получено " +
                             std::to_string(bytes.size()));
     }
-    std::transform(bytes.begin(), bytes.end(), result.begin(),
-                   [](char symbol) { return static_cast<std::uint8_t>(symbol); });
-    return kernel::Uuid(result);
+    return *id;
 }
 
 kernel::Decimal readDecimal(const v1::DecimalValue& message) {
@@ -229,14 +223,14 @@ Result decode(std::string_view bytes, Result (*read)(const Message&)) {
 
 void toMessage(const kernel::RecordSnapshot& snapshot, v1::RecordSnapshot& message) {
     message.set_record(snapshot.record);
-    message.set_id(toBytes(snapshot.id));
+    message.set_id(uuidToBytes(snapshot.id));
     message.set_version(snapshot.version);
     message.set_deleted(snapshot.deleted);
     if (snapshot.audit) {
         v1::AuditInfo& audit = *message.mutable_audit();
-        audit.set_created_by(toBytes(snapshot.audit->createdBy));
+        audit.set_created_by(uuidToBytes(snapshot.audit->createdBy));
         audit.set_created_at(toMicroseconds(snapshot.audit->createdAt));
-        audit.set_updated_by(toBytes(snapshot.audit->updatedBy));
+        audit.set_updated_by(uuidToBytes(snapshot.audit->updatedBy));
         audit.set_updated_at(toMicroseconds(snapshot.audit->updatedAt));
     }
     writeFields(message, snapshot.fields);
@@ -245,7 +239,7 @@ void toMessage(const kernel::RecordSnapshot& snapshot, v1::RecordSnapshot& messa
         partMessage.set_part(part.part);
         for (const kernel::RowSnapshot& row : part.rows) {
             v1::RowSnapshot& rowMessage = *partMessage.add_rows();
-            rowMessage.set_id(toBytes(row.id));
+            rowMessage.set_id(uuidToBytes(row.id));
             writeFields(rowMessage, row.fields);
         }
     }
@@ -267,7 +261,7 @@ std::string encode(const kernel::RecordSnapshot& snapshot) {
 
 void toMessage(const kernel::ChangeSet& changes, v1::ChangeSet& message) {
     message.set_record(changes.record);
-    message.set_id(toBytes(changes.id));
+    message.set_id(uuidToBytes(changes.id));
     message.set_base_version(changes.baseVersion);
     if (changes.deleted) {
         message.set_deleted(*changes.deleted);
@@ -279,14 +273,14 @@ void toMessage(const kernel::ChangeSet& changes, v1::ChangeSet& message) {
         for (const kernel::RowChange& row : part.rows) {
             v1::RowChange& rowMessage = *partMessage.add_rows();
             rowMessage.set_kind(toProto(row.kind));
-            rowMessage.set_row_id(toBytes(row.rowId));
+            rowMessage.set_row_id(uuidToBytes(row.rowId));
             writeFields(rowMessage, row.fields);
         }
         if (part.order) {
             // Создаёт вложенное сообщение и для пустого порядка.
             v1::RowOrder& order = *partMessage.mutable_order();
             for (const kernel::Uuid& id : *part.order) {
-                order.add_row_ids(toBytes(id));
+                order.add_row_ids(uuidToBytes(id));
             }
         }
     }

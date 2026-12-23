@@ -3,6 +3,7 @@
 #include <platform/protocol/MessageChannel.hpp>
 #include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/RecordMessages.hpp>
+#include <platform/protocol/UuidBytes.hpp>
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>
@@ -16,11 +17,11 @@
 #include <boost/system/error_code.hpp>
 #include <boost/system/system_error.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,19 +35,12 @@ using tcp = asio::ip::tcp;
 
 namespace {
 
-std::string toBytes(const kernel::Uuid& id) {
-    const kernel::Uuid::Bytes& bytes = id.bytes();
-    return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-}
-
 kernel::Uuid readUuid(const std::string& bytes) {
-    kernel::Uuid::Bytes id{};
-    if (bytes.size() != id.size()) {
+    const std::optional<kernel::Uuid> id = protocol::uuidFromBytes(bytes);
+    if (!id) {
         throw protocol::ProtocolError("Сервер прислал не то, что просили");
     }
-    std::transform(bytes.begin(), bytes.end(), id.begin(),
-                   [](char byte) { return static_cast<std::uint8_t>(byte); });
-    return kernel::Uuid(id);
+    return *id;
 }
 
 } // namespace
@@ -184,14 +178,10 @@ User ServerConnection::login(const std::string& login, const std::string& passwo
     auth.set_login(login);
     auth.set_password(password);
     const v1::Envelope reply = state_->request(std::move(message));
-    kernel::Uuid::Bytes id{};
-    if (!reply.has_auth_accepted() || reply.auth_accepted().user_id().size() != id.size()) {
+    if (!reply.has_auth_accepted()) {
         throw protocol::ProtocolError("Сервер прислал не то, что просили");
     }
-    const std::string& bytes = reply.auth_accepted().user_id();
-    std::transform(bytes.begin(), bytes.end(), id.begin(),
-                   [](char byte) { return static_cast<std::uint8_t>(byte); });
-    return {kernel::Uuid(id), reply.auth_accepted().user_name()};
+    return {readUuid(reply.auth_accepted().user_id()), reply.auth_accepted().user_name()};
 }
 
 CommitConflict::CommitConflict(std::string record, const kernel::Uuid& id, std::int64_t expected,
@@ -212,9 +202,8 @@ ServerConnection::fetch(const std::vector<protocol::FetchItem>& items) {
     v1::Fetch& request = *message.mutable_fetch();
     for (const protocol::FetchItem& item : items) {
         v1::FetchItem& itemMessage = *request.add_items();
-        const kernel::Uuid::Bytes& id = item.id.bytes();
         itemMessage.set_record(item.record);
-        itemMessage.set_id(reinterpret_cast<const char*>(id.data()), id.size());
+        itemMessage.set_id(protocol::uuidToBytes(item.id));
         itemMessage.set_known_version(item.knownVersion);
     }
     const v1::Envelope reply = state_->request(std::move(message));
@@ -251,7 +240,7 @@ ServerConnection::fetch(const std::vector<protocol::FetchItem>& items) {
 std::vector<protocol::SavedRecord> ServerConnection::commit(const kernel::Commit& commit) {
     v1::Envelope message;
     v1::Commit& request = *message.mutable_commit();
-    request.set_id(toBytes(commit.id));
+    request.set_id(protocol::uuidToBytes(commit.id));
     for (const kernel::ChangeSet& changes : commit.changes) {
         protocol::toMessage(changes, *request.add_changes());
     }

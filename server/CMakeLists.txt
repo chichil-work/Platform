@@ -49,6 +49,14 @@ add_library(platform_server_core STATIC
     src/ModuleEntries.hpp
     src/NetworkServer.cpp
     src/NetworkServer.hpp
+    src/network/Replies.cpp
+    src/network/Replies.hpp
+    src/network/RunOnWorkers.hpp
+    src/network/ServedInfobase.cpp
+    src/network/ServedInfobase.hpp
+    src/network/Session.cpp
+    src/network/Session.hpp
+    src/network/StopSignalsBlock.hpp
     src/Password.cpp
     src/Password.hpp
     src/PlatformUpdates.cpp
@@ -67,7 +75,7 @@ target_link_libraries(platform_server_core
 # Все модули, которые добавил platform_add_module (D-058).
 platform_link_modules(platform_server_core)
 platform_set_warnings(platform_server_core)
-platform_asio_sources(src/NetworkServer.cpp)
+platform_asio_sources(src/NetworkServer.cpp src/network/ServedInfobase.cpp src/network/Session.cpp)
 platform_enable_sanitizers(platform_server_core)
 
 add_executable(platform_server
