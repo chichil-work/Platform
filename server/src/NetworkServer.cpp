@@ -24,7 +24,6 @@
 #include <chrono>
 #include <cstddef>
 #include <exception>
-#include <set>
 #include <sstream>
 #include <thread>
 #include <utility>
@@ -88,8 +87,7 @@ struct NetworkServer::State {
     asio::steady_timer checkTimer{context};
     SessionContext shared;
 
-    // Всё ниже - только из потока соединений, кроме создания и ожидания в start и stop.
-    std::set<std::shared_ptr<Session>> sessions;
+    // Только из потока соединений, кроме создания и ожидания в start и stop.
     std::thread thread;
 };
 
@@ -139,10 +137,10 @@ asio::awaitable<void> NetworkServer::State::accept() {
             continue;
         }
         const auto session = std::make_shared<Session>(std::move(socket), tls, shared);
-        sessions.insert(session);
+        shared.sessions.insert(session);
         // Ошибка соединения - обычное дело: клиент ушёл, прислал не то или вышел срок.
         asio::co_spawn(context, session->run(),
-                       [this, session](std::exception_ptr) { sessions.erase(session); });
+                       [this, session](std::exception_ptr) { shared.sessions.erase(session); });
     }
 }
 
@@ -167,7 +165,7 @@ asio::awaitable<void> NetworkServer::State::watch() {
 }
 
 void NetworkServer::State::closeLost() {
-    for (const auto& session : sessions) {
+    for (const auto& session : shared.sessions) {
         session->closeIfLost();
     }
 }
@@ -210,7 +208,7 @@ void NetworkServer::stop() {
         error_code ignored;
         state.acceptor.close(ignored);
         state.checkTimer.cancel();
-        for (const auto& session : state.sessions) {
+        for (const auto& session : state.shared.sessions) {
             session->stop();
         }
     });

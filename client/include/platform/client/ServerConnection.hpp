@@ -89,6 +89,7 @@ struct User {
 
 // Соединение с сервером (D-070). Каждый вызов ждёт ответа, вызывать из одного потока.
 // Бросает ConnectionError, ServerError, а на непонятный ответ - protocol::ProtocolError.
+// Уведомления читаются, пока идёт любой вызов, и копятся до waitForChanges.
 class ServerConnection {
 public:
     // Подключается и проверяет сертификат. timeout - срок каждого запроса и подключения.
@@ -118,6 +119,15 @@ public:
     //   CommitConflict, CommitInvalid; ServerError с кодом MissingReference - ссылка на запись,
     //   которой нет.
     std::vector<protocol::SavedRecord> commit(const kernel::Commit& commit);
+    // Подписывается на изменения records (D-085), заменяя прежний набор; пустой список -
+    // отписаться от всего. Только после входа. Неизвестный Record - ServerError с кодом
+    // BadRequest, набор прежний. Чтобы не пропустить изменение, сначала subscribe, потом fetch.
+    void subscribe(const std::vector<std::string>& records);
+    // Записи, которые после прошлого вызова сохранили другие. Если таких нет, ждёт первого
+    // уведомления не дольше timeout; пустой список - срок вышел, соединение остаётся рабочим.
+    // Версия не новее известной - не новость. Пятиминутный срок сервера ожидание не продлевает:
+    // это делает ping, и это забота вызывающего.
+    std::vector<protocol::ChangedRecord> waitForChanges(std::chrono::milliseconds timeout);
     // Сервер закрывает соединение после 5 минут без сообщений, ping его продлевает.
     void ping();
 

@@ -67,6 +67,32 @@ kernel::Commit readCommit(const v1::Commit& request, const kernel::Schema& schem
     return commit;
 }
 
+std::set<std::string> readSubscribe(const v1::Subscribe& request, const kernel::Schema& schema) {
+    std::set<std::string> records;
+    for (const std::string& record : request.records()) {
+        if (!schema.find(record)) {
+            throw InvalidRequest("Неизвестный Record «" + record + "»");
+        }
+        records.insert(record);
+    }
+    return records;
+}
+
+v1::Envelope takeNotify(ChangeQueue& queue) {
+    v1::Envelope message;
+    v1::Notify& notify = *message.mutable_notify();
+    auto item = queue.begin();
+    while (item != queue.end() &&
+           static_cast<std::size_t>(notify.records_size()) < protocol::kMaxNotifyRecords) {
+        v1::ChangedRecord& record = *notify.add_records();
+        record.set_record(item->first.first);
+        record.set_id(protocol::uuidToBytes(item->first.second));
+        record.set_version(item->second);
+        item = queue.erase(item);
+    }
+    return message;
+}
+
 void setFetched(v1::Envelope& reply, const std::vector<protocol::FetchResult>& results) {
     v1::Fetched& fetched = *reply.mutable_fetched();
     for (const protocol::FetchResult& result : results) {

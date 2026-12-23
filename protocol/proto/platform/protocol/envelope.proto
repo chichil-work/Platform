@@ -144,6 +144,28 @@ message CommitRejected {
   }
 }
 
+// Подписка на изменения Record (D-085), после входа. Заменяет весь набор подписок соединения,
+// пустой список - отписаться от всего.
+message Subscribe {
+  repeated string records = 1;
+}
+
+message Subscribed {}
+
+message ChangedRecord {
+  string record = 1;
+  // 16 байт.
+  bytes id = 2;
+  // Новая версия.
+  int64 version = 3;
+}
+
+// Записи, на чьи Record подписано соединение, сохранил кто-то другой (D-068). Сообщение по почину
+// сервера, не больше 1000 записей.
+message Notify {
+  repeated ChangedRecord records = 1;
+}
+
 message Envelope {
   // Номер запроса, его выбирает клиент. Ответ несёт номер своего запроса, сообщение по почину
   // сервера - 0.
@@ -163,5 +185,8 @@ message Envelope {
     Commit commit = 13;
     Committed committed = 14;
     CommitRejected commit_rejected = 15;
+    Subscribe subscribe = 16;
+    Subscribed subscribed = 17;
+    Notify notify = 18;
   }
 }

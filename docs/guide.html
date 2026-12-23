@@ -144,11 +144,21 @@
   <pre>cmake --preset tsan &amp;&amp; cmake --build --preset tsan
 setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|ConnectionPool|NetworkServer|LoginAttempts'</pre>
   <p><code>setarch -R</code> отключает случайные адреса только для этой команды: без этого libtsan из GCC 13 на новых ядрах падает с <code>FATAL: ThreadSanitizer: unexpected memory mapping</code>.</p>
+  <p>Тест, который может сбоить случайно (потоки, сеть, сроки), полезно прогнать много раз подряд. Имена тестов задаёт <code>--gtest_filter</code>:</p>
+  <pre>./build/asan/bin/platform_server_tests --gtest_filter='*HearAbout*:*NotifyRespects*' --gtest_repeat=50</pre>
   <p>Отладочная, для работы в редакторе:</p>
   <pre>cmake --preset debug &amp;&amp; cmake --build --preset debug &amp;&amp; ctest --preset debug</pre>
   <p>Почти всё время уходит на тесты с PostgreSQL: каждый создаёт свою базу. Поэтому пресеты запускают тесты по четыре сразу. Если машина слабая, число можно уменьшить:</p>
   <pre>ctest --preset asan -j 2</pre>
   <p>Если тесты хранилища и сервера помечены <code>Skipped</code>, не задана переменная <code>PLATFORM_TEST_POSTGRES</code>, см. <a href="#setup">подготовку</a>.</p>
+  <h3 id="vscode">То же в VS Code</h3>
+  <p><kbd>Ctrl+Shift+P</kbd> → <code>Tasks: Run Task</code>:</p>
+  <ul>
+    <li><code>Build:</code> и <code>Test:</code> — все четыре пресета и повтор тестов сервера; <code>Check: all</code> — формат, <code>asan</code>, <code>release</code> и <code>tsan</code> по очереди;</li>
+    <li><code>Server:</code>, <code>Database:</code>, <code>Client:</code> — команды сервера и клиента, <code>psql</code>. Удаляющие команды задачи только показывают, что будет удалено;</li>
+    <li>для работы по сети один раз выполните <code>Server: create test certificate</code>.</li>
+  </ul>
+  <p>Отладка (<kbd>F5</kbd>) — конфигурации сервера, клиента и тестов в панели <code>Run and Debug</code>. Каталог <code>.vscode/</code> в git не хранится (D-016).</p>
 </section>
 <!-- END:build -->
 

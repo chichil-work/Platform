@@ -45,16 +45,35 @@ kernel::Uuid readUuid(const std::string& bytes) {
 
 } // namespace
 
+// context крутится только внутри вызовов. Одно чтение всегда начато и между вызовами ждёт:
+// отменить его значило бы оборвать поток TLS на середине кадра.
 struct ServerConnection::State {
     State(ServerAddress server, std::chrono::milliseconds limit);
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+    // Дожидается конца начатого чтения, пока всё, чем оно пользуется, ещё есть.
+    ~State();
 
-    // Выполняет операцию до конца или до срока. После ошибки соединение закрыто.
-    void run(asio::awaitable<void> operation);
+    // Подключается и начинает читать.
+    void open();
     // Отправляет запрос и ждёт ответа на него. Отказ сервера - ServerError.
     v1::Envelope request(v1::Envelope message);
+    std::vector<protocol::ChangedRecord> waitForChanges(std::chrono::milliseconds limit);
 
     asio::awaitable<void> connect();
-    asio::awaitable<void> exchange(const v1::Envelope& message, v1::Envelope& reply);
+    asio::awaitable<void> send(const v1::Envelope& message);
+    // Читает, пока соединение живо.
+    asio::awaitable<void> receive();
+    // Notify - в очередь, ответ - тому, кто его ждёт.
+    void accept(v1::Envelope message);
+    // Запоминает первую ошибку чтения или записи.
+    void remember(std::exception_ptr error);
+    template <typename Done> void runUntil(Done done);
+    // Бросает, если соединение уже не работает.
+    void check();
+    void close() noexcept;
+    // Закрывает соединение и бросает причину - ту, что запомнена.
+    [[noreturn]] void disconnect();
 
     ServerAddress address;
     std::chrono::milliseconds timeout;
@@ -62,6 +81,12 @@ struct ServerConnection::State {
     asio::ssl::context tls{asio::ssl::context::tls_client};
     std::unique_ptr<protocol::MessageChannel> channel;
     std::uint64_t lastRequest = 0;
+    // Номер запроса, ответа на который ждут, 0 - никакого.
+    std::uint64_t awaited = 0;
+    std::optional<v1::Envelope> response;
+    std::vector<protocol::ChangedRecord> changes;
+    std::exception_ptr failure;
+    bool closed = false;
 };
 
 ServerConnection::State::State(ServerAddress server, std::chrono::milliseconds limit)
@@ -78,20 +103,50 @@ ServerConnection::State::State(ServerAddress server, std::chrono::milliseconds l
     channel->stream().set_verify_callback(asio::ssl::host_name_verification(address.host));
 }
 
-void ServerConnection::State::run(asio::awaitable<void> operation) {
-    std::exception_ptr failure;
-    context.restart();
-    channel->expiresAfter(timeout);
-    asio::co_spawn(context, std::move(operation), [this, &failure](std::exception_ptr error) {
+ServerConnection::State::~State() {
+    close();
+}
+
+void ServerConnection::State::remember(std::exception_ptr error) {
+    if (error && !failure) {
         failure = std::move(error);
-        // Иначе context.run() ждал бы срока.
-        channel->cancelDeadline();
-    });
-    context.run();
-    if (!failure) {
+    }
+}
+
+// Пока done не вернёт true, должна идти операция, которая этого добьётся.
+template <typename Done> void ServerConnection::State::runUntil(Done done) {
+    context.restart();
+    while (!done()) {
+        context.run_one();
+    }
+}
+
+void ServerConnection::State::check() {
+    if (closed) {
+        throw ConnectionError("Соединение с сервером закрыто");
+    }
+    if (failure) {
+        disconnect();
+    }
+}
+
+void ServerConnection::State::close() noexcept {
+    closed = true;
+    if (!channel) {
         return;
     }
-    channel->close();
+    try {
+        channel->cancelDeadline();
+        channel->close();
+        context.restart();
+        context.run();
+    } catch (const std::exception&) {
+        // Соединение всё равно больше не нужно.
+    }
+}
+
+void ServerConnection::State::disconnect() {
+    close();
     try {
         std::rethrow_exception(failure);
     } catch (const boost::system::system_error& error) {
@@ -103,15 +158,68 @@ void ServerConnection::State::run(asio::awaitable<void> operation) {
     }
 }
 
-v1::Envelope ServerConnection::State::request(v1::Envelope message) {
-    message.set_request(++lastRequest);
-    v1::Envelope reply;
-    run(exchange(message, reply));
-    if (reply.has_error()) {
-        throw ServerError(static_cast<protocol::ErrorCode>(reply.error().code()),
-                          reply.error().message());
+void ServerConnection::State::open() {
+    bool connected = false;
+    channel->expiresAfter(timeout);
+    asio::co_spawn(context, connect(), [this, &connected](std::exception_ptr error) {
+        connected = true;
+        remember(std::move(error));
+    });
+    runUntil([&connected] { return connected; });
+    channel->cancelDeadline();
+    if (failure) {
+        disconnect();
     }
-    return reply;
+    asio::co_spawn(context, receive(), [this](std::exception_ptr error) {
+        remember(std::move(error));
+        channel->close();
+    });
+}
+
+v1::Envelope ServerConnection::State::request(v1::Envelope message) {
+    check();
+    message.set_request(++lastRequest);
+    awaited = lastRequest;
+    response.reset();
+    bool sent = false;
+    // Срок всего запроса, вместе с отправкой. Вышел - соединение закрывается.
+    channel->expiresAfter(timeout);
+    asio::co_spawn(context, send(message), [this, &sent](std::exception_ptr error) {
+        sent = true;
+        remember(std::move(error));
+    });
+    runUntil([this, &sent] { return sent && (response || failure); });
+    channel->cancelDeadline();
+    awaited = 0;
+    if (!response) {
+        disconnect();
+    }
+    v1::Envelope answer = std::move(*response);
+    response.reset();
+    if (answer.has_error()) {
+        throw ServerError(static_cast<protocol::ErrorCode>(answer.error().code()),
+                          answer.error().message());
+    }
+    return answer;
+}
+
+std::vector<protocol::ChangedRecord>
+ServerConnection::State::waitForChanges(std::chrono::milliseconds limit) {
+    // Накопленное отдаётся и после обрыва: о нём скажет следующий вызов.
+    if (changes.empty()) {
+        check();
+    }
+    context.restart();
+    // Сначала то, что уже пришло.
+    context.poll();
+    const auto deadline = std::chrono::steady_clock::now() + limit;
+    while (changes.empty() && !failure && std::chrono::steady_clock::now() < deadline) {
+        context.run_one_until(deadline);
+    }
+    if (changes.empty() && failure) {
+        disconnect();
+    }
+    return std::exchange(changes, {});
 }
 
 asio::awaitable<void> ServerConnection::State::connect() {
@@ -126,18 +234,31 @@ asio::awaitable<void> ServerConnection::State::connect() {
     co_await channel->stream().async_handshake(asio::ssl::stream_base::client, asio::use_awaitable);
 }
 
-asio::awaitable<void> ServerConnection::State::exchange(const v1::Envelope& message,
-                                                        v1::Envelope& reply) {
+asio::awaitable<void> ServerConnection::State::send(const v1::Envelope& message) {
     co_await channel->write(message);
-    reply = co_await channel->read(protocol::kMaxMessageBytes);
-    if (reply.request() != message.request()) {
+}
+
+asio::awaitable<void> ServerConnection::State::receive() {
+    for (;;) {
+        accept(co_await channel->read(protocol::kMaxMessageBytes));
+    }
+}
+
+void ServerConnection::State::accept(v1::Envelope message) {
+    if (message.request() == 0 && message.has_notify()) {
+        for (const v1::ChangedRecord& record : message.notify().records()) {
+            changes.push_back({record.record(), readUuid(record.id()), record.version()});
+        }
+    } else if (message.request() != 0 && message.request() == awaited && !response) {
+        response = std::move(message);
+    } else {
         throw protocol::ProtocolError("Сервер ответил не на тот запрос");
     }
 }
 
 ServerConnection::ServerConnection(const ServerAddress& address, std::chrono::milliseconds timeout)
     : state_(std::make_unique<State>(address, timeout)) {
-    state_->run(state_->connect());
+    state_->open();
 }
 
 ServerConnection::~ServerConnection() = default;
@@ -278,6 +399,23 @@ std::vector<protocol::SavedRecord> ServerConnection::commit(const kernel::Commit
         saved.push_back(std::move(item));
     }
     return saved;
+}
+
+void ServerConnection::subscribe(const std::vector<std::string>& records) {
+    v1::Envelope message;
+    // И пустой список - Subscribe: им отписываются.
+    v1::Subscribe& request = *message.mutable_subscribe();
+    for (const std::string& record : records) {
+        request.add_records(record);
+    }
+    if (!state_->request(std::move(message)).has_subscribed()) {
+        throw protocol::ProtocolError("Сервер прислал не то, что просили");
+    }
+}
+
+std::vector<protocol::ChangedRecord>
+ServerConnection::waitForChanges(std::chrono::milliseconds timeout) {
+    return state_->waitForChanges(timeout);
 }
 
 void ServerConnection::ping() {

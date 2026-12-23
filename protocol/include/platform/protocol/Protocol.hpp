@@ -26,6 +26,13 @@ inline constexpr std::size_t kMaxFetchItems = 1000;
 // Записей в одном Commit (D-079).
 inline constexpr std::size_t kMaxCommitChanges = 1000;
 
+// Записей в одном Notify (D-085).
+inline constexpr std::size_t kMaxNotifyRecords = 1000;
+
+// Разных записей в очереди уведомлений одного соединения. Не помещается - клиент не успевает
+// читать, и сервер закрывает соединение (D-085).
+inline constexpr std::size_t kMaxQueuedChanges = 10'000;
+
 // Почему сервер отказал. Те же числа - в envelope.proto.
 enum class ErrorCode : int {
     Unspecified = 0,
@@ -81,6 +88,14 @@ struct SavedRecord {
     std::int64_t version = 0;
     // Кто и когда сохранил. nullopt - запись на самом деле не изменилась, версия прежняя.
     std::optional<kernel::SaveStamp> stamp = {};
+};
+
+// Запись, которую сохранил кто-то другой (D-068).
+struct ChangedRecord {
+    std::string record;
+    kernel::Uuid id;
+    // Новая версия.
+    std::int64_t version = 0;
 };
 
 // SHA-256 описания схемы, 32 байта (D-064).

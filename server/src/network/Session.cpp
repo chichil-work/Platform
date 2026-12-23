@@ -2,6 +2,7 @@
 
 #include "CommitChanges.hpp"
 #include "Fetch.hpp"
+#include "Notifications.hpp"
 #include "Replies.hpp"
 #include "RunOnWorkers.hpp"
 #include <platform/kernel/Error.hpp>
@@ -12,10 +13,13 @@
 #include <platform/storage/RecordStorage.hpp>
 #include <platform/storage/StorageError.hpp>
 
+#include <boost/asio/co_spawn.hpp>
+#include <boost/asio/detached.hpp>
 #include <boost/asio/redirect_error.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/system/error_code.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -63,7 +67,8 @@ auto onInfobase(InfobaseRegistry& registry, const std::shared_ptr<OpenInfobase>&
 
 Session::Session(asio::ip::tcp::socket socket, asio::ssl::context& tls, SessionContext& server)
     : server_(server), channel_(std::move(socket), tls), delay_(channel_.stream().get_executor()),
-      greetingDeadline_(std::chrono::steady_clock::now() + server.timeouts.handshake) {}
+      greetingDeadline_(std::chrono::steady_clock::now() + server.timeouts.handshake),
+      written_(channel_.stream().get_executor(), std::chrono::steady_clock::time_point::max()) {}
 
 void Session::stop() noexcept {
     if (!busy_) {
@@ -91,6 +96,25 @@ void Session::replyLost(v1::Envelope& reply) {
 asio::awaitable<void> Session::run() {
     channel_.expiresAt(greetingDeadline_);
     co_await channel_.stream().async_handshake(asio::ssl::stream_base::server, asio::use_awaitable);
+    std::exception_ptr failure;
+    try {
+        co_await serve();
+    } catch (...) {
+        failure = std::current_exception();
+    }
+    // Писатель работает с этим объектом: закрыть канал и дождаться его.
+    closing_ = true;
+    changes_.clear();
+    channel_.close();
+    while (writing_) {
+        co_await waitForWriter();
+    }
+    if (failure) {
+        std::rethrow_exception(failure);
+    }
+}
+
+asio::awaitable<void> Session::serve() {
     while (!server_.stopping && !lost()) {
         const std::size_t limit = user_ ? protocol::kMaxMessageBytes : protocol::kMaxGreetingBytes;
         const v1::Envelope request = co_await channel_.read(limit);
@@ -98,13 +122,94 @@ asio::awaitable<void> Session::run() {
         // Пока сервер думает или ждёт задержки входа, срок не идёт.
         channel_.cancelDeadline();
         const v1::Envelope reply = co_await answer(request);
-        co_await channel_.write(reply);
-        busy_ = false;
+        // После входа срок идёт от сообщения клиента, уведомления его не продлевают. Ответ тоже
+        // пишется под ним: перед ним может застрять уведомление. До входа задержка могла выйти за
+        // greetingDeadline_, а отказ всё равно нужно отправить.
         if (user_) {
             channel_.expiresAfter(server_.timeouts.idle);
-        } else {
+        }
+        co_await send(reply);
+        busy_ = false;
+        if (!user_) {
             channel_.expiresAt(greetingDeadline_);
         }
+    }
+}
+
+asio::awaitable<void> Session::send(const v1::Envelope& reply) {
+    reply_ = &reply;
+    startWriter();
+    while (reply_ != nullptr && !writeFailure_) {
+        co_await waitForWriter();
+    }
+    if (writeFailure_) {
+        std::rethrow_exception(writeFailure_);
+    }
+}
+
+void Session::startWriter() {
+    if (writing_ || writeFailure_) {
+        return;
+    }
+    writing_ = true;
+    asio::co_spawn(channel_.stream().get_executor(), writeQueued(), asio::detached);
+}
+
+asio::awaitable<void> Session::writeQueued() {
+    try {
+        // При остановке сервера неотправленные уведомления отбрасываются.
+        while (reply_ != nullptr || (!changes_.empty() && !server_.stopping)) {
+            if (reply_ != nullptr) {
+                co_await channel_.write(*reply_);
+                reply_ = nullptr;
+                written_.cancel();
+            } else {
+                const v1::Envelope message = takeNotify(changes_);
+                co_await channel_.write(message);
+            }
+        }
+    } catch (const std::exception&) {
+        writeFailure_ = std::current_exception();
+        reply_ = nullptr;
+        // Начатое чтение тоже закончится.
+        channel_.close();
+    }
+    writing_ = false;
+    written_.cancel();
+}
+
+asio::awaitable<void> Session::waitForWriter() {
+    error_code cancelled;
+    co_await written_.async_wait(asio::redirect_error(asio::use_awaitable, cancelled));
+}
+
+bool Session::awaits(const ServedInfobase& infobase,
+                     const std::vector<protocol::ChangedRecord>& changes) const noexcept {
+    return !closing_ && user_ && infobase_.get() == &infobase &&
+           std::any_of(changes.begin(), changes.end(),
+                       [this](const protocol::ChangedRecord& change) {
+                           return subscriptions_.contains(change.record);
+                       });
+}
+
+void Session::notify(const std::vector<protocol::ChangedRecord>& changes,
+                     const storage::AccessRights& rights) {
+    for (const protocol::ChangedRecord& change : changes) {
+        if (closing_ || !subscriptions_.contains(change.record) || !rights.canRead(change.record)) {
+            continue;
+        }
+        const auto [slot, added] = changes_.try_emplace({change.record, change.id}, change.version);
+        if (!added) {
+            slot->second = std::max(slot->second, change.version);
+        } else if (changes_.size() > protocol::kMaxQueuedChanges) {
+            // Клиент не успевает читать.
+            closing_ = true;
+            changes_.clear();
+            channel_.close();
+        }
+    }
+    if (!changes_.empty()) {
+        startWriter();
     }
 }
 
@@ -130,6 +235,9 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
         break;
     case v1::Envelope::kCommit:
         co_await commit(request.commit(), reply);
+        break;
+    case v1::Envelope::kSubscribe:
+        subscribe(request.subscribe(), reply);
         break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
@@ -311,6 +419,8 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
         co_return;
     }
 
+    // Для уведомлений: сам пакет уходит в задание.
+    std::vector<protocol::ChangedRecord> written = recordsOf(changes);
     std::vector<protocol::SavedRecord> saved;
     std::string failure;
     bool refused = false;
@@ -347,6 +457,8 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
     } catch (const std::exception& error) {
         failure = error.what();
     }
+    // После любого исхода: ошибка на COMMIT может скрыть, что пакет всё же сохранён.
+    forgetChangedRights(*infobase_, written);
     if (refused) {
         co_return;
     }
@@ -355,7 +467,28 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
         setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
         co_return;
     }
+    // До ответа автору и не дожидаясь его: рассылка будет, даже если автор уже отключился.
+    publishChanges(server_, channel_.stream().get_executor(), infobase_, shared_from_this(),
+                   std::move(written), saved);
     setCommitted(reply, saved);
+}
+
+void Session::subscribe(const v1::Subscribe& request, v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        return;
+    }
+    std::set<std::string> records;
+    try {
+        records = readSubscribe(request, server_.schema);
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        return;
+    }
+    subscriptions_ = std::move(records);
+    std::erase_if(changes_,
+                  [this](const auto& item) { return !subscriptions_.contains(item.first.first); });
+    reply.mutable_subscribed();
 }
 
 } // namespace platform::server
