@@ -282,7 +282,8 @@ void InfobaseManager::create(const std::string& name, const std::string& locale)
     server_->createDatabase(infobase.database, {}, infobase.locale);
     try {
         // В новой базе данных администратора ещё нет, терять нечего.
-        const InfobaseStatus status = updateTables(infobase, DataLossPolicy::Allow, false).status;
+        const InfobaseStatus status =
+            updateTables(infobase, DataLossPolicy::Allow, Mode::Update).status;
         if (status.state != InfobaseState::Ready) {
             throw StorageError(describeFailure(status));
         }
@@ -422,18 +423,22 @@ RestoreReport InfobaseManager::restore(const std::string& name, const std::files
         }
         throw;
     }
-    report.status = updateTables(target, DataLossPolicy::Ask, true).status;
+    report.status = updateTables(target, DataLossPolicy::Ask, Mode::Check).status;
     return report;
 }
 
 InfobaseStatus InfobaseManager::update(const std::string& name, DataLossPolicy policy) {
-    return updateTables(existing(name), policy, false).status;
+    return updateTables(existing(name), policy, Mode::Update).status;
+}
+
+InfobaseStatus InfobaseManager::check(const std::string& name) {
+    return updateTables(existing(name), DataLossPolicy::Ask, Mode::Check).status;
 }
 
 std::vector<InfobaseStatus> InfobaseManager::updateAll() {
     std::vector<InfobaseStatus> statuses;
     for (const Infobase& infobase : list()) {
-        statuses.push_back(updateTables(infobase, DataLossPolicy::Ask, false).status);
+        statuses.push_back(updateTables(infobase, DataLossPolicy::Ask, Mode::Update).status);
     }
     return statuses;
 }
@@ -473,7 +478,7 @@ std::optional<OpenedInfobase> InfobaseManager::open(const std::string& name, std
 }
 
 OpenedInfobase InfobaseManager::openOne(const Infobase& infobase, std::size_t poolSize) {
-    Updated updated = updateTables(infobase, DataLossPolicy::Ask, true);
+    Updated updated = updateTables(infobase, DataLossPolicy::Ask, Mode::Open);
     OpenedInfobase opened{std::move(updated.status), nullptr};
     // Ready здесь значит: реорганизация ничего бы не сделала.
     if (opened.status.state == InfobaseState::Ready) {
@@ -698,13 +703,13 @@ void InfobaseManager::addRestored(const Infobase& infobase) {
 }
 
 InfobaseManager::Updated InfobaseManager::updateTables(const Infobase& infobase,
-                                                       DataLossPolicy policy, bool opening) {
+                                                       DataLossPolicy policy, Mode mode) {
     Updated updated{InfobaseStatus{infobase}, nullptr};
     InfobaseStatus& status = updated.status;
     try {
         updated.connection = server_->connect(infobase.database);
         storage::Connection& connection = *updated.connection;
-        if (opening && !connection.tryLockTables()) {
+        if (mode == Mode::Open && !connection.tryLockTables()) {
             status.state = InfobaseState::Busy;
             return updated;
         }
@@ -724,7 +729,8 @@ InfobaseManager::Updated InfobaseManager::updateTables(const Infobase& infobase,
             status.state = InfobaseState::TablesDiffer;
             return updated;
         }
-        if (opening && (!status.report.actions.empty() || !status.report.losses.empty())) {
+        if (mode != Mode::Update &&
+            (!status.report.actions.empty() || !status.report.losses.empty())) {
             // Транзакция не зафиксирована: все изменения откатятся.
             status.state = InfobaseState::NeedsUpdate;
             return updated;

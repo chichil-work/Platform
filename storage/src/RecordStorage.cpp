@@ -236,6 +236,17 @@ private:
     std::vector<std::unordered_map<Uuid, RowState>> parts_;
 };
 
+// Меняет ли пакет чей-нибудь логин.
+bool changesLogin(const std::vector<kernel::ChangeSet>& changes) {
+    return std::any_of(changes.begin(), changes.end(), [](const kernel::ChangeSet& change) {
+        return change.record == kernel::PlatformUser::kRecordName &&
+               std::any_of(change.fields.begin(), change.fields.end(),
+                           [](const kernel::FieldValue& field) {
+                               return field.field == kernel::PlatformUser::kLogin.name;
+                           });
+    });
+}
+
 } // namespace
 
 ValidationFailed::ValidationFailed(const std::string& record, const Uuid& id,
@@ -309,6 +320,13 @@ std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, co
         }
     }
 
+    // Сохранения логинов идут по очереди: иначе checkUser не видит чужой незафиксированный логин
+    // (D-084). Один раз на пакет и раньше блокировок записей, иначе два пакета могли бы ждать друг
+    // друга.
+    if (changesLogin(changes)) {
+        transaction_.lockKey("platform_user.login");
+    }
+
     const kernel::DateTime time = kernel::DateTime::now();
     std::vector<std::optional<kernel::Record>> saved(changes.size());
     for (const std::size_t index : order) {
@@ -324,7 +342,7 @@ std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, co
 
 // Встроенных пользователей нельзя пометить на удаление (D-026), логин не может быть занят (D-065),
 // встроенный администратор не лишается роли «Администратор информационной базы» (D-066).
-// Одновременные сохранения с одним логином эта проверка не ловит.
+// Одновременные сохранения с одним логином разводит блокировка в save.
 void RecordStorage::checkUser(const kernel::ChangeSet& changes, const kernel::Record& record) {
     if (changes.deleted.value_or(false) && kernel::isBuiltinUser(changes.id)) {
         throw ValidationFailed(

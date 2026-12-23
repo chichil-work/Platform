@@ -39,6 +39,16 @@
         "PLATFORM_ENABLE_SANITIZERS": "ON",
         "PLATFORM_WARNINGS_AS_ERRORS": "ON"
       }
+    },
+    {
+      "name": "tsan",
+      "displayName": "Debug + TSan, -Werror",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "PLATFORM_ENABLE_THREAD_SANITIZER": "ON",
+        "PLATFORM_WARNINGS_AS_ERRORS": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -53,6 +63,10 @@
     {
       "name": "asan",
       "configurePreset": "asan"
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan"
     }
   ],
   "testPresets": [
@@ -79,6 +93,16 @@
     {
       "name": "asan",
       "configurePreset": "asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 4
+      }
+    },
+    {
+      "name": "tsan",
+      "configurePreset": "tsan",
       "output": {
         "outputOnFailure": true
       },

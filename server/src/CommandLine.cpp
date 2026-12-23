@@ -348,7 +348,7 @@ void printCandidates(const storage::DeletedColumn& item, const std::string& name
 }
 
 int deletedColumns(const std::string& name, InfobaseManager& manager, std::ostream& output) {
-    const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
+    const InfobaseStatus status = manager.check(name);
     printStatus(status, output);
     if (status.state != InfobaseState::Ready) {
         return 1;
@@ -389,7 +389,7 @@ std::optional<MoveOptions> moveOptions(const std::vector<std::string>& arguments
 
 int moveColumn(const std::string& name, const storage::ColumnMove& move, DataLossPolicy policy,
                InfobaseManager& manager, std::ostream& output) {
-    const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
+    const InfobaseStatus status = manager.check(name);
     printStatus(status, output);
     if (status.state != InfobaseState::Ready) {
         return 1;
@@ -441,7 +441,7 @@ int setPassword(const std::string& name, const std::string& login, InfobaseManag
 }
 
 int addDemoData(const std::string& name, InfobaseManager& manager, std::ostream& output) {
-    const InfobaseStatus status = manager.update(name, DataLossPolicy::Ask);
+    const InfobaseStatus status = manager.check(name);
     printStatus(status, output);
     if (status.state != InfobaseState::Ready) {
         return 1;

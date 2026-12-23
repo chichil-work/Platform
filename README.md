@@ -71,6 +71,13 @@ export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 ```
 
+Пресет `tsan` собирает с ThreadSanitizer и ищет гонки между потоками. `setarch` нужен, потому что libtsan из GCC 13 на новых ядрах иначе не запускается:
+
+```bash
+cmake --preset tsan && cmake --build --preset tsan
+setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|ConnectionPool|NetworkServer|LoginAttempts'
+```
+
 Форматирование и проверка стиля (нужны `clang-format` и `clang-tidy`):
 
 ```bash
@@ -84,7 +91,7 @@ find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.
 find kernel protocol storage modules server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
-При каждом push GitHub Actions собирает пресеты `debug` и `asan`, запускает тесты и проверяет формат (`.github/workflows/ci.yml`).
+При каждом push GitHub Actions собирает пресеты `debug`, `release`, `asan` и `tsan`, запускает тесты (под `tsan` — только тесты сервера и пула) и проверяет формат (`.github/workflows/ci.yml`).
 
 ## Опции CMake
 
@@ -94,6 +101,7 @@ find kernel protocol storage modules server client -name '*.cpp' -print0 | xargs
 | `PLATFORM_FETCH_DEPENDENCIES` | `ON` | Скачивать GoogleTest, если его нет в системе |
 | `PLATFORM_WARNINGS_AS_ERRORS` | `OFF` | Считать предупреждения ошибками |
 | `PLATFORM_ENABLE_SANITIZERS` | `OFF` | Включить ASan и UBSan (GCC и Clang) |
+| `PLATFORM_ENABLE_THREAD_SANITIZER` | `OFF` | Включить ThreadSanitizer (GCC и Clang), не вместе с ASan |
 | `PLATFORM_MODULE_DIRS` | пусто | Каталоги модулей вне репозитория платформы, через `;` |
 
 Опция передаётся при конфигурации и запоминается в каталоге сборки: `cmake --preset debug -DPLATFORM_BUILD_TESTS=OFF`.

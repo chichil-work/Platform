@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <future>
 #include <limits>
@@ -264,6 +265,35 @@ TEST_F(RecordStorageTest, OnlyOneOfSimultaneousSavesWins) {
     const bool secondSaved = second.get();
     EXPECT_NE(firstSaved, secondSaved);
     EXPECT_EQ(load("trade_product", product.id())->version(), 2);
+}
+
+// Два одновременных сохранения не заводят двух пользователей с одним логином (D-084).
+TEST_F(RecordStorageTest, OnlyOneOfSimultaneousLoginsWins) {
+    const auto newUser = [this] {
+        Record user = newRecord("platform_user");
+        user.set("name", std::string("Иванов"));
+        user.set("login", std::string("ivan"));
+        return user;
+    };
+    // Объявлен раньше транзакции: при неудаче она откатится до того, как ждать второго.
+    std::future<std::string> second;
+    const auto connection = connect();
+    const auto transaction = connection->begin();
+    RecordStorage(*transaction, connection->dialect(), schema_)
+        .save(Commit{Uuid::generateV7(), {newUser().collectChanges()}}, kSystemUserId);
+    // Путь ошибки или пусто, если сохранился.
+    second = std::async(std::launch::async, [this, user = newUser()] {
+        try {
+            save(user);
+            return std::string();
+        } catch (const ValidationFailed& failure) {
+            return failure.errors().at(0).path;
+        }
+    });
+    // Первый ещё не зафиксирован, и второй его ждёт.
+    EXPECT_EQ(second.wait_for(std::chrono::milliseconds(500)), std::future_status::timeout);
+    transaction->commit();
+    EXPECT_EQ(second.get(), "login");
 }
 
 // Обязательные поля. Обязательное поле могло появиться, когда запись уже была: пометить

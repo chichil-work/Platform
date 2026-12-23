@@ -360,6 +360,11 @@ TEST_F(InfobaseTest, MoveColumnAsksSavesAndOverwrites) {
     addBolt(name_);
     const auto cost =
         productSchema({{"title", FieldType::text()}, {"cost", FieldType::decimal(15, 2)}});
+    // Таблицы меняет только update-infobase (D-084).
+    const Result early = run({"deleted-columns", name_}, manager(cost));
+    EXPECT_EQ(early.code, 1);
+    EXPECT_TRUE(contains(early.output, "нужно обновление")) << early.output;
+    EXPECT_EQ(query(name_, "SELECT price FROM trade_product"), "12.50");
     EXPECT_EQ(run({"update-infobase", name_}, manager(cost)).code, 0);
 
     const Result listed = run({"deleted-columns", name_}, manager(cost));

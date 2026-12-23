@@ -60,8 +60,9 @@ enum class InfobaseState {
     // Таблицы заблокированы работающим сервером или командой администратора (D-062). База не
     // изменена.
     Busy,
-    // Только при открытии сервером: таблицы не совпадают с кодом, их меняет администратор
-    // командой update-infobase (D-072). В отчёте - что она сделает. База не изменена.
+    // Только при проверке и открытии сервером: таблицы не совпадают с кодом, их меняет
+    // администратор командой update-infobase (D-072). В отчёте - что она сделает. База не
+    // изменена.
     NeedsUpdate
 };
 
@@ -194,6 +195,10 @@ public:
     InfobaseStatus update(const std::string& name, DataLossPolicy policy);
     // Все базы. Неудача одной не мешает остальным.
     std::vector<InfobaseStatus> updateAll();
+    // Состояние базы без изменений: Ready, если update ничего бы не сделал, иначе NeedsUpdate или
+    // другое закрытое состояние (D-084). Блокировку таблиц после себя не оставляет. StorageError,
+    // если такой базы нет.
+    InfobaseStatus check(const std::string& name);
     // Проверяет все базы, ничего в них не меняя, и открывает те, чьи таблицы совпадают с кодом:
     // блокирует их таблицы и создаёт пул из poolSize подключений (D-072). Остальные - NeedsUpdate
     // или другое закрытое состояние. Открытые базы могут пережить InfobaseManager.
@@ -236,6 +241,10 @@ private:
         std::unique_ptr<storage::Connection> connection;
     };
 
+    // Update - реорганизовать. Check - только узнать, нужно ли это. Open - то же, взяв
+    // блокировку таблиц до закрытия подключения (D-072).
+    enum class Mode { Update, Check, Open };
+
     // StorageError, если такой базы нет.
     Infobase existing(const std::string& name);
     std::unique_ptr<storage::Connection> openCatalog();
@@ -247,8 +256,7 @@ private:
     void replaceWith(Infobase& infobase, const std::string& loaded, bool& previousDropped);
     // Добавляет в список новую базу, уже развёрнутую из копии.
     void addRestored(const Infobase& infobase);
-    // opening - для openAll: взять блокировку таблиц до закрытия подключения и ничего не менять.
-    Updated updateTables(const Infobase& infobase, DataLossPolicy policy, bool opening);
+    Updated updateTables(const Infobase& infobase, DataLossPolicy policy, Mode mode);
 
     // Общий с пулами открытых баз.
     std::shared_ptr<storage::DatabaseServer> server_;

@@ -21,7 +21,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        preset: [debug, asan]
+        preset: [debug, release, asan, tsan]
+        include:
+          # Под TSan - только тесты, где работают потоки.
+          - preset: tsan
+            tests: -R 'InfobaseTest|ConnectionPool|NetworkServer|LoginAttempts'
     steps:
       - uses: actions/checkout@v5
 
@@ -43,10 +47,15 @@ jobs:
       - name: Build
         run: cmake --build --preset ${{ matrix.preset }}
 
+      # libtsan из GCC 13 не запускается при 32 битах случайности адресов в новых ядрах.
+      - name: Prepare for ThreadSanitizer
+        if: matrix.preset == 'tsan'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
       - name: Test
         env:
           PLATFORM_TEST_POSTGRES: host=/var/run/postgresql
-        run: ctest --preset ${{ matrix.preset }} --no-tests=error
+        run: ctest --preset ${{ matrix.preset }} ${{ matrix.tests }} --no-tests=error
 
   format:
     name: Check format
