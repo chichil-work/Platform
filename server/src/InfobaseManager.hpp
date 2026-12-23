@@ -63,7 +63,9 @@ enum class InfobaseState {
     // Только при проверке и открытии сервером: таблицы не совпадают с кодом, их меняет
     // администратор командой update-infobase (D-072). В отчёте - что она сделает. База не
     // изменена.
-    NeedsUpdate
+    NeedsUpdate,
+    // На сервере нет модулей, которые записаны в базе (D-089). База не изменена.
+    MissingModules
 };
 
 struct InfobaseStatus {
@@ -75,6 +77,8 @@ struct InfobaseStatus {
     std::vector<std::string> differences = {};
     // Только при Failed.
     std::string error = {};
+    // Только при MissingModules.
+    std::vector<std::string> missingModules = {};
 };
 
 // Что сделала команда add-demo-data.
@@ -199,6 +203,12 @@ public:
     // другое закрытое состояние (D-084). Блокировку таблиц после себя не оставляет. StorageError,
     // если такой базы нет.
     InfobaseStatus check(const std::string& name);
+    // Убирает из базы модули, которых нет на сервере (D-089): их таблицы и поля с данными
+    // становятся удалёнными (D-050). Ask - только показать: NeedsUpdate и отчёт. Allow - выполнить.
+    // StorageError, если modules - не все модули базы, которых нет на сервере, или среди них есть
+    // лишние.
+    InfobaseStatus removeModules(const std::string& name, const std::vector<std::string>& modules,
+                                 DataLossPolicy policy);
     // Проверяет все базы, ничего в них не меняя, и открывает те, чьи таблицы совпадают с кодом:
     // блокирует их таблицы и создаёт пул из poolSize подключений (D-072). Остальные - NeedsUpdate
     // или другое закрытое состояние. Открытые базы могут пережить InfobaseManager.
@@ -256,7 +266,8 @@ private:
     void replaceWith(Infobase& infobase, const std::string& loaded, bool& previousDropped);
     // Добавляет в список новую базу, уже развёрнутую из копии.
     void addRestored(const Infobase& infobase);
-    Updated updateTables(const Infobase& infobase, DataLossPolicy policy, Mode mode);
+    Updated updateTables(const Infobase& infobase, DataLossPolicy policy, Mode mode,
+                         const std::vector<std::string>& removedModules = {});
 
     // Общий с пулами открытых баз.
     std::shared_ptr<storage::DatabaseServer> server_;

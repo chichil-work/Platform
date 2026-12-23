@@ -4,6 +4,7 @@
 #include "NetworkServer.hpp"
 #include <platform/kernel/Version.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -49,6 +50,10 @@ constexpr const char* kHelp =
     "  platform_server update-infobase --all   реорганизовать все базы\n"
     "  platform_server purge-deleted ИМЯ       показать удалённые колонки и таблицы\n"
     "      --allow-data-loss                   удалить их окончательно\n"
+    "  platform_server remove-module ИМЯ МОДУЛЬ [МОДУЛЬ...]\n"
+    "                                          показать, что станет с данными модулей,\n"
+    "                                          которых нет на сервере\n"
+    "      --allow-data-loss                   убрать эти модули из базы\n"
     "  platform_server deleted-columns ИМЯ     показать удалённые колонки и поля для переноса\n"
     "  platform_server move-column ИМЯ ТАБЛИЦА КОЛОНКА ПОЛЕ\n"
     "                                          показать, что перенесётся из колонки в поле\n"
@@ -85,6 +90,14 @@ void printDeleted(const std::vector<storage::DeletedObject>& objects, std::ostre
         output << ", удалена " << object.deletedAt.toString() << ", "
                << (object.column.empty() ? "строк: " : "значений: ") << object.count << '\n';
     }
+}
+
+std::string joined(const std::vector<std::string>& names, const char* separator) {
+    std::string text;
+    for (const std::string& name : names) {
+        text += (text.empty() ? "" : separator) + name;
+    }
+    return text;
 }
 
 void printStatus(const InfobaseStatus& status, std::ostream& output) {
@@ -133,6 +146,14 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
         }
         output << "  Сделайте резервную копию и обновите: platform_server update-infobase " << name
                << '\n';
+        return;
+    case InfobaseState::MissingModules:
+        output << name
+               << ": закрыта, на сервере нет её модулей: " << joined(status.missingModules, ", ")
+               << '\n'
+               << "  База не изменена. Нужен сервер, собранный с этими модулями.\n"
+               << "  Если они больше не нужны: platform_server remove-module " << name << ' '
+               << joined(status.missingModules, " ") << '\n';
         return;
     }
 }
@@ -259,7 +280,8 @@ int restoreInfobase(const std::string& name, const std::string& file, DataLossPo
     printBackup(report.backup, output);
     printStatus(report.status, output);
     const bool usable = report.status.state == InfobaseState::Ready ||
-                        report.status.state == InfobaseState::NeedsUpdate;
+                        report.status.state == InfobaseState::NeedsUpdate ||
+                        report.status.state == InfobaseState::MissingModules;
     return usable ? 0 : 1;
 }
 
@@ -317,6 +339,60 @@ int purgeDeleted(const std::string& name, DataLossPolicy policy, InfobaseManager
     output << "  Удалить окончательно. Сделайте резервную копию и подтвердите:\n"
            << "    platform_server purge-deleted " << name << ' ' << kAllowDataLoss << '\n';
     return 0;
+}
+
+struct RemoveOptions {
+    // Без повторов, в порядке команды.
+    std::vector<std::string> modules;
+    bool confirmed = false;
+};
+
+// Модули remove-module после имени базы и флаг --allow-data-loss, только последним. nullopt - нет
+// ни одного модуля или вместо имени стоит флаг.
+std::optional<RemoveOptions> removeOptions(const std::vector<std::string>& arguments) {
+    if (arguments.size() < 3) {
+        return std::nullopt;
+    }
+    RemoveOptions options;
+    options.confirmed = arguments.back() == kAllowDataLoss;
+    const std::size_t end = arguments.size() - (options.confirmed ? 1U : 0U);
+    for (std::size_t i = 1; i < end; ++i) {
+        if (arguments[i].starts_with("--")) {
+            return std::nullopt;
+        }
+        if (i > 1 && std::find(options.modules.begin(), options.modules.end(), arguments[i]) ==
+                         options.modules.end()) {
+            options.modules.push_back(arguments[i]);
+        }
+    }
+    if (options.modules.empty()) {
+        return std::nullopt;
+    }
+    return options;
+}
+
+int removeModule(const std::string& name, const RemoveOptions& options, InfobaseManager& manager,
+                 std::ostream& output) {
+    const DataLossPolicy policy = options.confirmed ? DataLossPolicy::Allow : DataLossPolicy::Ask;
+    const InfobaseStatus status = manager.removeModules(name, options.modules, policy);
+    if (policy == DataLossPolicy::Ask && status.state == InfobaseState::NeedsUpdate) {
+        output << name << ": модули будут убраны из базы: " << joined(options.modules, ", ")
+               << '\n';
+        for (const std::string& action : status.report.actions) {
+            output << "    " << action << '\n';
+        }
+        if (!status.report.losses.empty()) {
+            output << "  Изменятся значения:\n";
+            printLosses(status, output);
+        }
+        output << "  Данные сохранятся как удалённые, окончательно их удаляет purge-deleted.\n"
+               << "  Сделайте резервную копию и подтвердите:\n"
+               << "    platform_server remove-module " << name << ' '
+               << joined(options.modules, " ") << ' ' << kAllowDataLoss << '\n';
+        return 0;
+    }
+    printStatus(status, output);
+    return status.state == InfobaseState::Ready ? 0 : 1;
 }
 
 std::string moveCommand(const std::string& name, const storage::ColumnMove& move) {
@@ -513,6 +589,10 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         }
         if (command == "purge-deleted" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
             return purgeDeleted(arguments[1], DataLossPolicy::Allow, manager, output);
+        }
+        if (const std::optional<RemoveOptions> options = removeOptions(arguments);
+            command == "remove-module" && options) {
+            return removeModule(arguments[1], *options, manager, output);
         }
         if (command == "deleted-columns" && arguments.size() == 2) {
             return deletedColumns(arguments[1], manager, output);

@@ -18,6 +18,7 @@
 #include <exception>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -185,8 +186,9 @@ void insertInfobase(storage::Transaction& transaction, const storage::SqlDialect
                        dialect.toText(kernel::DateTime::now()), infobase.locale});
 }
 
-// Копию, сделанную более новой версией модуля, эта сборка не поймёт (D-075). Модули, которых у
-// сборки нет, допустимы: их таблицы обработает update-infobase.
+// Копию, сделанную более новой версией модуля, эта сборка не поймёт (D-075). Копию с модулем,
+// которого у сборки нет, восстановить можно, но база будет закрыта, пока его нет на сервере
+// (D-089).
 void requireKnownModuleVersions(const BackupHeader& header, const storage::Target& target) {
     for (const BackupModule& saved : header.modules) {
         const auto found = std::find_if(
@@ -433,6 +435,50 @@ InfobaseStatus InfobaseManager::update(const std::string& name, DataLossPolicy p
 
 InfobaseStatus InfobaseManager::check(const std::string& name) {
     return updateTables(existing(name), DataLossPolicy::Ask, Mode::Check).status;
+}
+
+InfobaseStatus InfobaseManager::removeModules(const std::string& name,
+                                              const std::vector<std::string>& modules,
+                                              DataLossPolicy policy) {
+    const Infobase infobase = existing(name);
+    std::vector<std::string> missing;
+    // Проверки вне updateTables: ошибка в именах - исключение, а не состояние Failed.
+    {
+        const auto connection = server_->connect(infobase.database);
+        const auto transaction = connection->begin();
+        const storage::Target target =
+            storage::targetOf(configuration_.schema, configuration_.modules);
+        missing = storage::missingModules(*transaction, connection->dialect(), target);
+        for (const std::string& module : modules) {
+            if (std::find(missing.begin(), missing.end(), module) != missing.end()) {
+                continue;
+            }
+            const bool onServer = std::any_of(
+                target.modules.begin(), target.modules.end(),
+                [&module](const storage::ModuleUpdates& item) { return item.module == module; });
+            if (onServer) {
+                throw StorageError("Модуль " + module +
+                                   " есть на сервере, убрать его из базы нельзя");
+            }
+            throw StorageError("В базе " + name + " нет модуля " + module);
+        }
+    }
+    const std::set<std::string> named(modules.begin(), modules.end());
+    std::string unnamed;
+    for (const std::string& module : missing) {
+        if (named.count(module) == 0) {
+            unnamed += (unnamed.empty() ? "" : ", ") + module;
+        }
+    }
+    // Иначе вместе с названными пропали бы поля и этих модулей.
+    if (!unnamed.empty()) {
+        throw StorageError("На сервере нет и других модулей базы " + name + ": " + unnamed +
+                           ". Верните их на сервер или назовите в этой же команде");
+    }
+    // Названы ровно отсутствующие модули, а в missing нет повторов.
+    return updateTables(infobase, policy,
+                        policy == DataLossPolicy::Ask ? Mode::Check : Mode::Update, missing)
+        .status;
 }
 
 std::vector<InfobaseStatus> InfobaseManager::updateAll() {
@@ -702,8 +748,9 @@ void InfobaseManager::addRestored(const Infobase& infobase) {
     transaction->commit();
 }
 
-InfobaseManager::Updated InfobaseManager::updateTables(const Infobase& infobase,
-                                                       DataLossPolicy policy, Mode mode) {
+InfobaseManager::Updated
+InfobaseManager::updateTables(const Infobase& infobase, DataLossPolicy policy, Mode mode,
+                              const std::vector<std::string>& removedModules) {
     Updated updated{InfobaseStatus{infobase}, nullptr};
     InfobaseStatus& status = updated.status;
     try {
@@ -719,9 +766,14 @@ InfobaseManager::Updated InfobaseManager::updateTables(const Infobase& infobase,
             status.state = InfobaseState::Busy;
             return updated;
         }
-        status.report =
-            storage::reorganize(*transaction, connection.dialect(),
-                                storage::targetOf(configuration_.schema, configuration_.modules));
+        storage::Target target = storage::targetOf(configuration_.schema, configuration_.modules);
+        target.removedModules = removedModules;
+        status.missingModules = storage::missingModules(*transaction, connection.dialect(), target);
+        if (!status.missingModules.empty()) {
+            status.state = InfobaseState::MissingModules;
+            return updated;
+        }
+        status.report = storage::reorganize(*transaction, connection.dialect(), target);
         for (const storage::TableDifference& difference : status.report.differences) {
             status.differences.push_back(storage::describeDifference(difference));
         }

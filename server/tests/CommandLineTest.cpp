@@ -2,6 +2,8 @@
 
 #include "BackupFile.hpp"
 #include "InfobaseTest.hpp"
+#include <platform/kernel/PlatformModule.hpp>
+#include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/kernel/Version.hpp>
 
 #include <gtest/gtest.h>
@@ -15,6 +17,7 @@
 #include <variant>
 #include <vector>
 
+using platform::kernel::FieldSet;
 using platform::kernel::FieldType;
 using platform::server::BackupContents;
 using platform::server::BackupError;
@@ -53,6 +56,26 @@ bool contains(const std::string& text, const std::string& part) {
     return text.find(part) != std::string::npos;
 }
 
+// firstVersion() и модуль заказчика acme: свой Record и поле в чужом.
+platform::kernel::Schema withAcme() {
+    platform::kernel::SchemaBuilder builder;
+    platform::kernel::addModule(builder, platform::kernel::PlatformModule());
+    builder.addModule({"trade", {"platform"}});
+    builder.addRecord("trade", {"trade_product", FieldSet({{"title", FieldType::text()},
+                                                           {"price", FieldType::decimal(15, 2)}})});
+    builder.addModule({"acme", {"trade"}});
+    builder.addRecord("acme", {"acme_card", FieldSet({{"title", FieldType::text()}})});
+    builder.extendRecord("acme", "trade_product", {{"acme_discount", FieldType::decimal(5, 2)}});
+    return std::move(builder).build();
+}
+
+// Карточка acme от имени Системы.
+constexpr const char* kInsertCard =
+    "INSERT INTO acme_card (id, version, deleted, created_by, created_at, updated_by, "
+    "updated_at, title) VALUES ('00000000-0000-7000-8000-000000000002', 1, false, "
+    "'00000000-0000-8000-8000-000000000003', now(), "
+    "'00000000-0000-8000-8000-000000000003', now(), 'Карта')";
+
 } // namespace
 
 TEST(CommandLine, PrintsHelpWithoutDatabase) {
@@ -87,6 +110,10 @@ TEST(CommandLine, RejectsWrongCommands) {
         {"restore-infobase", "a", "f", "--force"},
         {"set-password", "a"},
         {"set-password", "a", "b", "c"},
+        {"remove-module"},
+        {"remove-module", "a"},
+        {"remove-module", "a", "--allow-data-loss"},
+        {"remove-module", "a", "--allow-data-loss", "m"},
         {"update-infobase", "--all", "a"},
         {"draft-migration"},
     };
@@ -433,6 +460,81 @@ TEST_F(InfobaseTest, RunWaitsForExplicitUpdate) {
     EXPECT_EQ(updated.output, name_ + ": готова\n    добавлена колонка trade_product.note\n");
     EXPECT_EQ(run({"update-infobase", name_}, manager(second)).output, name_ + ": готова\n");
     EXPECT_TRUE(contains(run({"run"}, manager(second), stopAtOnce).output, "открыто баз: 1"));
+}
+
+// База без своего модуля не открывается и не перестраивается, остальные работают (D-089).
+TEST_F(InfobaseTest, MissingModuleClosesInfobase) {
+    manager(withAcme()).create(name_);
+    addBolt(name_);
+    execute(name_, "UPDATE trade_product SET acme_discount = 10");
+    execute(name_, kInsertCard);
+    const std::string second = name_ + "b";
+    manager(firstVersion()).create(second);
+    const std::string closed = name_ + ": закрыта, на сервере нет её модулей: acme";
+
+    const Result started = run({"run"}, manager(firstVersion()), {{}, [] {}});
+    EXPECT_EQ(started.code, 0) << started.errors;
+    EXPECT_TRUE(contains(started.output, closed)) << started.output;
+    EXPECT_TRUE(contains(started.output, second + ": готова")) << started.output;
+    EXPECT_TRUE(contains(started.output, "открыто баз: 1")) << started.output;
+    EXPECT_FALSE(contains(started.output, "update-infobase --all")) << started.output;
+
+    const Result one = run({"update-infobase", name_}, manager(firstVersion()));
+    EXPECT_EQ(one.code, 1);
+    EXPECT_TRUE(contains(one.output, closed)) << one.output;
+    const Result all = run({"update-infobase", "--all"}, manager(firstVersion()));
+    EXPECT_EQ(all.code, 1);
+    EXPECT_TRUE(contains(all.output, closed)) << all.output;
+    EXPECT_TRUE(contains(all.output, second + ": готова")) << all.output;
+
+    EXPECT_EQ(query(name_, "SELECT acme_discount FROM trade_product"), "10.00");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM acme_card"), "1");
+    const Result returned = run({"update-infobase", name_}, manager(withAcme()));
+    EXPECT_EQ(returned.code, 0) << returned.errors;
+    EXPECT_EQ(returned.output, name_ + ": готова\n");
+}
+
+// Модуль убирается только явной командой, его данные становятся удалёнными и возвращаются вместе
+// с ним (D-089, D-050).
+TEST_F(InfobaseTest, RemoveModuleAsksThenKeepsDataAsDeleted) {
+    manager(withAcme()).create(name_);
+    addBolt(name_);
+    execute(name_, "UPDATE trade_product SET acme_discount = 10");
+    execute(name_, kInsertCard);
+
+    const Result present = run({"remove-module", name_, "trade"}, manager(firstVersion()));
+    EXPECT_EQ(present.code, 1);
+    EXPECT_TRUE(contains(present.errors, "есть на сервере")) << present.errors;
+    const Result unknown = run({"remove-module", name_, "beta"}, manager(firstVersion()));
+    EXPECT_EQ(unknown.code, 1);
+    EXPECT_TRUE(contains(unknown.errors, "нет модуля beta")) << unknown.errors;
+
+    std::vector<std::string> remove = {"remove-module", name_, "acme"};
+    const Result asked = run(remove, manager(firstVersion()));
+    EXPECT_EQ(asked.code, 0) << asked.errors;
+    for (const char* action :
+         {"    удалена колонка trade_product.acme_discount, данные в acme_discount__deleted\n",
+          "    удалена таблица acme_card, данные в acme_card__deleted\n",
+          "    модуль acme убран из базы\n"}) {
+        EXPECT_TRUE(contains(asked.output, action)) << asked.output;
+    }
+    EXPECT_TRUE(contains(asked.output, "remove-module " + name_ + " acme --allow-data-loss"))
+        << asked.output;
+    EXPECT_EQ(query(name_, "SELECT acme_discount FROM trade_product"), "10.00");
+
+    remove.emplace_back("--allow-data-loss");
+    const Result removed = run(remove, manager(firstVersion()));
+    EXPECT_EQ(removed.code, 0) << removed.errors;
+    EXPECT_TRUE(contains(removed.output, name_ + ": готова")) << removed.output;
+    EXPECT_EQ(query(name_, "SELECT acme_discount__deleted FROM trade_product"), "10.00");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM acme_card__deleted"), "1");
+    const Result started = run({"run"}, manager(firstVersion()), {{}, [] {}});
+    EXPECT_TRUE(contains(started.output, "открыто баз: 1")) << started.output;
+
+    const Result returned = run({"update-infobase", name_}, manager(withAcme()));
+    EXPECT_EQ(returned.code, 0) << returned.output << returned.errors;
+    EXPECT_EQ(query(name_, "SELECT acme_discount FROM trade_product"), "10.00");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM acme_card"), "1");
 }
 
 TEST_F(InfobaseTest, SetPasswordCommand) {

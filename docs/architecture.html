@@ -557,6 +557,7 @@
     <tr><td><code>cmake/</code></td><td>Модули CMake: тесты, предупреждения, санитайзеры, модули конфигураций и их Record, libpqxx</td><td>Этап 0</td></tr>
     <tr><td><code>modules/</code></td><td>Модули конфигураций, начиная с демо-конфигурации</td><td>Этап 2</td></tr>
     <tr><td><code>docs/</code>, <code>prompts/</code></td><td>Документация и промпты; меняет только архитектор</td><td>Есть</td></tr>
+    <tr><td><code>reports/</code></td><td>Отчёты исполнителей: <code>reports/stage-N/NN-name.md</code>, имя как у промпта</td><td>Есть</td></tr>
     <tr><td><code>.vscode/</code></td><td>Задачи сборки и тестов по пресетам, отладка через gdb, clangd, рекомендуемые расширения. Локальные настройки для Linux, в git не хранятся (D-016)</td><td>Есть</td></tr>
   </table>
 </section>
@@ -776,7 +777,7 @@
     <tr><td>3.6c</td><td>Только явное обновление</td><td><code>deleted-columns</code>, <code>move-column</code> и <code>add-demo-data</code> не перестраивают таблицы. Два одновременных сохранения не заводят один логин. CI проверяет <code>release</code> и гонки между потоками. Промпт: <a href="../prompts/stage-3/06c-explicit-update.md">06c-explicit-update.md</a></td><td>D-084</td><td><span class="badge b-done">готова</span></td></tr>
     <tr><td>3.7</td><td>Subscribe и Notify</td><td>Подписка на Record, после Commit сервер рассылает «запись X теперь версии M» тем, кто вправе её читать. Промпт: <a href="../prompts/stage-3/07-notify.md">07-notify.md</a></td><td>D-068, D-085</td><td><span class="badge b-done">готова</span></td></tr>
     <tr><td>3.8</td><td>Сквозной сценарий</td><td>Консольный <code>platform_client</code>. Два клиента правят одну запись: второй получает конфликт и Notify, пользователь без прав получает отказ. Руководство администратора — о работе сервера в сети. Промпт: <a href="../prompts/stage-3/08-end-to-end.md">08-end-to-end.md</a></td><td>D-070, D-086</td><td><span class="badge b-work">в работе</span></td></tr>
-    <tr><td>3.9</td><td>База без своего модуля</td><td>Если на сервере нет модуля, который записан в базе, <code>run</code> закрывает эту базу, а <code>update-infobase</code> отказывает и ничего не меняет. Убирает модуль из базы команда <code>remove-module</code>. Промпт: <a href="../prompts/stage-3/09-missing-modules.md">09-missing-modules.md</a></td><td>D-089</td><td><span class="badge b-idle">не начата</span></td></tr>
+    <tr><td>3.9</td><td>База без своего модуля</td><td>Если на сервере нет модуля, который записан в базе, <code>run</code> закрывает эту базу, а <code>update-infobase</code> отказывает и ничего не меняет. Убирает модуль из базы команда <code>remove-module</code>. Промпт: <a href="../prompts/stage-3/09-missing-modules.md">09-missing-modules.md</a>, отчёт: <a href="../reports/stage-3/09-missing-modules.md">09-missing-modules.md</a></td><td>D-089</td><td><span class="badge b-done">готова</span></td></tr>
   </table>
   <p><b>Перенесено</b> из списка «Что учесть на этапе 3» (D-070):</p>
   <ul>
@@ -921,6 +922,8 @@
   <h2>История изменений</h2>
   <table>
     <tr><th>Дата</th><th>Изменение</th></tr>
+    <tr><td>2026-12-23</td><td>Подзадача 3.9 готова: владелец проверил сборку, тесты зелёные</td></tr>
+    <tr><td>2026-12-23</td><td>Код 3.9 написал исполнитель, архитектор принял его чтением. Руководство администратора дополнено: состояние «на сервере нет её модулей» и команда <code>remove-module</code>. Отчёты исполнителей хранятся в <code>reports/</code></td></tr>
     <tr><td>2026-12-23</td><td>Владелец принял D-088 и D-089. Подзадача 3.9 вошла в план этапа 3, написан её промпт</td></tr>
     <tr><td>2026-12-23</td><td>По идее владельца предложены D-088 (контракт совместимости платформы и модулей <code>.so</code>, этап 5) и D-089 (база не открывается без своих модулей, подзадача 3.9)</td></tr>
     <tr><td>2026-12-23</td><td>Принято D-087: срок простоя соединения после входа — 60 минут вместо 5</td></tr>

@@ -82,6 +82,12 @@ void validate(const Target& target) {
             }
         }
     }
+    for (const std::string& module : target.removedModules) {
+        if (!kernel::isValidModuleName(module) || !modules.insert(module).second) {
+            throw StorageError("Убираемый модуль \"" + module +
+                               "\": неверное или повторное имя, или модуль есть в описании");
+        }
+    }
 }
 
 // Строка platform__deleted.
@@ -115,10 +121,14 @@ public:
         }
         removeTables();
         runHandlers();
+        forgetModules();
 
         std::vector<std::string> modules;
         for (const ModuleUpdates& module : target_.modules) {
             modules.push_back(module.module);
+        }
+        for (const std::string& module : target_.removedModules) {
+            modules.push_back(module);
         }
         report_.differences =
             compareTables(target_.tables, modules, withoutDeleted(transaction_.readTables()));
@@ -183,13 +193,18 @@ private:
     // Время записи в служебную таблицу: одно на всю реорганизацию.
     std::optional<std::string> now() const { return dialect_.toText(startedAt_); }
 
-    // Таблица модулей target, кроме служебных: только такие реорганизация трогает.
+    // Таблица модулей target, в том числе убираемых, кроме служебных: только такие реорганизация
+    // трогает.
     bool isOwned(const std::string& table) const {
         return !isServiceTable(table) &&
-               std::any_of(target_.modules.begin(), target_.modules.end(),
-                           [&table](const ModuleUpdates& module) {
-                               return kernel::hasModulePrefix(table, module.module);
-                           });
+               (std::any_of(target_.modules.begin(), target_.modules.end(),
+                            [&table](const ModuleUpdates& module) {
+                                return kernel::hasModulePrefix(table, module.module);
+                            }) ||
+                std::any_of(target_.removedModules.begin(), target_.removedModules.end(),
+                            [&table](const std::string& module) {
+                                return kernel::hasModulePrefix(table, module);
+                            }));
     }
 
     // Служебные таблицы только дополняются: база должна открываться и старой сборкой.
@@ -748,6 +763,21 @@ private:
         }
     }
 
+    // Без строки в platform__module база снова открывается без убранного модуля (D-089).
+    void forgetModules() {
+        std::set<std::string> stored;
+        for (const Transaction::Row& row :
+             transaction_.query(dialect_.selectRows(kModuleTable, {"module"}, {}))) {
+            stored.insert(row.at(0).value());
+        }
+        for (const std::string& module : target_.removedModules) {
+            if (stored.count(module) > 0) {
+                transaction_.query(dialect_.deleteByKeys(kModuleTable, {"module"}), {module});
+                act("модуль " + module + " убран из базы");
+            }
+        }
+    }
+
     void runModuleHandlers(const ModuleUpdates& module, int from) {
         std::vector<const UpdateHandler*> handlers;
         for (const UpdateHandler& handler : module.handlers) {
@@ -847,6 +877,26 @@ Target targetOf(const kernel::Schema& schema, std::vector<ModuleUpdates> updates
                            "\", которого нет в схеме или который указан дважды");
     }
     return target;
+}
+
+std::vector<std::string> missingModules(Transaction& transaction, const SqlDialect& dialect,
+                                        const Target& target) {
+    if (!transaction.tableExists(kModuleTable)) {
+        return {};
+    }
+    std::set<std::string> known(target.removedModules.begin(), target.removedModules.end());
+    for (const ModuleUpdates& module : target.modules) {
+        known.insert(module.module);
+    }
+    std::vector<std::string> missing;
+    for (const Transaction::Row& row :
+         transaction.query(dialect.selectRows(kModuleTable, {"module"}, {"module"}))) {
+        std::string module = row.at(0).value();
+        if (known.count(module) == 0) {
+            missing.push_back(std::move(module));
+        }
+    }
+    return missing;
 }
 
 // Новые колонки добавлять без notNull: в строках, записанных старой сборкой, значений нет.
