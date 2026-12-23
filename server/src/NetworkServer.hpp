@@ -19,12 +19,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
-// Сроки соединения (D-063).
+// Сроки соединения (D-063, D-087).
 struct NetworkTimeouts {
     // От подключения до входа пользователя, вместе с рукопожатием TLS и Handshake.
     std::chrono::milliseconds handshake = std::chrono::seconds(10);
     // Без сообщений после входа.
-    std::chrono::milliseconds idle = std::chrono::minutes(5);
+    std::chrono::milliseconds idle = std::chrono::minutes(60);
     // Задержка после первого неверного пароля, дальше она удваивается (D-065).
     std::chrono::milliseconds loginDelay = std::chrono::seconds(1);
     // Перерыв между проверками блокировок таблиц и списка баз (D-082).

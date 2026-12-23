@@ -3,10 +3,8 @@
 #include "CommandLine.hpp"
 #include "InfobaseManager.hpp"
 #include "InfobaseTest.hpp"
-#include <platform/kernel/Module.hpp>
+#include <platform/kernel/PlatformModule.hpp>
 #include <platform/storage/Reorganization.hpp>
-#include <platform/storage/ServerModule.hpp>
-#include <platform/storage/StorageError.hpp>
 
 #include <gtest/gtest.h>
 
@@ -23,15 +21,12 @@ using platform::kernel::kInfobaseAdministratorRoleId;
 using platform::kernel::kSystemUserId;
 using platform::server::InfobaseManager;
 using platform::server::installedModules;
-using platform::server::orderByDependencies;
 using platform::server::runCommand;
 using platform::server::test::InfobaseTest;
 using platform::storage::ColumnDefinition;
 using platform::storage::ColumnKind;
 using platform::storage::ColumnType;
 using platform::storage::RenameHint;
-using platform::storage::ServerModule;
-using platform::storage::StorageError;
 using platform::storage::TableDefinition;
 
 namespace {
@@ -42,46 +37,7 @@ ColumnDefinition required(std::string name, ColumnType type) {
     return column;
 }
 
-// Модуль без Record: для порядка модулей важны только имя и зависимости.
-class FakeModule final : public ServerModule, public platform::kernel::Module {
-public:
-    FakeModule(std::string name, std::vector<std::string> dependencies)
-        : descriptor_{std::move(name), std::move(dependencies)} {}
-
-    platform::kernel::ModuleDescriptor descriptor() const override { return descriptor_; }
-    std::vector<platform::kernel::RecordDescriptor> records() const override { return {}; }
-    const platform::kernel::Module& shared() const override { return *this; }
-    platform::storage::ModuleUpdates updates() const override { return {descriptor_.name, 1, {}}; }
-
-private:
-    platform::kernel::ModuleDescriptor descriptor_;
-};
-
-std::string namesOf(const std::vector<const ServerModule*>& modules) {
-    std::string names;
-    for (const ServerModule* module : modules) {
-        names += (names.empty() ? "" : " ") + module->shared().descriptor().name;
-    }
-    return names;
-}
-
 } // namespace
-
-// Список модулей собирает CMake в любом порядке, зависимости сервер ставит раньше сам (D-058).
-TEST(InstalledModules, OrdersModulesByDependencies) {
-    const FakeModule acme("acme", {"trade", "platform"});
-    const FakeModule trade("trade", {"platform"});
-    const FakeModule platformModule("platform", {});
-    const FakeModule reports("reports", {"platform"});
-    EXPECT_EQ(namesOf(orderByDependencies({&acme, &trade, &platformModule, &reports})),
-              "platform trade acme reports");
-
-    const FakeModule lonely("lonely", {"missing"});
-    EXPECT_THROW(orderByDependencies({&platformModule, &lonely}), StorageError);
-    const FakeModule first("first", {"second"});
-    const FakeModule second("second", {"first"});
-    EXPECT_THROW(orderByDependencies({&platformModule, &first, &second}), StorageError);
-}
 
 // Базу, которую реорганизовала новая сборка, должна открыть и старая (D-049). Поэтому выпущенные
 // колонки служебных таблиц и прежние имена не меняются и не удаляются: новые добавляются сюда.

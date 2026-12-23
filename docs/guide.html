@@ -196,7 +196,27 @@ Platform server 0.0.1</pre>
 psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__password p JOIN platform_user u ON u.id = p.user_id'</pre>
   <pre class="out">demo: пароль пользователя «Администратор» задан
 admin|scrypt$15$8$1$</pre>
-  <p>Вход по сети проверяют тесты: консольный клиент научится входить в подзадаче 3.8.</p>
+  <p>Войти по сети с этим паролем — в следующей проверке.</p>
+  <h3 id="console-check">Проверить два клиента: конфликт, уведомление, права</h3>
+  <p>Итог этапа 3. Нужны сертификат и настройки из <a href="#network-check">проверки по сети</a> и база <code>demo</code>, обновлённая под эту сборку. Команды — из корня проекта. Пока сервер остановлен, добавьте демо-данные и задайте два пароля:</p>
+  <pre>./build/release/bin/platform_server update-infobase demo
+./build/release/bin/platform_server add-demo-data demo
+./build/release/bin/platform_server set-password demo admin
+./build/release/bin/platform_server set-password demo user</pre>
+  <p>Сервер отключает клиента, который 60 минут к нему не обращался: срок продлевают только <code>open</code>, <code>save</code> и <code>watch</code>, и несохранённые изменения пропадают. Тогда запустите <code>connect</code> снова и откройте запись.</p>
+  <ol>
+    <li>Первый терминал — сервер:
+      <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
+    <li>Второй и третий — два клиента администратора:
+      <pre>./build/release/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
+    <li>В обоих откройте один демо-товар:
+      <pre>open trade_product 00000000-0000-7000-8000-00de00000201</pre></li>
+    <li>Во втором терминале: <code>set title "Болт первый"</code>, затем <code>save</code> — «Сохранено, версия N». В третьем: <code>set title "Болт второй"</code>, затем <code>save</code> — «Не сохранено: запись изменил другой пользователь…».</li>
+    <li>В третьем: <code>watch 60 trade_product</code>. Пока он ждёт, во втором: <code>set title "Болт третий"</code> и <code>save</code>. Третий должен напечатать «Изменена trade_product … : версия N».</li>
+    <li>Четвёртый терминал — тот же <code>connect</code>, но логин <code>user</code>. Команда <code>open</code> того же товара отвечает «Не открыто: записи нет»: ролей у пользователя нет. Если роль ему уже выдавали, запись откроется; как выдать и отнять роль — в <a href="admin.html#grant">руководстве администратора</a>.</li>
+  </ol>
+  <p>Клиент не должен зависеть от PostgreSQL — эта команда ничего не выводит:</p>
+  <pre>ldd build/release/bin/platform_client | grep pq</pre>
   <h3 id="drop-check">Удалить и снова создать базу</h3>
   <p>Проверяет <code>drop-infobase</code> (D-074) и работу сервера без баз. Все команды — из корня проекта, <code>S=./build/release/bin/platform_server</code>.</p>
   <ol>
@@ -376,8 +396,13 @@ kernel::RecordDescriptor Supplier::describe() {
 ...
 PLATFORM_SERVER_MODULE(acme, platform::acme::AcmeServerModule)</pre>
   <p><b>3. CMakeLists.txt модуля</b> — как <code>modules/trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>, последней строкой:</p>
-  <pre>platform_add_module(acme SERVER_TARGET platform_acme_server)</pre>
-  <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер вычислит сам.</p>
+  <pre>platform_add_module(acme
+    SERVER_TARGET platform_acme_server
+    SHARED_TARGET platform_acme
+    SHARED_CLASS platform::acme::AcmeModule
+    SHARED_HEADER platform/acme/AcmeModule.hpp)</pre>
+  <p><code>SHARED_*</code> — общая часть модуля: её цель, класс и заголовок. Только она попадает в <code>platform_client</code> (D-086), поэтому зависит лишь от <code>platform::kernel</code>.</p>
+  <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиента собирают с теми же модулями, что и сервер, иначе он получит «Модули клиента не такие, как на сервере».</p>
   <p><b>4. Собрать платформу с модулем.</b> Путь — абсолютный, несколько каталогов — через <code>;</code>:</p>
   <pre>cmake --preset release -DPLATFORM_MODULE_DIRS=$HOME/Work/acme
 cmake --build --preset release

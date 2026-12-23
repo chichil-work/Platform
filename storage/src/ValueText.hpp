@@ -7,12 +7,10 @@
 #include <optional>
 #include <string>
 
-// Значения в тексте платформы: в журнале изменений и в резервной копии (D-075). Текст не зависит
-// от СУБД.
+// Разбор текста платформы (kernel/ValueText.hpp) из журнала изменений и резервной копии. Ошибки
+// здесь - StorageError: испорчены данные в хранилище. Вызывать с именем detail::, без него вариант
+// с FieldType спутается с одноимённым из kernel.
 namespace platform::storage::detail {
-
-// nullopt - пустое значение.
-std::optional<std::string> valueText(const kernel::Value& value);
 
 // Разбирает текст по виду колонки. StorageError, если текст к нему не подходит или вид - Other.
 kernel::Value parseValueText(const std::optional<std::string>& text, ColumnKind kind);

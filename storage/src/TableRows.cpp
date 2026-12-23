@@ -1,4 +1,5 @@
 #include "ValueText.hpp"
+#include <platform/kernel/ValueText.hpp>
 #include <platform/storage/StorageError.hpp>
 #include <platform/storage/TableRows.hpp>
 
@@ -36,7 +37,7 @@ std::vector<std::string> primaryKey(const TableDefinition& table) {
 } // namespace
 
 std::optional<std::string> valueToText(const kernel::Value& value) {
-    return detail::valueText(value);
+    return kernel::valueText(value);
 }
 
 kernel::Value valueFromText(const std::optional<std::string>& text, ColumnKind kind) {

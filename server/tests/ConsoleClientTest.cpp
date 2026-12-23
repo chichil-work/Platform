@@ -1,0 +1,129 @@
+#include "Console.hpp"
+#include "InfobaseTest.hpp"
+#include "InstalledModules.hpp"
+#include "RunningServer.hpp"
+#include <platform/kernel/PlatformModule.hpp>
+
+#include <gtest/gtest.h>
+
+#include <sstream>
+#include <string>
+#include <utility>
+
+using platform::client::Console;
+using platform::client::ConsoleOptions;
+using platform::client::runConsole;
+using platform::kernel::kRegularUserId;
+using platform::server::InfobaseManager;
+using platform::server::installedModules;
+using platform::server::OpenedInfobases;
+using platform::server::test::InfobaseTest;
+using platform::server::test::RunningServer;
+
+namespace {
+
+// Консоль, у которой каждая команда возвращает то, что напечатала.
+class Dialog {
+public:
+    Dialog(const ConsoleOptions& options, const std::string& password)
+        : console_(options, password, output_) {}
+
+    std::string run(const std::string& line) {
+        output_.str({});
+        EXPECT_TRUE(console_.execute(line)) << line;
+        return output_.str();
+    }
+
+private:
+    std::ostringstream output_;
+    Console console_;
+};
+
+bool contains(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+// id новой записи - последнее слово ответа на new.
+std::string createIn(Dialog& dialog, const std::string& record) {
+    std::istringstream words(dialog.run("new " + record));
+    std::string word;
+    std::string last;
+    while (words >> word) {
+        last = word;
+    }
+    return last;
+}
+
+} // namespace
+
+// Итог этапа 3: конфликт, уведомление и отказ в правах - через команды консольного клиента.
+TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
+    InfobaseManager databases = manager(installedModules());
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    databases.setPassword(name_, "user", "пароль");
+    OpenedInfobases opened = databases.openAll(1);
+    const RunningServer server(manager(installedModules()), std::move(opened));
+    const ConsoleOptions admin{server.address(), name_, "admin"};
+
+    Dialog first(admin, "секрет");
+    const std::string unit = createIn(first, "trade_unit");
+    first.run("set title шт");
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
+    const std::string product = createIn(first, "trade_product");
+    // Обязательные поля не заполнены.
+    EXPECT_TRUE(contains(first.run("save"), "title: "));
+    // Без кавычек второе слово не теряется молча.
+    EXPECT_TRUE(contains(first.run("set title Болт М8"), "Формат команды"));
+    first.run("set title \"Болт М8\"");
+    first.run("set unit " + unit);
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
+    EXPECT_TRUE(contains(first.run("save"), "Изменений нет, версия 1"));
+
+    Dialog second(admin, "секрет");
+    const std::string openProduct = "open trade_product " + product;
+    EXPECT_TRUE(contains(first.run(openProduct), "title = Болт М8"));
+    EXPECT_TRUE(contains(second.run(openProduct), "версия 1"));
+    first.run("set title \"Болт М10\"");
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 2"));
+    second.run("set title \"Болт М12\"");
+    EXPECT_TRUE(contains(second.run("save"), "у вас версия 1, в базе 2"));
+
+    // Первый watch подписывает, следующий печатает и то, что пришло между ними.
+    second.run("watch 1 trade_product");
+    first.run("set title \"Болт М16\"");
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 3"));
+    const std::string heard = second.run("watch 3 trade_product");
+    EXPECT_TRUE(contains(heard, "Изменена trade_product " + product + ": версия 3")) << heard;
+
+    Dialog user({server.address(), name_, "user"}, "пароль");
+    EXPECT_TRUE(contains(user.run(openProduct), "записи нет"));
+
+    const std::string role = createIn(first, "platform_role");
+    first.run("set name Кладовщик");
+    first.run("add rights record=trade_product read=true");
+    first.run("add rights record=trade_unit read=true");
+    // Ошибка во втором поле не оставляет половину строки.
+    first.run("add rights record=trade_unit read=yes");
+    first.run("remove rights 2");
+    EXPECT_FALSE(contains(first.run("show"), "record=trade_unit"));
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
+    first.run("open platform_user " + kRegularUserId.toString());
+    first.run("add roles role=" + role);
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено"));
+
+    EXPECT_TRUE(contains(user.run(openProduct), "title = Болт М16"));
+    user.run("set title Винт");
+    EXPECT_TRUE(contains(user.run("save"), "Нет права"));
+    user.run("mark");
+    EXPECT_TRUE(contains(user.run("show"), "помечена на удаление"));
+
+    // runConsole читает команды из потока до quit.
+    std::istringstream input("show\nquit\nshow\n");
+    std::ostringstream output;
+    std::ostringstream errors;
+    EXPECT_EQ(runConsole(admin, "секрет", input, output, errors), 0) << errors.str();
+    EXPECT_TRUE(contains(output.str(), "Нет открытой записи"));
+    EXPECT_EQ(runConsole(admin, "неверный", input, output, errors), 1);
+    EXPECT_FALSE(errors.str().empty());
+}

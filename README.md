@@ -41,6 +41,7 @@ sudo -u postgres createuser --createdb "$USER"
 ./build/debug/bin/platform_server create-infobase demo   # один раз
 ./build/debug/bin/platform_server run        # до Ctrl+C
 ./build/debug/bin/platform_client server-info АДРЕС ПОРТ СЕРТИФИКАТ   # проверить связь
+./build/debug/bin/platform_client connect АДРЕС ПОРТ СЕРТИФИКАТ demo admin   # работать с записями
 ```
 
 Клиентов по сети сервер принимает, если в файле настроек есть `certificate` и `key`; как их создать — `docs/guide.html`, «Проверить подключение по сети».

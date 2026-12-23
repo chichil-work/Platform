@@ -6,6 +6,7 @@ platform_add_test(
         DateTimeTest.cpp
         DecimalTest.cpp
         FieldTypeTest.cpp
+        ModuleTest.cpp
         PlatformModuleTest.cpp
         RecordDescriptorTest.cpp
         RecordTest.cpp

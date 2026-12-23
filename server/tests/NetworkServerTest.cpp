@@ -1,7 +1,7 @@
 #include "NetworkServer.hpp"
 
-#include "InfobaseRegistry.hpp"
 #include "InfobaseTest.hpp"
+#include "RunningServer.hpp"
 #include "TestCertificate.hpp"
 #include <platform/client/ServerConnection.hpp>
 #include <platform/kernel/PlatformModule.hpp>
@@ -61,12 +61,10 @@ using platform::protocol::FetchStatus;
 using platform::protocol::SavedRecord;
 using platform::server::DataLossPolicy;
 using platform::server::InfobaseManager;
-using platform::server::InfobaseRegistry;
 using platform::server::InfobaseState;
-using platform::server::NetworkServer;
-using platform::server::NetworkTimeouts;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
+using platform::server::test::RunningServer;
 using platform::server::test::TestCertificate;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
@@ -74,32 +72,6 @@ using platform::storage::DatabaseServer;
 namespace {
 
 namespace asio = boost::asio;
-
-// Сервер на свободном порту 127.0.0.1.
-class RunningServer {
-public:
-    explicit RunningServer(InfobaseManager manager, OpenedInfobases opened = {},
-                           NetworkTimeouts timeouts = {},
-                           std::unique_ptr<platform::storage::Connection> serverLock = nullptr)
-        : manager_(std::move(manager)), registry_(manager_, 1, std::move(opened.infobases),
-                                                  std::move(serverLock), [](const std::string&) {}),
-          server_(
-              {"127.0.0.1", 0, certificate_.certificateFile(), certificate_.keyFile()}, registry_,
-              manager_.configuration(), [](const std::string&) {}, timeouts) {
-        server_.start();
-    }
-
-    std::uint16_t port() const { return server_.port(); }
-    platform::client::ServerAddress address() const {
-        return {"127.0.0.1", port(), certificate_.certificateFile()};
-    }
-
-private:
-    TestCertificate certificate_;
-    InfobaseManager manager_;
-    InfobaseRegistry registry_;
-    NetworkServer server_;
-};
 
 ErrorCode refusal(const std::function<void()>& call) {
     try {

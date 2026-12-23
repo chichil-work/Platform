@@ -19,6 +19,7 @@ add_library(platform_kernel STATIC
     include/platform/kernel/TablePart.hpp
     include/platform/kernel/Uuid.hpp
     include/platform/kernel/Value.hpp
+    include/platform/kernel/ValueText.hpp
     include/platform/kernel/Version.hpp
     src/ChangeSet.cpp
     src/Date.cpp
@@ -37,6 +38,7 @@ add_library(platform_kernel STATIC
     src/SchemaBuilder.cpp
     src/TablePart.cpp
     src/Uuid.cpp
+    src/ValueText.cpp
     src/Version.cpp
 )
 add_library(platform::kernel ALIAS platform_kernel)

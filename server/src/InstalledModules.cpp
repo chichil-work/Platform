@@ -7,8 +7,8 @@
 #include <platform/storage/StorageError.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <iterator>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,6 +21,21 @@ using ServerModules = std::vector<const storage::ServerModule*>;
 
 std::string nameOf(const storage::ServerModule* module) {
     return module->shared().descriptor().name;
+}
+
+// Зависимости раньше зависящих, в остальном - в прежнем порядке.
+ServerModules orderByDependencies(const ServerModules& modules) {
+    std::vector<kernel::ModuleDescriptor> descriptors;
+    descriptors.reserve(modules.size());
+    for (const storage::ServerModule* module : modules) {
+        descriptors.push_back(module->shared().descriptor());
+    }
+    ServerModules ordered;
+    ordered.reserve(modules.size());
+    for (const std::size_t index : kernel::dependencyOrder(descriptors)) {
+        ordered.push_back(modules[index]);
+    }
+    return ordered;
 }
 
 // platform и модули, с которыми собран сервер.
@@ -36,7 +51,7 @@ ServerModules collectModules() {
         }
         modules.push_back(entry->module);
     }
-    return orderByDependencies(std::move(modules));
+    return orderByDependencies(modules);
 }
 
 const ServerModules& serverModules() {
@@ -54,48 +69,6 @@ std::vector<storage::AuthoredCommit> allDemoData(const kernel::Schema& schema) {
 }
 
 } // namespace
-
-ServerModules orderByDependencies(ServerModules modules) {
-    std::set<std::string> known;
-    for (const storage::ServerModule* module : modules) {
-        known.insert(nameOf(module));
-    }
-    for (const storage::ServerModule* module : modules) {
-        const kernel::ModuleDescriptor descriptor = module->shared().descriptor();
-        for (const std::string& dependency : descriptor.dependencies) {
-            if (known.count(dependency) == 0) {
-                throw storage::StorageError("Модуль " + nameOf(module) + " зависит от модуля " +
-                                            dependency + ", которого нет на сервере");
-            }
-        }
-    }
-
-    ServerModules ordered;
-    ordered.reserve(modules.size());
-    std::set<std::string> placed;
-    while (!modules.empty()) {
-        const auto ready = std::find_if(
-            modules.begin(), modules.end(), [&placed](const storage::ServerModule* module) {
-                const std::vector<std::string> dependencies =
-                    module->shared().descriptor().dependencies;
-                return std::all_of(dependencies.begin(), dependencies.end(),
-                                   [&placed](const std::string& dependency) {
-                                       return placed.count(dependency) != 0;
-                                   });
-            });
-        if (ready == modules.end()) {
-            std::string names;
-            for (const storage::ServerModule* module : modules) {
-                names += (names.empty() ? "" : ", ") + nameOf(module);
-            }
-            throw storage::StorageError("Модули зависят друг от друга по кругу: " + names);
-        }
-        placed.insert(nameOf(*ready));
-        ordered.push_back(*ready);
-        modules.erase(ready);
-    }
-    return ordered;
-}
 
 Configuration installedModules() {
     std::vector<const kernel::Module*> shared;

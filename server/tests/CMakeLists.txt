@@ -3,6 +3,7 @@ platform_add_test(
     SOURCES
         CommandLineTest.cpp
         ConnectionPoolTest.cpp
+        ConsoleClientTest.cpp
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
         NetworkServerTest.cpp
@@ -10,6 +11,7 @@ platform_add_test(
         SettingsTest.cpp
         TradeUpgradeTest.cpp
     LIBS
+        platform::client_console
         platform::client_core
         platform::server_core
         platform::trade

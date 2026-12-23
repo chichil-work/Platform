@@ -1,6 +1,7 @@
 #include "ValueText.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/PlatformRole.hpp>
+#include <platform/kernel/ValueText.hpp>
 #include <platform/storage/Accounts.hpp>
 #include <platform/storage/RecordStorage.hpp>
 
@@ -496,13 +497,13 @@ kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const
         updateRecord(actual, stamp);
         if (actual.deleted) {
             journal.push_back({actual.record, std::nullopt, kDeletedColumn,
-                               detail::valueText(original.isDeleted()),
-                               detail::valueText(*actual.deleted)});
+                               kernel::valueText(original.isDeleted()),
+                               kernel::valueText(*actual.deleted)});
         }
         for (const kernel::FieldValue& field : actual.fields) {
             journal.push_back({actual.record, std::nullopt, field.field,
-                               detail::valueText(original.get(field.field)),
-                               detail::valueText(field.value)});
+                               kernel::valueText(original.get(field.field)),
+                               kernel::valueText(field.value)});
         }
     }
     for (const kernel::TablePartChange& part : actual.tableParts) {
@@ -683,7 +684,7 @@ void RecordStorage::saveTablePart(const kernel::ChangeSet& changes,
                                   const Value& after) {
         if (journal != nullptr) {
             journal->push_back(
-                {table, rowId, column, detail::valueText(before), detail::valueText(after)});
+                {table, rowId, column, kernel::valueText(before), kernel::valueText(after)});
         }
     };
     const auto numbers = assignLineNumbers(part.order ? *part.order : rowOrder(original), previous);
