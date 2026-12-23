@@ -18,6 +18,8 @@
 
 #include <cstddef>
 #include <exception>
+#include <memory>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -28,6 +30,36 @@ namespace v1 = protocol::v1;
 
 using boost::system::error_code;
 using protocol::ErrorCode;
+
+namespace {
+
+// Пока выполнялся запрос к базе, выяснилось, что она потеряна.
+class InfobaseLost : public std::runtime_error {
+public:
+    InfobaseLost() : std::runtime_error("связь с информационной базой потеряна") {}
+};
+
+// Выполняет запрос к базе в рабочем потоке. Ошибка СУБД - повод сразу проверить блокировку
+// (D-082): если она потеряна, вместо ошибки бросается InfobaseLost.
+template <typename Action>
+auto onInfobase(InfobaseRegistry& registry, const std::shared_ptr<OpenInfobase>& infobase,
+                Action action) {
+    try {
+        return action();
+    } catch (const storage::ValidationFailed&) {
+        // Это отказы в сохранении, а не обрыв связи.
+        throw;
+    } catch (const storage::MissingReference&) {
+        throw;
+    } catch (const storage::StorageError&) {
+        if (registry.check(infobase)) {
+            throw;
+        }
+        throw InfobaseLost();
+    }
+}
+
+} // namespace
 
 Session::Session(asio::ip::tcp::socket socket, asio::ssl::context& tls, SessionContext& server)
     : server_(server), channel_(std::move(socket), tls), delay_(channel_.stream().get_executor()),
@@ -40,10 +72,26 @@ void Session::stop() noexcept {
     delay_.cancel();
 }
 
+void Session::closeIfLost() noexcept {
+    if (!busy_ && lost()) {
+        channel_.close();
+    }
+}
+
+bool Session::lost() const noexcept {
+    return infobase_ && infobase_->opened()->isLost();
+}
+
+void Session::replyLost(v1::Envelope& reply) {
+    setError(reply, ErrorCode::InfobaseUnavailable,
+             "Связь с информационной базой потеряна, подключитесь ещё раз");
+    server_.closeLost();
+}
+
 asio::awaitable<void> Session::run() {
     channel_.expiresAt(greetingDeadline_);
     co_await channel_.stream().async_handshake(asio::ssl::stream_base::server, asio::use_awaitable);
-    while (!server_.stopping) {
+    while (!server_.stopping && !lost()) {
         const std::size_t limit = user_ ? protocol::kMaxMessageBytes : protocol::kMaxGreetingBytes;
         const v1::Envelope request = co_await channel_.read(limit);
         busy_ = true;
@@ -164,8 +212,10 @@ asio::awaitable<void> Session::login(const v1::Auth& request, v1::Envelope& repl
     const std::chrono::milliseconds firstDelay = server_.timeouts.loginDelay;
     LoginCandidate candidate;
     try {
-        auto findJob = [opened = infobase_->opened(), name = request.login()] {
-            return findLoginCandidate(opened->pool(), name);
+        auto findJob = [&registry = server_.registry, opened = infobase_->opened(),
+                        name = request.login()] {
+            return onInfobase(registry, opened,
+                              [&] { return findLoginCandidate(opened->pool(), name); });
         };
         candidate = co_await runOnWorkers(infobase_->workers(), std::move(findJob));
         const auto now = LoginAttempts::Clock::now();
@@ -179,11 +229,19 @@ asio::awaitable<void> Session::login(const v1::Auth& request, v1::Envelope& repl
             setError(reply, ErrorCode::InfobaseUnavailable, "Сервер останавливается");
             co_return;
         }
+        // Базу могли потерять, пока шла задержка.
+        if (lost()) {
+            replyLost(reply);
+            co_return;
+        }
         // scrypt долгий и без базы: в общих потоках, не занимая потоки базы.
         auto checkJob = [candidate, password = request.password()] {
             return checkLogin(candidate, password);
         };
         user = co_await runOnWorkers(*server_.workers, std::move(checkJob));
+    } catch (const InfobaseLost&) {
+        replyLost(reply);
+        co_return;
     } catch (const std::exception& error) {
         failure = error.what();
     }
@@ -220,11 +278,15 @@ asio::awaitable<void> Session::fetch(const v1::Fetch& request, v1::Envelope& rep
     std::vector<protocol::FetchResult> results;
     std::string failure;
     try {
-        auto job = [opened = infobase_->opened(), &schema = server_.schema, user = user_->id,
-                    items = std::move(items)] {
-            return fetchRecords(opened->pool(), schema, user, items);
+        auto job = [&registry = server_.registry, opened = infobase_->opened(),
+                    &schema = server_.schema, user = user_->id, items = std::move(items)] {
+            return onInfobase(registry, opened,
+                              [&] { return fetchRecords(opened->pool(), schema, user, items); });
         };
         results = co_await runOnWorkers(infobase_->workers(), std::move(job));
+    } catch (const InfobaseLost&) {
+        replyLost(reply);
+        co_return;
     } catch (const std::exception& error) {
         failure = error.what();
     }
@@ -253,9 +315,10 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
     std::string failure;
     bool refused = false;
     try {
-        auto job = [opened = infobase_->opened(), &schema = server_.schema, user = user_->id,
-                    changes = std::move(changes)] {
-            return commitChanges(opened->pool(), schema, user, changes);
+        auto job = [&registry = server_.registry, opened = infobase_->opened(),
+                    &schema = server_.schema, user = user_->id, changes = std::move(changes)] {
+            return onInfobase(registry, opened,
+                              [&] { return commitChanges(opened->pool(), schema, user, changes); });
         };
         saved = co_await runOnWorkers(infobase_->workers(), std::move(job));
     } catch (const CommitForbidden& forbidden) {
@@ -278,6 +341,9 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
         // Изменения не подходят к описанию Record: текст платформы, не СУБД.
         refused = true;
         setError(reply, ErrorCode::BadRequest, error.what());
+    } catch (const InfobaseLost&) {
+        refused = true;
+        replyLost(reply);
     } catch (const std::exception& error) {
         failure = error.what();
     }

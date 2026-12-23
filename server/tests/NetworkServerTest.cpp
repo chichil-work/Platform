@@ -78,9 +78,10 @@ namespace asio = boost::asio;
 class RunningServer {
 public:
     explicit RunningServer(InfobaseManager manager, OpenedInfobases opened = {},
-                           NetworkTimeouts timeouts = {})
-        : manager_(std::move(manager)),
-          registry_(manager_, 1, std::move(opened.infobases), [](const std::string&) {}),
+                           NetworkTimeouts timeouts = {},
+                           std::unique_ptr<platform::storage::Connection> serverLock = nullptr)
+        : manager_(std::move(manager)), registry_(manager_, 1, std::move(opened.infobases),
+                                                  std::move(serverLock), [](const std::string&) {}),
           server_(
               {"127.0.0.1", 0, certificate_.certificateFile(), certificate_.keyFile()}, registry_,
               manager_.configuration(), [](const std::string&) {}, timeouts) {
@@ -426,6 +427,43 @@ TEST_F(InfobaseTest, SlowInfobaseDoesNotStopOthers) {
     for (auto& answer : waiting) {
         EXPECT_EQ(answer.get().at(0).status, FetchStatus::Missing);
     }
+}
+
+// После перезапуска PostgreSQL сервер восстанавливается сам (D-082).
+TEST_F(InfobaseTest, ServerSurvivesLostConnections) {
+    const Schema schema = firstVersion();
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    addBolt(name_);
+    OpenedInfobases opened = databases.openAll(1);
+    ASSERT_EQ(opened.infobases.size(), 1U);
+    auto serverLock = manager(schema).lockServer();
+    ASSERT_TRUE(serverLock != nullptr);
+    const RunningServer running(manager(schema), std::move(opened), {}, std::move(serverLock));
+    const FetchItem bolt{"trade_product",
+                         Uuid::parse("00000000-0000-7000-8000-000000000001").value()};
+
+    ServerConnection client(running.address());
+    client.openInfobase(name_, schema);
+    client.login("admin", "секрет");
+    EXPECT_EQ(client.fetch({bolt}).at(0).status, FetchStatus::Changed);
+
+    // Обрывает и блокировку таблиц, и подключения пула, как перезапуск PostgreSQL. Ждёт, пока они
+    // закроются.
+    EXPECT_NE(query(name_, "SELECT count(pg_terminate_backend(pid, 10000)) FROM pg_stat_activity "
+                           "WHERE datname = current_database() AND usename = current_user "
+                           "AND pid <> pg_backend_pid()"),
+              "0");
+    EXPECT_EQ(refusal([&] { client.fetch({bolt}); }), ErrorCode::InfobaseUnavailable);
+    EXPECT_THROW(client.ping(), ConnectionError);
+
+    ServerConnection again(running.address());
+    again.openInfobase(name_, schema);
+    again.login("admin", "секрет");
+    EXPECT_EQ(again.fetch({bolt}).at(0).status, FetchStatus::Changed);
+    // Блокировка таблиц снова у сервера.
+    EXPECT_EQ(manager(schema).update(name_, DataLossPolicy::Ask).state, InfobaseState::Busy);
 }
 
 TEST(NetworkServer, ClosesWrongConnections) {

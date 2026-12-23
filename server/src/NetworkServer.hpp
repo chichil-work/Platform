@@ -27,6 +27,8 @@ struct NetworkTimeouts {
     std::chrono::milliseconds idle = std::chrono::minutes(5);
     // Задержка после первого неверного пароля, дальше она удваивается (D-065).
     std::chrono::milliseconds loginDelay = std::chrono::seconds(1);
+    // Перерыв между проверками блокировок таблиц и списка баз (D-082).
+    std::chrono::milliseconds connectionCheck = std::chrono::seconds(30);
 };
 
 // Принимает клиентов по TCP + TLS. Соединения обслуживает один поток. Запросы к базе идут в её

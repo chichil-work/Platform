@@ -14,13 +14,15 @@
 #include <boost/asio/thread_pool.hpp>
 
 #include <chrono>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 
 namespace platform::server {
 
-// Общее для всех соединений сервера. Всё, кроме log и workers, - только из потока сети.
+// Общее для всех соединений сервера. Всё, кроме log, workers и registry, - только из потока
+// сети.
 struct SessionContext {
     InfobaseRegistry& registry;
     NetworkServer::Log log;
@@ -34,6 +36,8 @@ struct SessionContext {
     ServedInfobases served = {};
     // Общие потоки: открытие закрытой базы и проверка пароля (D-083). Создаёт start.
     std::unique_ptr<boost::asio::thread_pool> workers = {};
+    // Закрывает соединения потерянных баз.
+    std::function<void()> closeLost = {};
     bool stopping = false;
 };
 
@@ -48,6 +52,9 @@ public:
     // Без начатого запроса соединение закрывается сразу, иначе - после ответа. Задержка входа
     // прерывается.
     void stop() noexcept;
+    // Если база потеряна (D-082): без начатого запроса соединение закрывается сразу, иначе его
+    // закроет run после ответа.
+    void closeIfLost() noexcept;
 
 private:
     boost::asio::awaitable<protocol::v1::Envelope> answer(const protocol::v1::Envelope& request);
@@ -59,6 +66,9 @@ private:
                                        protocol::v1::Envelope& reply);
     boost::asio::awaitable<void> commit(const protocol::v1::Commit& request,
                                         protocol::v1::Envelope& reply);
+    bool lost() const noexcept;
+    // Ответ на запрос к потерянной базе. Заодно закрывает остальные её соединения.
+    void replyLost(protocol::v1::Envelope& reply);
 
     SessionContext& server_;
     protocol::MessageChannel channel_;

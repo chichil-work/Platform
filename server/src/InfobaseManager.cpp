@@ -450,6 +450,19 @@ OpenedInfobases InfobaseManager::openAll(std::size_t poolSize) {
     return opened;
 }
 
+bool OpenInfobase::checkLock() noexcept {
+    const std::lock_guard guard(lockMutex_);
+    if (!lost_ && !lock_->isAlive()) {
+        close();
+    }
+    return !lost_;
+}
+
+void OpenInfobase::close() noexcept {
+    lost_ = true;
+    pool_.close();
+}
+
 std::optional<OpenedInfobase> InfobaseManager::open(const std::string& name, std::size_t poolSize) {
     const std::vector<Infobase> infobases = list();
     const Infobase* infobase = findInfobase(infobases, name);

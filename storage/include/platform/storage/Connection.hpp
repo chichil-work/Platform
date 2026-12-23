@@ -16,6 +16,11 @@ public:
 
     // Название и версия СУБД: "PostgreSQL 16.4".
     virtual std::string serverVersion() = 0;
+    // false - подключение оборвано. Обращается к СУБД, поэтому не во время транзакции; не
+    // бросает (D-082).
+    virtual bool isAlive() noexcept = 0;
+    // false - обрыв уже замечен. К СУБД не обращается.
+    virtual bool isOpen() const noexcept = 0;
     virtual const SqlDialect& dialect() const noexcept = 0;
 
     // Одновременно на подключении может быть только одна транзакция.

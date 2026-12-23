@@ -3,6 +3,7 @@
 #include "../TranslateErrors.hpp"
 #include "PostgresTransaction.hpp"
 
+#include <exception>
 #include <string>
 
 namespace platform::storage::postgres {
@@ -21,6 +22,20 @@ std::string PostgresConnection::serverVersion() {
         pqxx::nontransaction query(connection_);
         return "PostgreSQL " + query.query_value<std::string>("SHOW server_version");
     });
+}
+
+bool PostgresConnection::isAlive() noexcept {
+    try {
+        pqxx::nontransaction query(connection_);
+        query.exec("SELECT 1");
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+bool PostgresConnection::isOpen() const noexcept {
+    return connection_.is_open();
 }
 
 const SqlDialect& PostgresConnection::dialect() const noexcept {

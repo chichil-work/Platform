@@ -1,5 +1,6 @@
 #include "NetworkServer.hpp"
 
+#include "network/RunOnWorkers.hpp"
 #include "network/Session.hpp"
 #include "network/StopSignalsBlock.hpp"
 #include <platform/protocol/Protocol.hpp>
@@ -77,11 +78,14 @@ struct NetworkServer::State {
           const Configuration& configuration, Log logLine, NetworkTimeouts limits);
 
     asio::awaitable<void> accept();
+    asio::awaitable<void> watch();
+    void closeLost();
 
     asio::io_context context{1};
     asio::ssl::context tls{asio::ssl::context::tls_server};
     tcp::acceptor acceptor{context};
     tcp::endpoint endpoint;
+    asio::steady_timer checkTimer{context};
     SessionContext shared;
 
     // Всё ниже - только из потока соединений, кроме создания и ожидания в start и stop.
@@ -97,6 +101,7 @@ NetworkServer::State::State(const NetworkSettings& settings, InfobaseRegistry& i
              configuration.schema,
              protocol::schemaFingerprint(configuration.schema),
              moduleVersions(configuration)} {
+    shared.closeLost = [this] { closeLost(); };
     protocol::requireModernTls(tls);
     loadCertificate(tls, settings);
 
@@ -141,6 +146,32 @@ asio::awaitable<void> NetworkServer::State::accept() {
     }
 }
 
+// Проверяет блокировки в общем потоке и закрывает соединения потерянных баз (D-082).
+asio::awaitable<void> NetworkServer::State::watch() {
+    while (!shared.stopping) {
+        checkTimer.expires_after(shared.timeouts.connectionCheck);
+        error_code cancelled;
+        co_await checkTimer.async_wait(asio::redirect_error(asio::use_awaitable, cancelled));
+        if (shared.stopping) {
+            co_return;
+        }
+        try {
+            auto job = [&registry = shared.registry] { registry.checkConnections(); };
+            co_await runOnWorkers(*shared.workers, std::move(job));
+        } catch (const std::exception& error) {
+            shared.log(std::string("Не удалось проверить подключения к PostgreSQL: ") +
+                       error.what());
+        }
+        closeLost();
+    }
+}
+
+void NetworkServer::State::closeLost() {
+    for (const auto& session : sessions) {
+        session->closeIfLost();
+    }
+}
+
 NetworkServer::NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry,
                              const Configuration& configuration, Log log, NetworkTimeouts timeouts)
     : state_(std::make_unique<State>(settings, registry, configuration, std::move(log), timeouts)) {
@@ -165,6 +196,7 @@ void NetworkServer::start() {
     State& state = *state_;
     state.shared.workers = std::make_unique<asio::thread_pool>(kSharedWorkers);
     asio::co_spawn(state.context, state.accept(), asio::detached);
+    asio::co_spawn(state.context, state.watch(), asio::detached);
     state.thread = std::thread([&state] { state.context.run(); });
 }
 
@@ -177,6 +209,7 @@ void NetworkServer::stop() {
         state.shared.stopping = true;
         error_code ignored;
         state.acceptor.close(ignored);
+        state.checkTimer.cancel();
         for (const auto& session : state.sessions) {
             session->stop();
         }

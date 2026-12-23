@@ -17,6 +17,8 @@ public:
     explicit PostgresConnection(const std::string& connectionString);
 
     std::string serverVersion() override;
+    bool isAlive() noexcept override;
+    bool isOpen() const noexcept override;
     const SqlDialect& dialect() const noexcept override;
     std::unique_ptr<Transaction> begin() override;
     std::unique_ptr<Transaction> beginSnapshot() override;

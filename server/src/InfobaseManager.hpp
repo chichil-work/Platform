@@ -9,11 +9,13 @@
 #include <platform/storage/RecordStorage.hpp>
 #include <platform/storage/Reorganization.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <utility>
@@ -104,7 +106,8 @@ struct RestoreReport {
 };
 
 // Информационная база, которую открыл работающий сервер (D-061): всё, что относится к ней одной.
-// Пока объект жив, таблицы базы заблокированы, и команды, которые их меняют, отказывают (D-062).
+// Пока объект жив и не потерял связь, таблицы базы заблокированы, и команды, которые их меняют,
+// отказывают (D-062).
 class OpenInfobase {
 public:
     OpenInfobase(Infobase infobase, std::unique_ptr<storage::Connection> lock,
@@ -117,12 +120,24 @@ public:
     std::size_t poolSize() const noexcept { return pool_.size(); }
     LoginAttempts& loginAttempts() noexcept { return loginAttempts_; }
 
+    // Проверяет подключение с блокировкой таблиц. false - блокировка потеряна вместе с ним
+    // (D-082): пул закрыт, и так будет всегда. Можно из разных потоков.
+    bool checkLock() noexcept;
+    // База больше не обслуживается, как при потере блокировки. Сама блокировка отпускается вместе
+    // с объектом: начатые запросы ещё могут выполняться.
+    void close() noexcept;
+    // Без обращения к СУБД.
+    bool isLost() const noexcept { return lost_; }
+
 private:
     Infobase infobase_;
     LoginAttempts loginAttempts_;
     // Держит блокировку таблиц. Закрывается после пула.
     std::unique_ptr<storage::Connection> lock_;
     ConnectionPool pool_;
+    // Подключение с блокировкой одновременно проверяет один поток.
+    std::mutex lockMutex_;
+    std::atomic<bool> lost_ = false;
 };
 
 // Что открыл сервер при запуске.

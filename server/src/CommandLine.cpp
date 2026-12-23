@@ -158,8 +158,8 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
            << (settings.loaded ? settings.path
                                : "файла " + settings.path + " нет, значения по умолчанию")
            << '\n';
-    // Объявлена раньше баз: отпускается после них.
-    const std::unique_ptr<storage::Connection> serverLock = manager.lockServer();
+    // Объявлена раньше баз: отпускается после них. Дальше ею владеет реестр.
+    std::unique_ptr<storage::Connection> serverLock = manager.lockServer();
     if (!serverLock) {
         errors << "Сервер уже запущен: список информационных баз держит другой процесс "
                   "platform_server run\n";
@@ -183,7 +183,8 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
         const std::lock_guard lock(outputMutex);
         output << line << std::endl;
     };
-    InfobaseRegistry registry(manager, settings.poolSize, std::move(opened.infobases), log);
+    InfobaseRegistry registry(manager, settings.poolSize, std::move(opened.infobases),
+                              std::move(serverLock), log);
     std::unique_ptr<NetworkServer> network;
     if (settings.network.enabled()) {
         network = std::make_unique<NetworkServer>(settings.network, registry,
