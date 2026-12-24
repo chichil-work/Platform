@@ -73,8 +73,7 @@ public:
     }
 
     void login(const std::string& password) {
-        waitReply<User>(queue,
-                        [&](const auto& done) { workspace.login("admin", password, done); });
+        waitReply<User>(queue, [&](const auto& done) { workspace.login("admin", password, done); });
     }
     bool waitUntil(const std::function<bool()>& done) { return queue.runUntil(done, 30s); }
     // Ждёт события об этой записи.

@@ -16,17 +16,16 @@ namespace platform::server::test {
 // сертификат прежнего.
 class RunningServer {
 public:
-    explicit RunningServer(InfobaseManager manager, OpenedInfobases opened = {},
-                           NetworkTimeouts timeouts = {},
-                           std::unique_ptr<storage::Connection> serverLock = nullptr,
-                           std::shared_ptr<const TestCertificate> certificate =
-                               std::make_shared<TestCertificate>())
+    explicit RunningServer(
+        InfobaseManager manager, OpenedInfobases opened = {}, NetworkTimeouts timeouts = {},
+        std::unique_ptr<storage::Connection> serverLock = nullptr,
+        std::shared_ptr<const TestCertificate> certificate = std::make_shared<TestCertificate>())
         : certificate_(std::move(certificate)), manager_(std::move(manager)),
           registry_(manager_, 1, std::move(opened.infobases), std::move(serverLock),
                     [](const std::string&) {}),
           server_(
-              {"127.0.0.1", 0, certificate_->certificateFile(), certificate_->keyFile()},
-              registry_, manager_.configuration(), [](const std::string&) {}, timeouts) {
+              {"127.0.0.1", 0, certificate_->certificateFile(), certificate_->keyFile()}, registry_,
+              manager_.configuration(), [](const std::string&) {}, timeouts) {
         server_.start();
     }
 

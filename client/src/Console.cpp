@@ -215,8 +215,8 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
                               notice(*refused_ + ". Нажмите Enter, чтобы выйти");
                           }
                       }}) {
-    const User user = wait<User>(
-        [&](const auto& done) { workspace_.login(options.login, password, done); });
+    const User user =
+        wait<User>([&](const auto& done) { workspace_.login(options.login, password, done); });
     output_ << "База " << options.infobase << ", вы вошли как " << user.name
             << ". help - список команд\n";
     output_.flush();
@@ -308,9 +308,8 @@ void Console::runUntil(const std::function<bool()>& done) {
 
 template <typename T, typename Request> T Console::wait(const Request& request) {
     const auto answer = std::make_shared<std::unique_ptr<Result<T>>>();
-    request(Callback<T>([answer](Result<T> result) {
-        *answer = std::make_unique<Result<T>>(std::move(result));
-    }));
+    request(Callback<T>(
+        [answer](Result<T> result) { *answer = std::make_unique<Result<T>>(std::move(result)); }));
     runUntil([&answer] { return *answer != nullptr; });
     return (*answer)->get();
 }
@@ -518,8 +517,8 @@ void Console::save() {
         return;
     }
     try {
-        const auto saved = wait<protocol::SavedRecord>(
-            [&](const auto& done) { workspace_.save(key, done); });
+        const auto saved =
+            wait<protocol::SavedRecord>([&](const auto& done) { workspace_.save(key, done); });
         output_ << (saved.stamp ? "Сохранено, версия " : "Изменений нет, версия ") << saved.version
                 << '\n';
     } catch (const CommitConflict& conflict) {

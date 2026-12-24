@@ -251,16 +251,15 @@ void Workspace::resolve(const RecordKey& key, ConflictAction action,
     if (asked.record.isNew()) {
         throw WorkspaceError("Запись ещё ни разу не сохраняли, на сервере её нет");
     }
-    request<Snapshot>(
-        [this, key](Callback<Snapshot> answered) { load(key, std::move(answered)); },
-        [this, key, action, done = std::move(done)](Result<Snapshot> loaded) {
-            Entry& current = entry(key);
-            current.busy = false;
-            Result<std::vector<Difference>> answer = attempt<std::vector<Difference>>(
-                [&] { return takeVersion(current, loaded.get(), action); });
-            settle(current);
-            done(std::move(answer));
-        });
+    request<Snapshot>([this, key](Callback<Snapshot> answered) { load(key, std::move(answered)); },
+                      [this, key, action, done = std::move(done)](Result<Snapshot> loaded) {
+                          Entry& current = entry(key);
+                          current.busy = false;
+                          Result<std::vector<Difference>> answer = attempt<std::vector<Difference>>(
+                              [&] { return takeVersion(current, loaded.get(), action); });
+                          settle(current);
+                          done(std::move(answer));
+                      });
     asked.busy = true;
 }
 
@@ -598,26 +597,26 @@ void Workspace::load(const RecordKey& key, Callback<Snapshot> done) {
     const auto cached = cache_.find(key);
     const Snapshot known = cached == cache_.end() ? nullptr : cached->second;
     connection_->fetch({{key.record, key.id, known ? known->version : 0}},
-                      [this, key, known,
-                       done = std::move(done)](Result<std::vector<protocol::FetchResult>> result) {
-                          done(attempt<Snapshot>([&] {
-                              protocol::FetchResult fetched = result.get().at(0);
-                              if (fetched.status == protocol::FetchStatus::Missing) {
-                                  cache_.erase(key);
-                                  throw RecordMissing();
-                              }
-                              Snapshot fresh = known;
-                              if (fetched.snapshot) {
-                                  fresh = std::make_shared<const kernel::RecordSnapshot>(
-                                      std::move(*fetched.snapshot));
-                              }
-                              if (!fresh) {
-                                  throw WorkspaceError("Сервер не прислал запись");
-                              }
-                              cache_[key] = fresh;
-                              return fresh;
-                          }));
-                      });
+                       [this, key, known,
+                        done = std::move(done)](Result<std::vector<protocol::FetchResult>> result) {
+                           done(attempt<Snapshot>([&] {
+                               protocol::FetchResult fetched = result.get().at(0);
+                               if (fetched.status == protocol::FetchStatus::Missing) {
+                                   cache_.erase(key);
+                                   throw RecordMissing();
+                               }
+                               Snapshot fresh = known;
+                               if (fetched.snapshot) {
+                                   fresh = std::make_shared<const kernel::RecordSnapshot>(
+                                       std::move(*fetched.snapshot));
+                               }
+                               if (!fresh) {
+                                   throw WorkspaceError("Сервер не прислал запись");
+                               }
+                               cache_[key] = fresh;
+                               return fresh;
+                           }));
+                       });
 }
 
 std::vector<Difference> Workspace::takeVersion(Entry& entry, const Snapshot& theirs,

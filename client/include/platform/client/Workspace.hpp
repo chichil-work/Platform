@@ -202,8 +202,7 @@ private:
 
     // Отправляет запрос и хранит его до ответа: после обрыва он уйдёт ещё раз. send получает
     // Callback и отправляет с ним запрос через connection_. WorkspaceError, если связи нет.
-    template <typename T>
-    void request(std::function<void(Callback<T>)> send, Callback<T> done);
+    template <typename T> void request(std::function<void(Callback<T>)> send, Callback<T> done);
     void sendSubscription(Callback<void> done);
     // Уведомления о Record приходят до конца работы.
     void follow(const std::string& record);
