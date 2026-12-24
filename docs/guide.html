@@ -99,6 +99,7 @@
   <a href="#run">Запуск сервера</a>
   <a href="#infobases">Информационные базы</a>
   <a href="#new-step">Изменить Record</a>
+  <a href="#new-module">Новый модуль</a>
   <a href="#commit">Перед коммитом</a>
   <a href="#browse-db">Посмотреть таблицы и записи</a>
   <a href="#troubles">Если что-то не так</a>
@@ -111,7 +112,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-23</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-24</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -145,7 +146,7 @@
 setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|ConnectionPool|NetworkServer|LoginAttempts'</pre>
   <p><code>setarch -R</code> отключает случайные адреса только для этой команды: без этого libtsan из GCC 13 на новых ядрах падает с <code>FATAL: ThreadSanitizer: unexpected memory mapping</code>.</p>
   <p>Тест, который может сбоить случайно (потоки, сеть, сроки), полезно прогнать много раз подряд. Имена тестов задаёт <code>--gtest_filter</code>:</p>
-  <pre>./build/asan/bin/platform_server_tests --gtest_filter='*HearAbout*:*NotifyRespects*' --gtest_repeat=50</pre>
+  <pre>./build/asan/bin/platform_server_tests --gtest_filter='*HearAbout*:*RespectsRights*' --gtest_repeat=50</pre>
   <p>Отладочная, для работы в редакторе:</p>
   <pre>cmake --preset debug &amp;&amp; cmake --build --preset debug &amp;&amp; ctest --preset debug</pre>
   <p>Почти всё время уходит на тесты с PostgreSQL: каждый создаёт свою базу. Поэтому пресеты запускают тесты по четыре сразу. Если машина слабая, число можно уменьшить:</p>
@@ -286,7 +287,7 @@ $S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код
   <pre>{.name = "base_price", .type = FieldType::decimal(15, 2), .previousNames = {"price"}},</pre>
   <p>Без подсказки переименование — это старое поле, отложенное в <code>__deleted</code> с данными, и новое пустое поле.</p>
   <p><b>Код обновления</b> — для того, что не сводится к одному полю (например, разбить ФИО на фамилию и имя), и для начальных данных. Увеличьте версию модуля в <code>modules/trade/server/src/TradeUpdates.cpp</code> и добавьте обработчик этой версии. Он выполняется, когда версия модуля в базе растёт, и может выполниться ещё раз после возврата на прежнюю сборку, поэтому повторный запуск не должен ничего ломать.</p>
-  <pre>return {"trade", 2, {storage::sqlHandler(2, "fill_codes", {{storage::DatabaseEngine::PostgreSql,
+  <pre>return {"trade", 3, {storage::sqlHandler(3, "fill_codes", {{storage::DatabaseEngine::PostgreSql,
     "UPDATE trade_product SET code = 'P-' || left(id::text, 8) WHERE code IS NULL"}})}};</pre>
   <h3>Попробовать, ничего не меняя насовсем</h3>
   <p>Нужна база <code>demo</code>. Добавьте в <code>records/Product.cpp</code> строку в поля товара, после <code>unit</code>:</p>
@@ -339,7 +340,7 @@ kernel::RecordDescriptor Supplier::describe() {
   <p>Больше ничего: сборка найдёт новые файлы сама. Имя файлов и имя <code>struct</code> должны совпадать.</p>
   <p>Сервер напишет «создана таблица trade_supplier». Посмотреть: <code>psql -d infobase_demo -c '\d trade_supplier'</code> — служебные колонки (<code>id</code>, <code>version</code>, <code>deleted</code>, авторы и время) сервер добавил сам.</p>
   <p><b>2. Поле «Организация».</b> В <code>Supplier.cpp</code>, в поля поставщика после <code>title</code>: <code>{"organization", FieldType::integer()},</code>. Сервер напишет «добавлена колонка trade_supplier.organization».</p>
-  <p><b>3. Данные.</b> Консольный клиент пока не сохраняет записи, поэтому для опыта — SQL. Так записи не попадут в журнал изменений; в рабочей базе так не делают.</p>
+  <p><b>3. Данные.</b> Для опыта — готовый SQL: не нужно запускать сервер и пересобирать клиент с новым Record. Так записи не попадут в журнал изменений; в рабочей базе так не делают.</p>
   <pre>psql -d infobase_demo -c "INSERT INTO trade_supplier
   (id, version, deleted, created_by, created_at, updated_by, updated_at, title, organization)
   SELECT gen_random_uuid(), 1, false, u, now(), u, now(), t, o
