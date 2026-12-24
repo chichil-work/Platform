@@ -3,10 +3,12 @@
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/Schema.hpp>
+#include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,7 +45,9 @@ public:
     // protocol::kMaxCommitChanges записей.
     //   CommitConflict, CommitInvalid; ServerError с кодом MissingReference - ссылка на запись,
     //   которой нет.
-    std::vector<protocol::SavedRecord> commit(const kernel::Commit& commit);
+    // postponed - отложенное (D-091), которое удаляется вместе с сохранением.
+    std::vector<protocol::SavedRecord> commit(const kernel::Commit& commit,
+                                              const std::vector<kernel::Uuid>& postponed = {});
     // Подписывается на изменения records (D-085), заменяя прежний набор; пустой список -
     // отписаться от всего. Только после входа. Неизвестный Record - ServerError с кодом
     // BadRequest, набор прежний. Чтобы не пропустить изменение, сначала subscribe, потом fetch.
@@ -53,9 +57,18 @@ public:
     // Версия не новее известной - не новость. Срок простоя на сервере ожидание не продлевает:
     // это делает ping, и это забота вызывающего.
     std::vector<protocol::ChangedRecord> waitForChanges(std::chrono::milliseconds timeout);
-    // Закрывает и открывает формы пользователя (D-095) и отдаёт все открытые. Без изменений -
-    // просто список. Что его изменило другое соединение, это соединение не сообщает.
-    std::vector<protocol::Form> changeForms(const protocol::FormChanges& changes);
+    // Закрывает и открывает формы пользователя (D-095), удаляет ненужное отложенное и отдаёт всё
+    // открытое и отложенное. Без изменений - просто списки. Что их изменило другое соединение, это
+    // соединение не сообщает.
+    protocol::WorkspaceState changeForms(const protocol::FormChanges& changes);
+    // Откладывает правки (D-091) под номером id, его создаёт вызывающий: повтор с ним безвреден. У
+    // записи бывает одно отложенное: другое заменяется, только если его номер - replaces.
+    // ServerError с кодом AccessDenied - нет права читать Record, LimitReached - отложено уже
+    // protocol::kMaxPostponed записей.
+    protocol::PostponeResult postpone(const kernel::Uuid& id, const protocol::Draft& draft,
+                                      const std::optional<kernel::Uuid>& replaces = {});
+    // nullopt - такого отложенного нет. Чужое от него не отличить.
+    std::optional<protocol::Draft> fetchPostponed(const kernel::Uuid& id);
     // Сервер закрывает соединение после 60 минут без сообщений, ping его продлевает.
     void ping();
 

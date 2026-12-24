@@ -5,6 +5,7 @@
 #include <platform/kernel/Error.hpp>
 
 #include <algorithm>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -67,6 +68,18 @@ template <typename T, typename Action> Result<T> attempt(const Action& action) {
     }
 }
 
+bool hasEdits(const kernel::ChangeSet& changes) {
+    return changes.deleted || !changes.fields.empty() || !changes.tableParts.empty();
+}
+
+// Что нужно, чтобы продолжить отложенное.
+struct ResumeData {
+    // nullopt - отложенного больше нет.
+    std::optional<protocol::Draft> draft = {};
+    // Запись на сервере. nullptr - запись новая или прочитать её не удалось.
+    std::shared_ptr<const kernel::RecordSnapshot> fresh = {};
+};
+
 } // namespace
 
 // Незаконченный выбор.
@@ -107,13 +120,28 @@ struct Workspace::Entry {
     // Правки изменились после записи черновика.
     bool draftChanged = false;
     Form form = Form::Local;
+    // Отложенное, которое эти правки продолжают: удаляется, когда их сохранят.
+    std::optional<kernel::Uuid> postponed = {};
 
     // Последняя версия с сервера, которую учли. nullptr у новой записи.
     const Snapshot& known() const noexcept { return merge ? merge->theirs : base; }
     bool isModified() const noexcept { return merge.has_value() || record.isModified(); }
+    // Все правки пользователя и снимок, от которого они сделаны. Пока выбор не закончен, они в нём.
+    protocol::Draft edits() const {
+        protocol::Draft collected;
+        collected.changes = merge ? merge->mine : record.collectChanges();
+        if (const Snapshot& source = merge ? merge->base : base) {
+            collected.base = *source;
+        }
+        return collected;
+    }
 };
 
 RecordMissing::RecordMissing() : WorkspaceError("Записи нет в базе") {}
+
+PostponeConflict::PostponeConflict(protocol::Postponed existing)
+    : WorkspaceError("Эту запись уже отложили на другом устройстве"),
+      existing_(std::move(existing)) {}
 
 Workspace::Workspace(ServerAddress address, std::string infobase, kernel::Schema schema,
                      std::filesystem::path drafts, Executor executor, WorkspaceEvents events,
@@ -216,12 +244,7 @@ void Workspace::open(const RecordKey& key, Callback<void> done) {
                     takeFresh(*current, snapshot);
                 }
                 settle(*current);
-                std::erase(elsewhere_, key);
-                closed_.erase(key);
-                if (current->form == Entry::Form::Local || current->form == Entry::Form::Detached) {
-                    current->form = Entry::Form::Local;
-                    shareForms();
-                }
+                shareOpened(*current);
             });
             if (findEntry(entries_, key) == nullptr) {
                 heard_.erase(key);
@@ -235,14 +258,29 @@ void Workspace::open(const RecordKey& key, Callback<void> done) {
 void Workspace::close(const RecordKey& key) {
     // Копия: key может быть ссылкой на саму запись.
     const RecordKey closed = key;
-    bool shared = std::erase(elsewhere_, closed) > 0;
-    if (!shared) {
-        const Entry::Form form = idle(closed).form;
-        shared = form == Entry::Form::Sent || form == Entry::Form::Shared;
-        forget(closed);
-    }
-    if (shared) {
+    if (std::erase(elsewhere_, closed) > 0) {
         closed_.insert(closed);
+        shareForms();
+    } else {
+        idle(closed);
+        leave(closed);
+    }
+}
+
+void Workspace::shareOpened(Entry& entry) {
+    std::erase(elsewhere_, entry.key);
+    closed_.erase(entry.key);
+    if (entry.form == Entry::Form::Local || entry.form == Entry::Form::Detached) {
+        entry.form = Entry::Form::Local;
+        shareForms();
+    }
+}
+
+void Workspace::leave(const RecordKey& key) {
+    const Entry::Form form = entry(key).form;
+    forget(key);
+    if (form == Entry::Form::Sent || form == Entry::Form::Shared) {
+        closed_.insert(key);
         shareForms();
     }
 }
@@ -296,9 +334,11 @@ Workspace::Request Workspace::prepareCommit(const Entry& sent,
                                             Callback<protocol::SavedRecord> done) {
     // Пакет и его id одни и те же при каждом повторе (D-046).
     return prepare<std::vector<protocol::SavedRecord>>(
-        [this, commit = kernel::Commit{sent.commit.value(), {sent.record.collectChanges()}}](
+        [this, commit = kernel::Commit{sent.commit.value(), {sent.record.collectChanges()}},
+         postponed = sent.postponed ? std::vector<kernel::Uuid>{*sent.postponed}
+                                    : std::vector<kernel::Uuid>{}](
             Callback<std::vector<protocol::SavedRecord>> answered) {
-            connection_->commit(commit, std::move(answered));
+            connection_->commit(commit, std::move(answered), postponed);
         },
         [this, key = sent.key,
          done = std::move(done)](Result<std::vector<protocol::SavedRecord>> result) {
@@ -309,6 +349,13 @@ Workspace::Request Workspace::prepareCommit(const Entry& sent,
             Result<protocol::SavedRecord> answer = attempt<protocol::SavedRecord>([&] {
                 try {
                     protocol::SavedRecord record = result.get().at(0);
+                    if (saved.postponed) {
+                        // Сервер удалил его вместе с сохранением.
+                        std::erase_if(postponed_, [&saved](const protocol::Postponed& item) {
+                            return item.id == saved.postponed;
+                        });
+                        saved.postponed.reset();
+                    }
                     if (record.stamp) {
                         saved.record.acceptChanges(*record.stamp);
                         saved.base = std::make_shared<const kernel::RecordSnapshot>(
@@ -366,6 +413,148 @@ void Workspace::choose(const RecordKey& key, std::size_t index, Choice choice) {
     merge.differences.at(index).choice = choice;
     applyMerge(current, std::move(merge));
     scheduleDraft(current);
+}
+
+void Workspace::postpone(const RecordKey& key, const std::optional<kernel::Uuid>& replaces,
+                         Callback<void> done) {
+    Entry& sent = idle(key);
+    protocol::Draft edits = sent.edits();
+    if (!hasEdits(edits.changes)) {
+        throw WorkspaceError("Несохранённых изменений нет, откладывать нечего");
+    }
+    request<protocol::PostponeResult>(
+        // Номер один и тот же при каждом повторе: сервер отложит правки один раз.
+        [this, id = kernel::Uuid::generateV7(), edits = std::move(edits),
+         replaced =
+             replaces ? replaces : sent.postponed](Callback<protocol::PostponeResult> answered) {
+            connection_->postpone(id, edits, replaced, std::move(answered));
+        },
+        [this, key, done = std::move(done)](Result<protocol::PostponeResult> result) {
+            entry(key).busy = false;
+            Result<void> answer = attempt<void>([&] {
+                const protocol::PostponeResult given = result.get();
+                takePostponed(given.postponed);
+                if (!given.accepted) {
+                    throw PostponeConflict(given.postponed);
+                }
+                leave(key);
+            });
+            if (Entry* kept = findEntry(entries_, key)) {
+                settle(*kept);
+            }
+            done(std::move(answer));
+        });
+    sent.busy = true;
+}
+
+void Workspace::resume(const kernel::Uuid& id, Callback<ResumedRecord> done) {
+    const protocol::Postponed& asked = findPostponed(id);
+    const RecordKey key{asked.record, asked.recordId};
+    requireUnedited(key);
+    requireOnline();
+    // Как в open: подписка раньше чтения.
+    follow(key.record);
+    heard_.try_emplace(key, 0);
+    request<ResumeData>(
+        [this, id, key](Callback<ResumeData> answered) {
+            connection_->fetchPostponed(id, [this, key, answered = std::move(answered)](
+                                                Result<std::optional<protocol::Draft>> fetched) {
+                if (fetched.failure()) {
+                    answered(Result<ResumeData>(fetched.failure()));
+                    return;
+                }
+                ResumeData data{fetched.get()};
+                if (!data.draft || !data.draft->base) {
+                    answered(Result<ResumeData>(std::move(data)));
+                    return;
+                }
+                load(key, [answered, data = std::move(data)](Result<Snapshot> loaded) mutable {
+                    if (isUnanswered(loaded.failure())) {
+                        answered(Result<ResumeData>(loaded.failure()));
+                        return;
+                    }
+                    // Записи нет или её не прочитать: правки всё равно открываются, а причину
+                    // пользователь увидит, когда вызовет save.
+                    if (!loaded.failure()) {
+                        data.fresh = loaded.get();
+                    }
+                    answered(Result<ResumeData>(std::move(data)));
+                });
+            });
+        },
+        [this, id, key, done = std::move(done)](Result<ResumeData> result) {
+            Result<ResumedRecord> answer = attempt<ResumedRecord>([&] {
+                ResumeData data = result.get();
+                if (!data.draft) {
+                    std::erase_if(postponed_,
+                                  [&id](const protocol::Postponed& item) { return item.id == id; });
+                    throw WorkspaceError("Этой отложенной записи больше нет");
+                }
+                // Пока шёл ответ, запись могли открыть и начать править.
+                requireUnedited(key);
+                RestoredDraft restored = restoreDraft(schema_, std::move(*data.draft));
+                Entry* current = findEntry(entries_, key);
+                if (current == nullptr) {
+                    entries_.push_back({key, std::move(restored.record), std::move(restored.base)});
+                    current = &entries_.back();
+                    heard_.try_emplace(key, 0);
+                } else {
+                    current->record = std::move(restored.record);
+                    current->base = std::move(restored.base);
+                    current->outdated = false;
+                }
+                current->postponed = id;
+                if (data.fresh) {
+                    takeFresh(*current, data.fresh);
+                }
+                settle(*current);
+                scheduleDraft(*current);
+                shareOpened(*current);
+                return ResumedRecord{key, std::move(restored.lost)};
+            });
+            if (findEntry(entries_, key) == nullptr) {
+                heard_.erase(key);
+            }
+            done(std::move(answer));
+        });
+}
+
+void Workspace::dropPostponed(const kernel::Uuid& id) {
+    // Копия: id может быть ссылкой на саму запись списка.
+    const kernel::Uuid dropped = findPostponed(id).id;
+    std::erase_if(postponed_,
+                  [&dropped](const protocol::Postponed& item) { return item.id == dropped; });
+    dropped_.insert(dropped);
+    shareForms();
+}
+
+const protocol::Postponed& Workspace::findPostponed(const kernel::Uuid& id) const {
+    const auto found =
+        std::find_if(postponed_.begin(), postponed_.end(),
+                     [&id](const protocol::Postponed& item) { return item.id == id; });
+    if (found == postponed_.end()) {
+        throw WorkspaceError("Этой отложенной записи больше нет");
+    }
+    return *found;
+}
+
+void Workspace::takePostponed(const protocol::Postponed& item) {
+    std::erase_if(postponed_, [&item](const protocol::Postponed& known) {
+        return known.record == item.record && known.recordId == item.recordId;
+    });
+    // Порядок как у сервера.
+    const auto later = std::find_if(
+        postponed_.begin(), postponed_.end(), [&item](const protocol::Postponed& known) {
+            return std::tie(item.time, item.id) < std::tie(known.time, known.id);
+        });
+    postponed_.insert(later, item);
+}
+
+void Workspace::requireUnedited(const RecordKey& key) const {
+    const Entry* opened = findEntry(entries_, key);
+    if (opened != nullptr && (opened->busy || opened->isModified())) {
+        throw WorkspaceError("Эта запись открыта, и в ней есть несохранённые изменения");
+    }
 }
 
 const Workspace::Entry& Workspace::entry(const RecordKey& key) const {
@@ -715,6 +904,7 @@ void Workspace::sendForms(std::function<void()> answered) {
     for (const RecordKey& key : closed_) {
         changes.closed.push_back(formOf(key));
     }
+    changes.dropped.assign(dropped_.begin(), dropped_.end());
     for (Entry& opened : entries_) {
         const bool unknown = opened.form == Entry::Form::Local || opened.form == Entry::Form::Sent;
         if (unknown && !opened.record.isNew() && changes.opened.size() < protocol::kMaxOpenForms) {
@@ -723,24 +913,46 @@ void Workspace::sendForms(std::function<void()> answered) {
         }
     }
     sharing_ = true;
-    connection_->changeForms(changes, [this, closed = closed_, answered = std::move(answered)](
-                                          Result<std::vector<protocol::Form>> result) {
-        if (isUnanswered(result.failure())) {
-            return;
-        }
-        sharing_ = false;
-        // Отказ работе не мешает: несообщённое уйдёт со следующим запросом.
-        if (!result.failure()) {
-            for (const RecordKey& key : closed) {
-                closed_.erase(key);
+    connection_->changeForms(
+        changes, [this, closed = closed_, dropped = dropped_,
+                  answered = std::move(answered)](Result<protocol::WorkspaceState> result) {
+            if (isUnanswered(result.failure())) {
+                return;
             }
-            takeForms(result.get());
+            sharing_ = false;
+            // Отказ работе не мешает: несообщённое уйдёт со следующим запросом.
+            if (!result.failure()) {
+                for (const RecordKey& key : closed) {
+                    closed_.erase(key);
+                }
+                for (const kernel::Uuid& id : dropped) {
+                    dropped_.erase(id);
+                }
+                takeWorkspace(result.get());
+            }
+            if (std::exchange(shareAgain_, false)) {
+                shareForms();
+            }
+            answered();
+        });
+}
+
+void Workspace::takeWorkspace(protocol::WorkspaceState state) {
+    // Удалили здесь, пока шёл ответ.
+    std::erase_if(state.postponed,
+                  [this](const protocol::Postponed& item) { return dropped_.contains(item.id); });
+    if (postponed_ != state.postponed) {
+        postponed_ = std::move(state.postponed);
+        // До ответа на login список прочитает сам вызывающий.
+        if (!greeting_) {
+            announce([](const WorkspaceEvents& events) {
+                if (events.postponedChanged) {
+                    events.postponedChanged();
+                }
+            });
         }
-        if (std::exchange(shareAgain_, false)) {
-            shareForms();
-        }
-        answered();
-    });
+    }
+    takeForms(state.forms);
 }
 
 void Workspace::takeForms(const std::vector<protocol::Form>& forms) {
@@ -844,7 +1056,8 @@ void Workspace::recoverDrafts() {
     }
 }
 
-void Workspace::recoverDraft(const kernel::Uuid& file, const std::optional<Draft>& draft) {
+void Workspace::recoverDraft(const kernel::Uuid& file,
+                             const std::optional<protocol::Draft>& draft) {
     if (!draft) {
         recovered_.problems.push_back("Черновик повреждён: " + drafts_->reject(file).string());
         return;
@@ -875,6 +1088,7 @@ void Workspace::recoverDraft(const kernel::Uuid& file, const std::optional<Draft
     entries_.push_back({key, std::move(restored->record), std::move(restored->base)});
     Entry& opened = entries_.back();
     opened.draft = file;
+    opened.postponed = draft->postponed;
     if (opened.base) {
         // До выхода запись была открыта везде. Нет её в списке сервера - значит, с тех пор закрыли.
         opened.form = Entry::Form::Shared;
@@ -905,17 +1119,11 @@ void Workspace::writeDraft(Entry& entry) {
     if (!drafts_) {
         return;
     }
-    Draft draft;
-    // Пока выбор не закончен, правки пользователя - в нём.
-    draft.changes = entry.merge ? entry.merge->mine : entry.record.collectChanges();
+    protocol::Draft draft = entry.edits();
     draft.commit = entry.commit;
-    if (const Snapshot& base = entry.merge ? entry.merge->base : entry.base) {
-        draft.base = *base;
-    }
-    const bool empty =
-        !draft.changes.deleted && draft.changes.fields.empty() && draft.changes.tableParts.empty();
+    draft.postponed = entry.postponed;
     try {
-        if (!empty) {
+        if (hasEdits(draft.changes)) {
             const kernel::Uuid file = entry.draft.value_or(kernel::Uuid::generateV7());
             drafts_->write(file, draft);
             entry.draft = file;
@@ -984,6 +1192,8 @@ std::vector<Difference> Workspace::takeVersion(Entry& entry, const Snapshot& the
         entry.record = kernel::Record::fromSnapshot(descriptor, *theirs);
         entry.base = theirs;
         entry.merge.reset();
+        // Правки отброшены: отложенное остаётся в списке, пока его не сохранят или не удалят.
+        entry.postponed.reset();
         return {};
     }
     Merge merge;

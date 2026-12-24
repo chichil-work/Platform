@@ -24,6 +24,7 @@ enum ErrorCode {
   ERROR_CODE_VALIDATION_FAILED = 11;
   ERROR_CODE_MISSING_REFERENCE = 12;
   ERROR_CODE_ACCESS_DENIED = 13;
+  ERROR_CODE_LIMIT_REACHED = 14;
 }
 
 message Error {
@@ -103,6 +104,8 @@ message Commit {
   // 16 байт, создаёт клиент. После обрыва пакет повторяют с тем же id.
   bytes id = 1;
   repeated ChangeSet changes = 2;
+  // По 16 байт: отложенное (D-091), правки которого в этом пакете. Удаляется вместе с сохранением.
+  repeated bytes postponed = 3;
 }
 
 message SavedRecord {
@@ -194,17 +197,61 @@ message Form {
 message ChangeForms {
   repeated Form closed = 1;
   repeated Form opened = 2;
+  // По 16 байт: отложенное, которое больше не нужно (D-091).
+  repeated bytes dropped = 3;
+}
+
+// Отложенные правки одной записи, без самих правок.
+message Postponed {
+  // 16 байт, новый у каждого Postpone.
+  bytes id = 1;
+  string record = 2;
+  // 16 байт.
+  bytes record_id = 3;
+  // Микросекунд от 1970-01-01T00:00:00Z.
+  sint64 postponed_at = 4;
 }
 
 // Все открытые формы пользователя в этой базе, в порядке открытия. Формы, которые открыть нельзя, и
 // формы сверх предела сюда не попадают.
 message OpenForms {
   repeated Form forms = 1;
+  // Всё отложенное, что пользователь вправе читать, от давнего к новому.
+  repeated Postponed postponed = 2;
 }
 
-// Список открытых форм изменило другое соединение того же пользователя. Сообщение по почину
-// сервера, сам список клиент запрашивает через ChangeForms.
+// Открытые формы или отложенное изменило другое соединение того же пользователя. Сообщение по
+// почину сервера, сам список клиент запрашивает через ChangeForms.
 message WorkspaceChanged {}
+
+// Отложить правки записи (D-091), после входа. Сервер хранит их отдельно от записей, права на
+// изменение и правила модулей проверит обычный Commit. Ответ - PostponeResult.
+message Postpone {
+  // 16 байт, создаёт клиент. Повтор с тем же id безвреден.
+  bytes id = 1;
+  // Без commit_id и postponed_id.
+  Draft draft = 2;
+  // 16 байт: прежнее отложенное этой записи, вместо которого это. Пусто - его не было.
+  bytes replaces = 3;
+}
+
+message PostponeResult {
+  oneof result {
+    Postponed accepted = 1;
+    // У записи уже есть другое отложенное, и оно не то, что в replaces. Ничего не изменилось.
+    Postponed existing = 2;
+  }
+}
+
+message FetchPostponed {
+  // 16 байт.
+  bytes id = 1;
+}
+
+// Нет draft - нет и такого отложенного. Чужое от него не отличить.
+message PostponedDraft {
+  Draft draft = 1;
+}
 
 message Envelope {
   // Номер запроса, его выбирает клиент. Ответ несёт номер своего запроса, сообщение по почину
@@ -231,5 +278,9 @@ message Envelope {
     ChangeForms change_forms = 19;
     OpenForms open_forms = 20;
     WorkspaceChanged workspace_changed = 21;
+    Postpone postpone = 22;
+    PostponeResult postpone_result = 23;
+    FetchPostponed fetch_postponed = 24;
+    PostponedDraft postponed_draft = 25;
   }
 }

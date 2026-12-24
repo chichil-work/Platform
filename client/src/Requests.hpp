@@ -8,6 +8,7 @@
 #include <platform/protocol/envelope.pb.h>
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -35,7 +36,8 @@ protocol::v1::Envelope fetchRequest(const std::vector<protocol::FetchItem>& item
 std::vector<protocol::FetchResult> readFetched(const protocol::v1::Envelope& reply,
                                                const std::vector<protocol::FetchItem>& items);
 
-protocol::v1::Envelope commitRequest(const kernel::Commit& commit);
+protocol::v1::Envelope commitRequest(const kernel::Commit& commit,
+                                     const std::vector<kernel::Uuid>& postponed);
 // size - число записей пакета. Пакет не сохранён - CommitConflict или CommitInvalid.
 std::vector<protocol::SavedRecord> readCommitted(const protocol::v1::Envelope& reply,
                                                  std::size_t size);
@@ -44,7 +46,14 @@ protocol::v1::Envelope subscribeRequest(const std::vector<std::string>& records)
 void readSubscribed(const protocol::v1::Envelope& reply);
 
 protocol::v1::Envelope changeFormsRequest(const protocol::FormChanges& changes);
-std::vector<protocol::Form> readOpenForms(const protocol::v1::Envelope& reply);
+protocol::WorkspaceState readWorkspace(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope postponeRequest(const kernel::Uuid& id, const protocol::Draft& draft,
+                                       const std::optional<kernel::Uuid>& replaces);
+protocol::PostponeResult readPostponeResult(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope fetchPostponedRequest(const kernel::Uuid& id);
+std::optional<protocol::Draft> readPostponedDraft(const protocol::v1::Envelope& reply);
 
 protocol::v1::Envelope pingRequest();
 void readPong(const protocol::v1::Envelope& reply);

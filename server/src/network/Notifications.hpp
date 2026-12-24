@@ -31,8 +31,8 @@ void publishChanges(SessionContext& server, const boost::asio::any_io_executor& 
                     std::vector<protocol::ChangedRecord> written,
                     const std::vector<protocol::SavedRecord>& saved);
 
-// Сообщает остальным соединениям того же пользователя в этой базе, что author изменил список
-// открытых форм. author уже вошёл.
+// Сообщает остальным соединениям того же пользователя в этой базе, что author изменил открытые
+// формы или отложенное. author уже вошёл.
 void publishWorkspaceChange(const SessionContext& server, const ServedInfobase& infobase,
                             const Session& author);
 

@@ -3,6 +3,7 @@
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/storage/Accounts.hpp>
 #include <platform/storage/OpenForms.hpp>
+#include <platform/storage/Postponed.hpp>
 #include <platform/storage/Reorganization.hpp>
 #include <platform/storage/StorageError.hpp>
 
@@ -919,8 +920,8 @@ std::vector<TableDefinition> reorganizationTables() {
     ColumnDefinition userId = required("user_id", {ColumnKind::Uuid});
     userId.primaryKey = true;
     constexpr std::size_t kFormKindLength = 20;
-    ColumnDefinition formId = required("id", {ColumnKind::Uuid});
-    formId.primaryKey = true;
+    ColumnDefinition rowId = required("id", {ColumnKind::Uuid});
+    rowId.primaryKey = true;
     return {
         {kModuleTable,
          {module, required("version", {ColumnKind::Integer}), required("updated_at", moment)}},
@@ -940,11 +941,16 @@ std::vector<TableDefinition> reorganizationTables() {
          {userId, required("key", {ColumnKind::String, 0, 0, kDraftKeyLength}),
           required("created_at", moment)}},
         {kOpenFormTable,
-         {formId,
+         {rowId,
           required("user_id", {ColumnKind::Uuid}),
           required("kind", {ColumnKind::String, 0, 0, kFormKindLength}),
           required("record", identifier),
           {"record_id", {ColumnKind::Uuid}}}},
+        // Содержимое - сообщение Draft в base64, см. server/src/Postponed.cpp.
+        {kPostponedTable,
+         {rowId, required("user_id", {ColumnKind::Uuid}), required("record", identifier),
+          required("record_id", {ColumnKind::Uuid}), required("postponed_at", moment),
+          required("content", {ColumnKind::Text})}},
     };
 }
 

@@ -100,10 +100,11 @@ struct ReorganizationReport {
 };
 
 // Служебные таблицы реорганизации: версии модулей, прежние имена и удалённое (D-050), а также
-// пароли (kPasswordTable, D-065), ключи черновиков (kDraftKeyTable, D-092) и открытые формы
-// (kOpenFormTable, D-095). Их устройство только растёт: база, которую открыла новая сборка, должна
-// открываться и старой. Таблица или колонка, которой не хватает в уже реорганизованной базе, -
-// действие реорганизации: run такую базу не откроет (D-072).
+// пароли (kPasswordTable, D-065), ключи черновиков (kDraftKeyTable, D-092), открытые формы
+// (kOpenFormTable, D-095) и отложенные правки (kPostponedTable, D-091). Их устройство только
+// растёт: база, которую открыла новая сборка, должна открываться и старой. Таблица или колонка,
+// которой не хватает в уже реорганизованной базе, - действие реорганизации: run такую базу не
+// откроет (D-072).
 inline constexpr const char* kModuleTable = "platform__module";
 inline constexpr const char* kRenameTable = "platform__rename";
 inline constexpr const char* kDeletedTable = "platform__deleted";

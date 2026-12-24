@@ -156,8 +156,10 @@ TEST_F(ReorganizationTest, RenamesByHintsBothWays) {
                     "JOIN platform_change_value ON change_id = id"),
               "trade_item.cost");
     // Индексы, ключи и первичный ключ переименованы вместе с таблицей: старые имена свободны.
+    // Кроме NOT NULL: с PostgreSQL 18 у него тоже есть имя, но занятое оно никому не мешает.
     EXPECT_EQ(value("SELECT (SELECT count(*) FROM pg_class WHERE relname LIKE '%trade_goods%') + "
-                    "(SELECT count(*) FROM pg_constraint WHERE conname LIKE '%trade_goods%')"),
+                    "(SELECT count(*) FROM pg_constraint WHERE conname LIKE '%trade_goods%' "
+                    "AND contype <> 'n')"),
               "0");
 
     const ReorganizationReport restored = reorganizeTo(goods(false));

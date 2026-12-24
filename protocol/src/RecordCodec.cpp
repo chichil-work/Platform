@@ -312,6 +312,50 @@ Form fromMessage(const v1::Form& message) {
     return {FormKind::List, message.record()};
 }
 
+void toMessage(const Draft& draft, v1::Draft& message) {
+    if (draft.base) {
+        toMessage(*draft.base, *message.mutable_base());
+    }
+    toMessage(draft.changes, *message.mutable_changes());
+    if (draft.commit) {
+        message.set_commit_id(uuidToBytes(*draft.commit));
+    }
+    if (draft.postponed) {
+        message.set_postponed_id(uuidToBytes(*draft.postponed));
+    }
+}
+
+Draft fromMessage(const v1::Draft& message) {
+    Draft draft;
+    if (message.has_base()) {
+        draft.base = fromMessage(message.base());
+    }
+    draft.changes = fromMessage(message.changes());
+    if (!message.commit_id().empty()) {
+        draft.commit = readUuid(message.commit_id());
+    }
+    if (!message.postponed_id().empty()) {
+        draft.postponed = readUuid(message.postponed_id());
+    }
+    return draft;
+}
+
+void toMessage(const Postponed& postponed, v1::Postponed& message) {
+    message.set_id(uuidToBytes(postponed.id));
+    message.set_record(postponed.record);
+    message.set_record_id(uuidToBytes(postponed.recordId));
+    message.set_postponed_at(toMicroseconds(postponed.time));
+}
+
+Postponed fromMessage(const v1::Postponed& message) {
+    try {
+        return {readUuid(message.id()), message.record(), readUuid(message.record_id()),
+                readDateTime(message.postponed_at())};
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
 std::string encode(const kernel::ChangeSet& changes) {
     v1::ChangeSet message;
     toMessage(changes, message);

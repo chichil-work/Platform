@@ -58,6 +58,10 @@ private:
     void listOpened();
     void use(const std::string& number);
     void close(const Arguments& arguments);
+    void postpone(const Arguments& arguments);
+    void listPostponed();
+    void resume(const std::string& number);
+    void drop(const Arguments& arguments);
     void show();
     void set(const Arguments& arguments);
     void add(const Arguments& arguments);
@@ -71,12 +75,18 @@ private:
     void print(const std::vector<protocol::ChangedRecord>& changes);
     void print(const std::vector<Difference>& differences);
     void printConflict(const RecordKey& key);
+    // Текущую запись закрыли: выбирает другую.
+    void leaveCurrent();
     // Чего ждёт текущая запись после resolve и choose.
     void printNextStep();
     // Всё, что показывает opened: открытое здесь, за ним - ещё не загруженное.
     std::vector<RecordKey> listed() const;
     // Ключ и состояние записи одной строкой.
     std::string title(const RecordKey& key) const;
+    // Отложенное этой записи. nullptr - его нет.
+    const protocol::Postponed* postponedOf(const RecordKey& key) const;
+    // Отложенное по номеру из последнего показанного списка.
+    const kernel::Uuid& numbered(const std::string& number) const;
     // Текущая запись. Если её нет - ошибка команды.
     const RecordKey& current() const;
     // То же для команд, после которых несохранённое пропадает: они требуют слова yes.
@@ -95,6 +105,9 @@ private:
     std::optional<std::string> refused_;
     Workspace workspace_;
     std::optional<RecordKey> current_;
+    // Что показала последняя команда postponed. Список мог с тех пор измениться, а номер всё равно
+    // попадёт в ту запись, которую видел пользователь.
+    std::vector<kernel::Uuid> numbered_;
 };
 
 // platform_client connect: выполняет строки input, пока не встретит quit или конец ввода.

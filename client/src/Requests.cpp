@@ -6,7 +6,6 @@
 #include <platform/protocol/UuidBytes.hpp>
 
 #include <chrono>
-#include <optional>
 #include <utility>
 
 namespace platform::client {
@@ -150,12 +149,16 @@ std::vector<protocol::FetchResult> readFetched(const v1::Envelope& reply,
     return results;
 }
 
-v1::Envelope commitRequest(const kernel::Commit& commit) {
+v1::Envelope commitRequest(const kernel::Commit& commit,
+                           const std::vector<kernel::Uuid>& postponed) {
     v1::Envelope message;
     v1::Commit& request = *message.mutable_commit();
     request.set_id(protocol::uuidToBytes(commit.id));
     for (const kernel::ChangeSet& changes : commit.changes) {
         protocol::toMessage(changes, *request.add_changes());
+    }
+    for (const kernel::Uuid& id : postponed) {
+        request.add_postponed(protocol::uuidToBytes(id));
     }
     return message;
 }
@@ -204,16 +207,55 @@ v1::Envelope changeFormsRequest(const protocol::FormChanges& changes) {
     for (const protocol::Form& form : changes.opened) {
         protocol::toMessage(form, *request.add_opened());
     }
+    for (const kernel::Uuid& id : changes.dropped) {
+        request.add_dropped(protocol::uuidToBytes(id));
+    }
     return message;
 }
 
-std::vector<protocol::Form> readOpenForms(const v1::Envelope& reply) {
+protocol::WorkspaceState readWorkspace(const v1::Envelope& reply) {
     require(reply.has_open_forms());
-    std::vector<protocol::Form> forms;
+    protocol::WorkspaceState state;
     for (const v1::Form& form : reply.open_forms().forms()) {
-        forms.push_back(protocol::fromMessage(form));
+        state.forms.push_back(protocol::fromMessage(form));
     }
-    return forms;
+    for (const v1::Postponed& item : reply.open_forms().postponed()) {
+        state.postponed.push_back(protocol::fromMessage(item));
+    }
+    return state;
+}
+
+v1::Envelope postponeRequest(const kernel::Uuid& id, const protocol::Draft& draft,
+                             const std::optional<kernel::Uuid>& replaces) {
+    v1::Envelope message;
+    v1::Postpone& request = *message.mutable_postpone();
+    request.set_id(protocol::uuidToBytes(id));
+    protocol::toMessage(draft, *request.mutable_draft());
+    if (replaces) {
+        request.set_replaces(protocol::uuidToBytes(*replaces));
+    }
+    return message;
+}
+
+protocol::PostponeResult readPostponeResult(const v1::Envelope& reply) {
+    const v1::PostponeResult& result = reply.postpone_result();
+    require(result.has_accepted() || result.has_existing());
+    return {result.has_accepted(),
+            protocol::fromMessage(result.has_accepted() ? result.accepted() : result.existing())};
+}
+
+v1::Envelope fetchPostponedRequest(const kernel::Uuid& id) {
+    v1::Envelope message;
+    message.mutable_fetch_postponed()->set_id(protocol::uuidToBytes(id));
+    return message;
+}
+
+std::optional<protocol::Draft> readPostponedDraft(const v1::Envelope& reply) {
+    require(reply.has_postponed_draft());
+    if (!reply.postponed_draft().has_draft()) {
+        return std::nullopt;
+    }
+    return protocol::fromMessage(reply.postponed_draft().draft());
 }
 
 v1::Envelope pingRequest() {

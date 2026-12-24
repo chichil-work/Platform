@@ -12,7 +12,8 @@ namespace platform::server {
 
 // Что нужно командам сверх списка баз.
 struct RunEnvironment {
-    Settings settings = {};
+    // Не "= {}": на нём GCC 15 выдаёт ложное -Wmaybe-uninitialized.
+    Settings settings = Settings();
     // Возвращает управление, когда сервер пора остановить. main ждёт SIGINT или SIGTERM, тесты
     // проверяют работающий сервер и возвращаются сразу.
     std::function<void()> waitForStop = {};

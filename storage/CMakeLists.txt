@@ -8,6 +8,7 @@ add_library(platform_storage STATIC
     include/platform/storage/DatabaseServer.hpp
     include/platform/storage/ModuleEntry.hpp
     include/platform/storage/OpenForms.hpp
+    include/platform/storage/Postponed.hpp
     include/platform/storage/RecordStorage.hpp
     include/platform/storage/Reorganization.hpp
     include/platform/storage/ServerModule.hpp
@@ -26,6 +27,7 @@ add_library(platform_storage STATIC
     src/Hash.hpp
     src/Overloaded.hpp
     src/OpenForms.cpp
+    src/Postponed.cpp
     src/RecordStorage.cpp
     src/Reorganization.cpp
     src/TableDefinition.cpp

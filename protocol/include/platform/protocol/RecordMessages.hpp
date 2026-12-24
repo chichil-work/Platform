@@ -22,4 +22,12 @@ void toMessage(const Form& form, v1::Form& message);
 // ProtocolError, если вид неизвестен или id не соответствует виду.
 Form fromMessage(const v1::Form& message);
 
+void toMessage(const Draft& draft, v1::Draft& message);
+// ProtocolError на любые неверные данные.
+Draft fromMessage(const v1::Draft& message);
+
+void toMessage(const Postponed& postponed, v1::Postponed& message);
+// ProtocolError на любые неверные данные.
+Postponed fromMessage(const v1::Postponed& message);
+
 } // namespace platform::protocol

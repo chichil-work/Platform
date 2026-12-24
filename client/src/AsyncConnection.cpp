@@ -392,8 +392,9 @@ void AsyncConnection::fetch(std::vector<protocol::FetchItem> items,
 }
 
 void AsyncConnection::commit(const kernel::Commit& commit,
-                             Callback<std::vector<protocol::SavedRecord>> done) {
-    state_->send(commitRequest(commit),
+                             Callback<std::vector<protocol::SavedRecord>> done,
+                             const std::vector<kernel::Uuid>& postponed) {
+    state_->send(commitRequest(commit, postponed),
                  state_->finishWith<std::vector<protocol::SavedRecord>>(
                      [size = commit.changes.size()](const v1::Envelope& reply) {
                          return readCommitted(reply, size);
@@ -407,9 +408,22 @@ void AsyncConnection::subscribe(const std::vector<std::string>& records, Callbac
 }
 
 void AsyncConnection::changeForms(const protocol::FormChanges& changes,
-                                  Callback<std::vector<protocol::Form>> done) {
+                                  Callback<protocol::WorkspaceState> done) {
     state_->send(changeFormsRequest(changes),
-                 state_->finishWith<std::vector<protocol::Form>>(&readOpenForms, std::move(done)));
+                 state_->finishWith<protocol::WorkspaceState>(&readWorkspace, std::move(done)));
+}
+
+void AsyncConnection::postpone(const kernel::Uuid& id, const protocol::Draft& draft,
+                               const std::optional<kernel::Uuid>& replaces,
+                               Callback<protocol::PostponeResult> done) {
+    state_->send(postponeRequest(id, draft, replaces), state_->finishWith<protocol::PostponeResult>(
+                                                           &readPostponeResult, std::move(done)));
+}
+
+void AsyncConnection::fetchPostponed(const kernel::Uuid& id,
+                                     Callback<std::optional<protocol::Draft>> done) {
+    state_->send(fetchPostponedRequest(id), state_->finishWith<std::optional<protocol::Draft>>(
+                                                &readPostponedDraft, std::move(done)));
 }
 
 Traffic AsyncConnection::traffic() const noexcept {

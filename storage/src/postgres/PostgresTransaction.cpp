@@ -151,7 +151,7 @@ std::vector<Transaction::Row> PostgresTransaction::query(const std::string& sql,
                 values.append();
             }
         }
-        return toRows(work_.exec_params(sql, values));
+        return toRows(execWithParameters(work_, sql, values));
     });
 }
 

@@ -8,10 +8,10 @@
 
 - Linux: и для сервера, и для клиента. Клиент под Windows запланирован этапом 5
 - CMake ≥ 3.22
-- C++20: GCC 13 (так собирает CI на Ubuntu 24.04); другие компиляторы не проверяются
+- C++20: GCC 13 (Ubuntu 24.04) или GCC 15 (Ubuntu 26.04), CI собирает на обеих; другие компиляторы не проверяются
 - Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)
 - Boost ≥ 1.81 (Asio) и OpenSSL 3: пакеты `libboost-dev libssl-dev` (Debian/Ubuntu)
-- PostgreSQL 16: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)
+- PostgreSQL 16 или 18: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)
 - Для тестов без доступа в интернет: пакеты `libgtest-dev libgmock-dev` (Debian/Ubuntu)
 
 ## Сборка

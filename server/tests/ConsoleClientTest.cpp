@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -47,15 +48,18 @@ bool contains(const std::string& text, const std::string& part) {
     return text.find(part) != std::string::npos;
 }
 
-// id новой записи - последнее слово ответа на new.
+// id новой записи. До и после ответа на new могут стоять уведомления с других терминалов.
 std::string createIn(Dialog& dialog, const std::string& record) {
-    std::istringstream words(dialog.run("new " + record));
-    std::string word;
-    std::string last;
-    while (words >> word) {
-        last = word;
+    const std::string answer = dialog.run("new " + record);
+    const std::string prefix = "Новая запись " + record + ' ';
+    const std::size_t start = answer.find(prefix);
+    if (start == std::string::npos) {
+        ADD_FAILURE() << answer;
+        return {};
     }
-    return last;
+    std::string id;
+    std::istringstream(answer.substr(start + prefix.size())) >> id;
+    return id;
 }
 
 } // namespace
@@ -120,10 +124,22 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     second.run("watch 1 trade_product");
     first.run("set title \"Болт М16\"");
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 4"));
+    // Обязательные поля не заполнены: отложить можно, сохранить - нет.
+    const std::string unfinishedProduct = createIn(first, "trade_product");
+    first.run("set unit " + unit);
+    EXPECT_TRUE(contains(first.run("postpone"), "Отложено"));
     const std::string heard = second.run("watch 3 trade_product");
     EXPECT_TRUE(contains(heard, "Изменена trade_product " + product + ": версия 4")) << heard;
     // Единицу закрыл первый.
     EXPECT_FALSE(contains(second.run("opened"), unit));
+    // Отложенное на одном терминале сохраняют на другом (D-091).
+    EXPECT_TRUE(contains(second.run("resume 1"), "Сначала postponed"));
+    EXPECT_TRUE(contains(second.run("postponed"), "1. trade_product " + unfinishedProduct));
+    EXPECT_TRUE(contains(second.run("drop 1"), "drop 1 yes"));
+    EXPECT_TRUE(contains(second.run("resume 1"), "новая, ещё не сохранена"));
+    second.run("set title Шуруп");
+    EXPECT_TRUE(contains(second.run("save"), "Сохранено, версия 1"));
+    EXPECT_TRUE(contains(second.run("postponed"), "Отложенного нет"));
 
     Dialog user({server.address(), name_, "user"}, "пароль");
     EXPECT_TRUE(contains(user.run(openProduct), "записи нет"));

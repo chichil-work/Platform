@@ -15,6 +15,31 @@ namespace v1 = protocol::v1;
 
 using protocol::ErrorCode;
 
+namespace {
+
+kernel::Uuid readId(const std::string& bytes) {
+    const std::optional<kernel::Uuid> id = protocol::uuidFromBytes(bytes);
+    if (!id || id->isNil()) {
+        throw InvalidRequest("Неверный id");
+    }
+    return *id;
+}
+
+template <typename Ids>
+std::vector<kernel::Uuid> readPostponedIds(const Ids& ids, std::size_t limit) {
+    if (static_cast<std::size_t>(ids.size()) > limit) {
+        throw InvalidRequest("В одном запросе не больше " + std::to_string(limit) +
+                             " отложенных записей");
+    }
+    std::vector<kernel::Uuid> read;
+    for (const std::string& id : ids) {
+        read.push_back(readId(id));
+    }
+    return read;
+}
+
+} // namespace
+
 void setError(v1::Envelope& reply, ErrorCode code, const std::string& message) {
     v1::Error& error = *reply.mutable_error();
     error.set_code(static_cast<v1::ErrorCode>(code));
@@ -67,6 +92,10 @@ kernel::Commit readCommit(const v1::Commit& request, const kernel::Schema& schem
     return commit;
 }
 
+std::vector<kernel::Uuid> readPostponedOf(const v1::Commit& request) {
+    return readPostponedIds(request.postponed(), protocol::kMaxCommitChanges);
+}
+
 std::set<std::string> readSubscribe(const v1::Subscribe& request, const kernel::Schema& schema) {
     std::set<std::string> records;
     for (const std::string& record : request.records()) {
@@ -95,10 +124,42 @@ protocol::FormChanges readChangeForms(const v1::ChangeForms& request,
         return forms;
     };
     try {
-        return {read(request.closed()), read(request.opened())};
+        return {read(request.closed()), read(request.opened()),
+                readPostponedIds(request.dropped(), protocol::kMaxFormChanges)};
     } catch (const protocol::ProtocolError& error) {
         throw InvalidRequest(error.what());
     }
+}
+
+PostponeRequest readPostpone(const v1::Postpone& request, const kernel::Schema& schema) {
+    PostponeRequest read{readId(request.id())};
+    if (!request.replaces().empty()) {
+        read.replaces = readId(request.replaces());
+    }
+    try {
+        read.draft = protocol::fromMessage(request.draft());
+    } catch (const protocol::ProtocolError& error) {
+        throw InvalidRequest(error.what());
+    }
+    const kernel::ChangeSet& changes = read.draft.changes;
+    if (!schema.find(changes.record)) {
+        throw InvalidRequest("Неизвестный Record «" + changes.record + "»");
+    }
+    const std::optional<kernel::RecordSnapshot>& base = read.draft.base;
+    const bool matches = base ? base->record == changes.record && base->id == changes.id &&
+                                    base->version == changes.baseVersion
+                              : changes.baseVersion == 0;
+    if (!matches) {
+        throw InvalidRequest("Правки сделаны не от этого снимка записи");
+    }
+    // Это дело клиента, на сервере им нечего делать.
+    read.draft.commit.reset();
+    read.draft.postponed.reset();
+    return read;
+}
+
+kernel::Uuid readFetchPostponed(const v1::FetchPostponed& request) {
+    return readId(request.id());
 }
 
 v1::Envelope takeNotify(ChangeQueue& queue) {
@@ -152,10 +213,26 @@ void setCommitted(v1::Envelope& reply, const std::vector<protocol::SavedRecord>&
     }
 }
 
-void setOpenForms(v1::Envelope& reply, const std::vector<protocol::Form>& forms) {
+void setWorkspace(v1::Envelope& reply, const protocol::WorkspaceState& state) {
     v1::OpenForms& message = *reply.mutable_open_forms();
-    for (const protocol::Form& form : forms) {
+    for (const protocol::Form& form : state.forms) {
         protocol::toMessage(form, *message.add_forms());
+    }
+    for (const protocol::Postponed& item : state.postponed) {
+        protocol::toMessage(item, *message.add_postponed());
+    }
+}
+
+void setPostponeResult(v1::Envelope& reply, const protocol::PostponeResult& result) {
+    v1::PostponeResult& message = *reply.mutable_postpone_result();
+    protocol::toMessage(result.postponed, result.accepted ? *message.mutable_accepted()
+                                                          : *message.mutable_existing());
+}
+
+void setPostponedDraft(v1::Envelope& reply, const std::optional<protocol::Draft>& draft) {
+    v1::PostponedDraft& message = *reply.mutable_postponed_draft();
+    if (draft) {
+        protocol::toMessage(*draft, *message.mutable_draft());
     }
 }
 

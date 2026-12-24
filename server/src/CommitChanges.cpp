@@ -1,6 +1,7 @@
 #include "CommitChanges.hpp"
 
 #include <platform/storage/AccessRights.hpp>
+#include <platform/storage/Postponed.hpp>
 #include <platform/storage/RecordStorage.hpp>
 
 #include <algorithm>
@@ -63,7 +64,8 @@ replay(storage::RecordStorage& storage, const kernel::Commit& commit, const kern
 
 std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const kernel::Schema& schema,
                                                  const kernel::Uuid& user,
-                                                 const kernel::Commit& commit) {
+                                                 const kernel::Commit& commit,
+                                                 const std::vector<kernel::Uuid>& postponed) {
     const ConnectionPool::Lease connection = pool.acquire();
     const std::unique_ptr<storage::Transaction> transaction = connection->begin();
     checkRights(storage::loadAccessRights(*transaction, connection->dialect(), user), commit);
@@ -76,6 +78,9 @@ std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const ker
     }
 
     const std::vector<kernel::Record> records = storage.save(commit, user);
+    for (const kernel::Uuid& id : postponed) {
+        storage::removePostponed(*transaction, connection->dialect(), user, id);
+    }
     transaction->commit();
     std::vector<protocol::SavedRecord> saved;
     saved.reserve(records.size());

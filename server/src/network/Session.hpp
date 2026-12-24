@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ConnectionPool.hpp"
 #include "InfobaseRegistry.hpp"
 #include "Login.hpp"
 #include "NetworkServer.hpp"
@@ -24,6 +25,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace platform::server {
@@ -78,7 +80,8 @@ public:
     // Очередь переполнена - закрывает соединение.
     void notify(const std::vector<protocol::ChangedRecord>& changes,
                 const storage::AccessRights& rights);
-    // Ставит в очередь сообщение, что список открытых форм изменило другое соединение (D-095).
+    // Ставит в очередь сообщение, что открытые формы или отложенное изменило другое соединение
+    // (D-095).
     void notifyWorkspaceChanged();
 
 private:
@@ -105,6 +108,16 @@ private:
     void subscribe(const protocol::v1::Subscribe& request, protocol::v1::Envelope& reply);
     boost::asio::awaitable<void> changeForms(const protocol::v1::ChangeForms& request,
                                              protocol::v1::Envelope& reply);
+    boost::asio::awaitable<void> postpone(const protocol::v1::Postpone& request,
+                                          protocol::v1::Envelope& reply);
+    boost::asio::awaitable<void> fetchPostponed(const protocol::v1::FetchPostponed& request,
+                                                protocol::v1::Envelope& reply);
+    // Выполняет action(ConnectionPool&) в потоках базы. nullopt - не удалось: отказ уже в reply, а
+    // неожиданная ошибка - в журнале после слов failed. action захватывает только то, что живёт
+    // дольше потоков, остальное - по значению.
+    template <typename Action>
+    boost::asio::awaitable<std::optional<std::invoke_result_t<const Action&, ConnectionPool&>>>
+    perform(Action action, const char* failed, protocol::v1::Envelope& reply);
     bool lost() const noexcept;
     // Ответ на запрос к потерянной базе. Заодно закрывает остальные её соединения.
     void replyLost(protocol::v1::Envelope& reply);
@@ -123,7 +136,7 @@ private:
     // Record, об изменении которых сообщать.
     std::set<std::string> subscriptions_;
     ChangeQueue changes_;
-    // Сказать клиенту, что список открытых форм изменился. Сколько раз - неважно.
+    // Сказать клиенту, что открытые формы или отложенное изменились. Сколько раз - неважно.
     bool workspaceChanged_ = false;
     // Ответ, который писатель ещё не отправил.
     const protocol::v1::Envelope* reply_ = nullptr;

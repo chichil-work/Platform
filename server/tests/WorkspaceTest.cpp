@@ -5,7 +5,9 @@
 #include <platform/client/ServerConnection.hpp>
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
+#include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/Decimal.hpp>
+#include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
@@ -16,12 +18,14 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -33,10 +37,12 @@ using platform::client::CommitConflict;
 using platform::client::ConflictAction;
 using platform::client::Difference;
 using platform::client::FormUpdate;
+using platform::client::PostponeConflict;
 using platform::client::RecordKey;
 using platform::client::RecordMissing;
 using platform::client::RecordUpdate;
 using platform::client::Result;
+using platform::client::ResumedRecord;
 using platform::client::ServerAddress;
 using platform::client::ServerConnection;
 using platform::client::ServerError;
@@ -141,6 +147,26 @@ public:
     std::vector<Difference> resolve(const RecordKey& key, ConflictAction action) {
         return waitReply<std::vector<Difference>>(
             queue, [&](const auto& done) { workspace.resolve(key, action, done); });
+    }
+    void postpone(const RecordKey& key, const std::optional<Uuid>& replaces = {}) {
+        waitReply<void>(queue, [&](const auto& done) { workspace.postpone(key, replaces, done); });
+        waitShared();
+    }
+    // Открывает единственную отложенную запись.
+    RecordKey resume() {
+        const Uuid id = workspace.postponed().at(0).id;
+        const ResumedRecord resumed =
+            waitReply<ResumedRecord>(queue, [&](const auto& done) { workspace.resume(id, done); });
+        waitShared();
+        EXPECT_TRUE(resumed.lost.empty());
+        return resumed.key;
+    }
+    void drop(const Uuid& id) {
+        workspace.dropPostponed(id);
+        waitShared();
+    }
+    bool waitPostponed(std::size_t count) {
+        return waitUntil([&] { return workspace.postponed().size() == count; });
     }
     // Байты, которые пришли, пока запись открывали.
     std::uint64_t receivedByOpen(const RecordKey& key) {
@@ -591,13 +617,13 @@ TEST_F(InfobaseTest, DevicesShareWorkspace) {
         const Form list{FormKind::List, "trade_product"};
         const auto admin = connect("admin");
         // Повтор второй формы не создаёт.
-        EXPECT_EQ(admin->changeForms({{}, {list, card}}), (std::vector<Form>{card, list}));
+        EXPECT_EQ(admin->changeForms({{}, {list, card}}).forms, (std::vector<Form>{card, list}));
         const Desk third(server->address(), name_, schema);
         EXPECT_EQ(third.workspace.elsewhere(), Keys{washer});
-        EXPECT_EQ(admin->changeForms({{list}, {}}), std::vector<Form>{card});
+        EXPECT_EQ(admin->changeForms({{list}, {}}).forms, std::vector<Form>{card});
         EXPECT_THROW(admin->changeForms({{}, {{FormKind::List, "nothing"}}}), ServerError);
         // У пользователя нет права читать товары.
-        EXPECT_TRUE(connect("user")->changeForms({{}, {card, list}}).empty());
+        EXPECT_TRUE(connect("user")->changeForms({{}, {card, list}}).forms.empty());
 
         execute(name_, "INSERT INTO trade_product (id, version, deleted, created_by, created_at, "
                        "updated_by, updated_at) SELECT ('00000000-0000-7000-8000-' || "
@@ -610,9 +636,162 @@ TEST_F(InfobaseTest, DevicesShareWorkspace) {
                 {FormKind::Record, "trade_product",
                  Uuid::parse("00000000-0000-7000-8000-000000000" + std::to_string(n))});
         }
-        EXPECT_EQ(admin->changeForms(many).size(), platform::protocol::kMaxOpenForms);
+        EXPECT_EQ(admin->changeForms(many).forms.size(), platform::protocol::kMaxOpenForms);
         // Записей больше нет - нет и форм.
         execute(name_, "DELETE FROM trade_product WHERE title IS NULL");
-        EXPECT_EQ(admin->changeForms({}), std::vector<Form>{card});
+        EXPECT_EQ(admin->changeForms({}).forms, std::vector<Form>{card});
+    }
+}
+
+// Отложенное продолжают на любом устройстве, а видит его только автор (D-091, D-095).
+TEST_F(InfobaseTest, PostponedRecordContinuesElsewhere) {
+    const Schema schema = firstVersion();
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    databases.setPassword(name_, "user", "секрет");
+    const RunningServer server(manager(schema));
+    TestProxy proxy(server.port());
+    const TestFolder folder;
+    using Keys = std::vector<RecordKey>;
+    const auto count = [&] { return query(name_, "SELECT count(*) FROM platform__postponed"); };
+
+    Desk first(proxy.address(server.address()), name_, schema);
+    const auto start = [&] {
+        return std::make_unique<Desk>(server.address(), name_, schema, folder.path());
+    };
+    std::unique_ptr<Desk> second = start();
+    const RecordKey bolt = first.workspace.create("trade_product");
+    first.set(bolt, "title", text("Болт"));
+    ASSERT_EQ(first.save(bolt), 1);
+    {
+        SCOPED_TRACE("начали на одном устройстве, сохранили на другом");
+        EXPECT_THROW(first.postpone(bolt), WorkspaceError);
+        first.set(bolt, "price", price(2));
+        first.postpone(bolt);
+        EXPECT_TRUE(first.workspace.opened().empty());
+        EXPECT_TRUE(second->waitPostponed(1));
+        EXPECT_EQ(second->workspace.postponed(), first.workspace.postponed());
+        EXPECT_EQ(query(name_, "SELECT version FROM trade_product"), "1");
+
+        EXPECT_EQ(second->resume(), bolt);
+        EXPECT_EQ(second->workspace.record(bolt).get("price"), price(2));
+        EXPECT_FALSE(second->workspace.isOutdated(bolt));
+        EXPECT_EQ(second->save(bolt), 2);
+        EXPECT_TRUE(second->workspace.postponed().empty());
+        EXPECT_TRUE(first.waitPostponed(0));
+        EXPECT_EQ(count(), "0");
+    }
+    {
+        SCOPED_TRACE("одну запись отложили два устройства, а потом её изменили");
+        second->set(bolt, "price", price(3));
+        second->postpone(bolt);
+        first.open(bolt);
+        first.set(bolt, "price", price(4));
+        EXPECT_THROW(first.postpone(bolt), PostponeConflict);
+        EXPECT_EQ(first.workspace.record(bolt).get("price"), price(4));
+        first.postpone(bolt, first.workspace.postponed().at(0).id);
+        EXPECT_EQ(count(), "1");
+
+        second->open(bolt);
+        second->set(bolt, "title", text("Болт М8"));
+        EXPECT_EQ(second->save(bolt), 3);
+        EXPECT_EQ(count(), "1");
+        EXPECT_EQ(first.resume(), bolt);
+        EXPECT_TRUE(first.workspace.isOutdated(bolt));
+        first.resolve(bolt, ConflictAction::Carry);
+        EXPECT_EQ(first.save(bolt), 4);
+        EXPECT_EQ(first.workspace.record(bolt).get("title"), text("Болт М8"));
+        EXPECT_EQ(first.workspace.record(bolt).get("price"), price(4));
+        EXPECT_TRUE(second->waitPostponed(0));
+    }
+    {
+        SCOPED_TRACE("новую запись продолжили, вышли и сохранили после входа");
+        const RecordKey nut = first.workspace.create("trade_product");
+        first.set(nut, "price", price(5));
+        first.postpone(nut);
+        EXPECT_TRUE(second->waitPostponed(1));
+        EXPECT_EQ(second->resume(), nut);
+        second->set(nut, "title", text("Гайка"));
+        second.reset();
+        second = start();
+        EXPECT_EQ(second->workspace.recovered().edited, Keys{nut});
+        EXPECT_EQ(second->save(nut), 1);
+        EXPECT_EQ(count(), "0");
+        EXPECT_TRUE(first.waitPostponed(0));
+    }
+    {
+        SCOPED_TRACE("отложено, а ответ не дошёл");
+        first.set(bolt, "price", price(6));
+        proxy.dropReplies();
+        bool postponed = false;
+        first.workspace.postpone(bolt, {}, [&postponed](Result<void> result) {
+            EXPECT_NO_THROW(result.get());
+            postponed = true;
+        });
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        while (count() != "1" && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        const std::string id = query(name_, "SELECT id FROM platform__postponed");
+        proxy.cut();
+        EXPECT_TRUE(first.waitUntil([&] { return postponed && first.workspace.isOnline(); }));
+        EXPECT_EQ(count(), "1");
+        ASSERT_EQ(first.workspace.postponed().size(), 1U);
+        const Uuid kept = first.workspace.postponed().at(0).id;
+        EXPECT_EQ(kept.toString(), id);
+
+        EXPECT_TRUE(second->waitPostponed(1));
+        second->drop(kept);
+        EXPECT_THROW(second->drop(kept), WorkspaceError);
+        EXPECT_TRUE(first.waitPostponed(0));
+        EXPECT_EQ(count(), "0");
+    }
+    {
+        SCOPED_TRACE("чужое отложенное не найти и не удалить");
+        const auto connect = [&](const std::string& user) {
+            auto connection = std::make_unique<ServerConnection>(server.address());
+            connection->openInfobase(name_, schema);
+            connection->login(user, "секрет");
+            return connection;
+        };
+        first.open(bolt);
+        first.set(bolt, "price", price(7));
+        first.postpone(bolt);
+        const Uuid id = first.workspace.postponed().at(0).id;
+        const auto admin = connect("admin");
+        EXPECT_TRUE(admin->fetchPostponed(id).has_value());
+        execute(name_, "UPDATE platform__postponed SET user_id = '" +
+                           platform::kernel::kRegularUserId.toString() + "'");
+        EXPECT_FALSE(admin->fetchPostponed(id).has_value());
+        EXPECT_TRUE(admin->changeForms({{}, {}, {id}}).postponed.empty());
+        const Record washer = Record::create(schema.get("trade_product"));
+        admin->commit({Uuid::generateV7(), {washer.collectChanges()}}, {id});
+        EXPECT_EQ(count(), "1");
+
+        // Право читать товары у автора забрали: отложенного не видно, но оно не пропало.
+        const auto user = connect("user");
+        EXPECT_FALSE(user->fetchPostponed(id).has_value());
+        EXPECT_TRUE(user->changeForms({}).postponed.empty());
+        platform::protocol::Draft draft;
+        draft.changes = washer.collectChanges();
+        EXPECT_THROW(user->postpone(Uuid::generateV7(), draft), ServerError);
+        EXPECT_EQ(count(), "1");
+    }
+    {
+        SCOPED_TRACE("предел");
+        execute(name_, "INSERT INTO platform__postponed (id, user_id, record, record_id, "
+                       "postponed_at, content) SELECT gen_random_uuid(), created_by, "
+                       "'trade_product', gen_random_uuid(), now(), 'x' FROM trade_product, "
+                       "generate_series(1, 200) WHERE title = 'Гайка'");
+        first.open(bolt);
+        first.set(bolt, "price", price(8));
+        try {
+            first.postpone(bolt);
+            ADD_FAILURE();
+        } catch (const ServerError& error) {
+            EXPECT_EQ(error.code(), ErrorCode::LimitReached);
+        }
+        EXPECT_TRUE(first.workspace.isModified(bolt));
     }
 }

@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -35,6 +36,9 @@ std::vector<protocol::FetchItem> readFetch(const protocol::v1::Fetch& request,
 // InvalidRequest: записей больше предела, нет id пакета, неверные изменения, Record не из schema
 // или запись встречается дважды.
 kernel::Commit readCommit(const protocol::v1::Commit& request, const kernel::Schema& schema);
+// Отложенное, которое удаляется вместе с сохранением. InvalidRequest: больше предела или неверный
+// id.
+std::vector<kernel::Uuid> readPostponedOf(const protocol::v1::Commit& request);
 
 // InvalidRequest: Record не из schema.
 std::set<std::string> readSubscribe(const protocol::v1::Subscribe& request,
@@ -42,13 +46,27 @@ std::set<std::string> readSubscribe(const protocol::v1::Subscribe& request,
 // InvalidRequest: форм больше предела, неверная форма или Record не из schema.
 protocol::FormChanges readChangeForms(const protocol::v1::ChangeForms& request,
                                       const kernel::Schema& schema);
+
+struct PostponeRequest {
+    kernel::Uuid id;
+    protocol::Draft draft = {};
+    std::optional<kernel::Uuid> replaces = {};
+};
+// InvalidRequest: нет id, неверные правки, Record не из schema или исходный снимок не от той
+// версии, от которой сделаны правки.
+PostponeRequest readPostpone(const protocol::v1::Postpone& request, const kernel::Schema& schema);
+// InvalidRequest: неверный id.
+kernel::Uuid readFetchPostponed(const protocol::v1::FetchPostponed& request);
+
 // Notify из начала очереди, не больше protocol::kMaxNotifyRecords записей; они из неё убираются.
 protocol::v1::Envelope takeNotify(ChangeQueue& queue);
 
 // Если записи не помещаются в одно сообщение, вместо них - отказ ResponseTooLarge.
 void setFetched(protocol::v1::Envelope& reply, const std::vector<protocol::FetchResult>& results);
 void setCommitted(protocol::v1::Envelope& reply, const std::vector<protocol::SavedRecord>& saved);
-void setOpenForms(protocol::v1::Envelope& reply, const std::vector<protocol::Form>& forms);
+void setWorkspace(protocol::v1::Envelope& reply, const protocol::WorkspaceState& state);
+void setPostponeResult(protocol::v1::Envelope& reply, const protocol::PostponeResult& result);
+void setPostponedDraft(protocol::v1::Envelope& reply, const std::optional<protocol::Draft>& draft);
 // CommitRejected: ни одна запись пакета не сохранена.
 void setConflict(protocol::v1::Envelope& reply, const storage::RecordConflict& conflict);
 void setValidationFailure(protocol::v1::Envelope& reply,

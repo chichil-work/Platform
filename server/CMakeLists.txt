@@ -28,6 +28,8 @@ target_link_libraries(platform_server_backup_proto PUBLIC protobuf::libprotobuf)
 add_library(platform_server_core STATIC
     src/BackupFile.cpp
     src/BackupFile.hpp
+    src/Base64.cpp
+    src/Base64.hpp
     src/CommandLine.cpp
     src/CommandLine.hpp
     src/CommitChanges.cpp
@@ -65,6 +67,8 @@ add_library(platform_server_core STATIC
     src/Password.hpp
     src/PlatformUpdates.cpp
     src/PlatformUpdates.hpp
+    src/Postponed.cpp
+    src/Postponed.hpp
     src/Settings.cpp
     src/Settings.hpp
 )

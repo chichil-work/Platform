@@ -108,6 +108,7 @@
   <div class="brand">Platform</div>
   <div class="sub">Инструкции</div>
   <a href="#setup">Подготовка машины</a>
+  <a href="#stand">Стенд архитектора</a>
   <a href="#build">Сборка и тесты</a>
   <a href="#run">Запуск сервера</a>
   <a href="#infobases">Информационные базы</a>
@@ -131,7 +132,7 @@
 <!-- BEGIN:setup -->
 <section id="setup">
   <h2>Подготовка машины</h2>
-  <p>Один раз на новой машине, Ubuntu 24.04.</p>
+  <p>Один раз на новой машине, Ubuntu 24.04 или 26.04 (D-104). На 26.04 вместо <code>clang-format</code> поставьте <code>clang-format-18</code> и вызывайте его: этой версией формат проверяет CI.</p>
   <h3>1. Пакеты</h3>
   <pre>sudo apt install build-essential cmake git pkg-config clang-format clang-tidy \
   libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
@@ -146,6 +147,50 @@
   <pre>echo 'export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"' &gt;&gt; ~/.bashrc</pre>
 </section>
 <!-- END:setup -->
+
+<!-- BEGIN:stand -->
+<section id="stand">
+  <h2>Стенд архитектора</h2>
+  <p>Отдельная виртуальная машина, на которой архитектор сам собирает проект и запускает тесты (D-103). Настраивается один раз. Личных данных, ключей и доступа к репозиторию на ней быть не должно.</p>
+  <h3>1. Виртуальная машина</h3>
+  <ul>
+    <li>Ubuntu 26.04, от 4 ядер, 8 ГБ памяти, 40 ГБ диска. Чем больше ядер, тем быстрее сборка.</li>
+    <li>Машина должна быть видна из Windows-ВМ, на ней нужен OpenSSH server.</li>
+    <li>Общие папки не подключайте: исходники архитектор копирует по SSH.</li>
+  </ul>
+  <h3>2. Пакеты и пользователь на стенде</h3>
+  <p>Под своей учётной записью с sudo. Компиляторов два: GCC 15 — обычный для 26.04, GCC 13 — как в Ubuntu 24.04, где проект собираете вы и CI. <code>clang-format</code> 18 тоже как в CI. PostgreSQL на стенде 18.</p>
+  <pre>sudo apt update
+sudo apt install openssh-server rsync g++ g++-13 make cmake git pkg-config clang-format-18 clang-tidy-18 \
+  libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
+  libboost-dev libssl-dev postgresql libpqxx-dev
+sudo adduser --disabled-password --gecos "" cl
+sudo -u postgres createuser --createdb cl</pre>
+  <p>Если пользователь <code>cl</code> уже есть, строку с <code>adduser</code> пропустите. Прав sudo у него быть не должно. Узнайте адрес стенда и отпечаток его ключа, они понадобятся дальше:</p>
+  <pre>hostname -I
+ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>
+  <h3>3. Ключ в Windows-ВМ</h3>
+  <p>В PowerShell, под той же учётной записью, под которой работает Claude. Ключ без пароля: ввести его архитектор не может. Последняя команда печатает открытую часть, одну строку.</p>
+  <pre>New-Item -ItemType Directory -Force "$env:USERPROFILE\.ssh"
+ssh-keygen -t ed25519 -f "$env:USERPROFILE\.ssh\platform_stand" -N '""' -C platform-stand
+Get-Content "$env:USERPROFILE\.ssh\platform_stand.pub"</pre>
+  <p>Там же запишите адрес стенда, подставив свой вместо <code>АДРЕС</code>:</p>
+  <pre>Add-Content -Encoding ascii "$env:USERPROFILE\.ssh\config" "Host platform-stand`n  HostName АДРЕС`n  User cl`n  IdentityFile ~/.ssh/platform_stand`n  IdentitiesOnly yes"</pre>
+  <h3>4. Разрешить вход</h3>
+  <p>На стенде, подставив напечатанную строку вместо <code>СТРОКА</code>:</p>
+  <pre>sudo install -d -m 700 -o cl -g cl /home/cl/.ssh
+echo 'СТРОКА' | sudo tee /home/cl/.ssh/authorized_keys
+sudo chown cl:cl /home/cl/.ssh/authorized_keys
+sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
+  <h3>5. Проверка</h3>
+  <p>Из Windows-ВМ. При первом входе <code>ssh</code> покажет отпечаток: сравните его с тем, что напечатал стенд, и ответьте <code>yes</code>.</p>
+  <pre>ssh platform-stand "whoami; nproc; g++-13 --version | head -1; cmake --version | head -1; psql -d postgres -Atc 'show server_version'"</pre>
+  <p>Должны напечататься <code>cl</code>, число ядер, GCC 13, версия CMake и PostgreSQL 18, без запроса пароля.</p>
+  <h3>Закрыть доступ</h3>
+  <p>На стенде удалите ключ, вход прекратится сразу. Или просто выключите машину.</p>
+  <pre>sudo rm /home/cl/.ssh/authorized_keys</pre>
+</section>
+<!-- END:stand -->
 
 <!-- BEGIN:build -->
 <section id="build">
@@ -236,6 +281,7 @@ admin|scrypt$15$8$1$</pre>
 find ~/.local/state/platform/drafts -name '*.draft'</pre>
       В третьем повторите <code>connect</code> под <code>admin</code>: «Осталось с прошлого запуска: trade_product …», <code>show</code> показывает «Болт пятый». После <code>save</code> команда <code>find</code> ничего не выводит. Подробнее — в <a href="admin.html#drafts">руководстве администратора</a>.</li>
     <li>Одно рабочее место. Во втором: <code>use</code> с номером товара и <code>close</code> — третий печатает «Закрыта на другом устройстве: trade_product …». Во втором снова откройте товар командой из шага 3 — третий печатает «Открыта на другом устройстве…», а <code>opened</code> в нём показывает товар с пометкой «здесь не загружена». Выйдите из обоих клиентов (<code>quit</code>), перезапустите сервер и подключитесь в третьем: «Открыто в прошлый раз или на другом устройстве: 1», в <code>opened</code> — тот же товар. Подробнее — в <a href="admin.html#shared">руководстве администратора</a>.</li>
+    <li>«Отложить». Во втором снова подключитесь под <code>admin</code>. В третьем: <code>use 1</code>, <code>set title "Болт шестой"</code>, <code>postpone</code> — «Отложено…», а второй печатает «Отложенное изменилось на другом устройстве». Во втором: <code>postponed</code> — в списке товар и время, <code>resume 1</code> — «title = Болт шестой», <code>save</code> — «Сохранено, версия N». Третий сообщает, что отложенное изменилось, и <code>postponed</code> в нём отвечает «Отложенного нет». Подробнее — в <a href="admin.html#postponed">руководстве администратора</a>.</li>
     <li>Четвёртый терминал — тот же <code>connect</code>, но логин <code>user</code>. Команда <code>open</code> того же товара отвечает «Не открыто: записи нет»: ролей у пользователя нет. Если роль ему уже выдавали, запись откроется; как выдать и отнять роль — в <a href="admin.html#grant">руководстве администратора</a>.</li>
   </ol>
   <p>Клиент не должен зависеть от PostgreSQL — эта команда ничего не выводит:</p>

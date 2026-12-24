@@ -46,6 +46,11 @@ constexpr const char* kHelp =
     "  compare                       сравнить с новой версией и решить о каждом изменении\n"
     "  mine НОМЕР, theirs НОМЕР      оставить моё или то, что на сервере\n"
     "  reload [yes]                  взять новую версию, yes - без моих изменений\n"
+    "Отложенное видите только вы, на любом устройстве:\n"
+    "  postpone [replace]            отложить правки и закрыть запись, replace - вместо прежних\n"
+    "  postponed                     список отложенного\n"
+    "  resume НОМЕР                  открыть отложенное и продолжить, save его уберёт\n"
+    "  drop НОМЕР yes                удалить отложенное\n"
     "Остальное:\n"
     "  watch СЕКУНДЫ RECORD ...      ждать изменений других пользователей\n"
     "  help, quit                    эта справка, выход\n"
@@ -54,6 +59,9 @@ constexpr const char* kHelp =
     "После обрыва связи клиент подключается сам, несохранённое остаётся.\n"
     "Несохранённое остаётся и после выхода: его откроет следующий вход с этого компьютера.\n"
     "Не нужно - close yes или reload yes.\n";
+
+constexpr const char* kConflictActions =
+    "Дальше: carry - перенести мои изменения, compare - сравнить, reload - открыть заново\n";
 
 constexpr std::size_t kMaxWatchSeconds = 24 * 60 * 60;
 
@@ -200,6 +208,8 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
                              RecordUpdate update) { noticeUpdate(key, update); },
            .formUpdated = [this](const RecordKey& key,
                                  FormUpdate update) { noticeForm(key, update); },
+           .postponedChanged =
+               [this] { notice("Отложенное изменилось на другом устройстве. Список - postponed"); },
            .lost =
                [this](const std::string& reason) {
                    // Причина повторяется при каждой попытке, хватит одного раза.
@@ -352,6 +362,9 @@ void Console::printRecovered() {
         output_ << "Открыто в прошлый раз или на другом устройстве: " << others
                 << ". Список - opened\n";
     }
+    if (!workspace_.postponed().empty()) {
+        output_ << "Отложено: " << workspace_.postponed().size() << ". Список - postponed\n";
+    }
 }
 
 void Console::runUntil(const std::function<bool()>& done) {
@@ -397,6 +410,16 @@ void Console::run(const Arguments& arguments) {
         use(arguments[1]);
     } else if (command == "close") {
         close(arguments);
+    } else if (command == "postpone") {
+        postpone(arguments);
+    } else if (command == "postponed") {
+        requireArguments(arguments, 1, "postponed");
+        listPostponed();
+    } else if (command == "resume") {
+        requireArguments(arguments, 2, "resume НОМЕР");
+        resume(arguments[1]);
+    } else if (command == "drop") {
+        drop(arguments);
     } else if (command == "show") {
         requireArguments(arguments, 1, "show");
         show();
@@ -446,6 +469,10 @@ void Console::open(const RecordKey& key) {
     }
     current_ = key;
     show();
+    // Если правки есть, это и могут быть отложенные.
+    if (postponedOf(key) != nullptr && !workspace_.isModified(key)) {
+        output_ << "Правки этой записи вы отложили: postponed, затем resume НОМЕР\n";
+    }
 }
 
 void Console::listOpened() {
@@ -482,6 +509,73 @@ void Console::use(const std::string& number) {
 void Console::close(const Arguments& arguments) {
     workspace_.close(confirmed(arguments));
     output_ << "Закрыто\n";
+    leaveCurrent();
+}
+
+void Console::postpone(const Arguments& arguments) {
+    const bool replace = arguments.size() == 2 && arguments[1] == "replace";
+    if (arguments.size() != 1 && !replace) {
+        throw UsageError("Формат команды: postpone [replace]");
+    }
+    const RecordKey key = current();
+    std::optional<kernel::Uuid> replaces;
+    if (const protocol::Postponed* previous = replace ? postponedOf(key) : nullptr) {
+        replaces = previous->id;
+    }
+    try {
+        wait<void>([&](const auto& done) { workspace_.postpone(key, replaces, done); });
+    } catch (const PostponeConflict& conflict) {
+        output_ << "Не отложено: у этой записи уже есть отложенные правки, "
+                << shownValue(conflict.existing().time)
+                << ".\nДальше: postpone replace - заменить их этими, close yes - оставить их, "
+                   "а эти отбросить\n";
+        return;
+    }
+    output_ << "Отложено. Продолжить на любом устройстве: postponed, затем resume НОМЕР\n";
+    leaveCurrent();
+}
+
+void Console::listPostponed() {
+    numbered_.clear();
+    if (workspace_.postponed().empty()) {
+        output_ << "Отложенного нет\n";
+    }
+    for (const protocol::Postponed& item : workspace_.postponed()) {
+        numbered_.push_back(item.id);
+        output_ << "  " << numbered_.size() << ". " << item.record << ' '
+                << item.recordId.toString() << ", отложена " << shownValue(item.time) << '\n';
+    }
+}
+
+void Console::resume(const std::string& number) {
+    const kernel::Uuid id = numbered(number);
+    const auto resumed =
+        wait<ResumedRecord>([&](const auto& done) { workspace_.resume(id, done); });
+    current_ = resumed.key;
+    for (const std::string& lost : resumed.lost) {
+        output_ << "Правка не подходит к этой версии: " << lost << '\n';
+    }
+    show();
+    if (workspace_.isOutdated(resumed.key)) {
+        output_ << "Пока правки были отложены, запись изменили.\n" << kConflictActions;
+    }
+}
+
+void Console::drop(const Arguments& arguments) {
+    const bool agreed = arguments.size() == 3 && arguments[2] == "yes";
+    if (arguments.size() != 2 && !agreed) {
+        throw UsageError("Формат команды: drop НОМЕР yes");
+    }
+    const kernel::Uuid id = numbered(arguments[1]);
+    if (!agreed) {
+        throw UsageError("Отложенные правки пропадут. Если они не нужны: drop " + arguments[1] +
+                         " yes");
+    }
+    workspace_.dropPostponed(id);
+    output_ << "Удалено из отложенного\n";
+}
+
+void Console::leaveCurrent() {
     const std::vector<RecordKey> keys = workspace_.opened();
     if (keys.empty()) {
         current_.reset();
@@ -686,9 +780,8 @@ void Console::print(const std::vector<Difference>& differences) {
 
 void Console::printConflict(const RecordKey& key) {
     output_ << "Не сохранено: запись уже изменили, у вас версия "
-            << workspace_.record(key).version()
-            << ".\nДальше: carry - перенести мои изменения, compare - сравнить, "
-               "reload - открыть заново\n";
+            << workspace_.record(key).version() << ".\n"
+            << kConflictActions;
 }
 
 void Console::printNextStep() {
@@ -729,6 +822,22 @@ std::string Console::title(const RecordKey& key) const {
         text += ", помечена на удаление";
     }
     return text;
+}
+
+const protocol::Postponed* Console::postponedOf(const RecordKey& key) const {
+    for (const protocol::Postponed& item : workspace_.postponed()) {
+        if (item.record == key.record && item.recordId == key.id) {
+            return &item;
+        }
+    }
+    return nullptr;
+}
+
+const kernel::Uuid& Console::numbered(const std::string& number) const {
+    if (numbered_.empty()) {
+        throw UsageError("Сначала postponed: номер берётся из показанного списка");
+    }
+    return numbered_[parseNumber(number, numbered_.size()) - 1];
 }
 
 const RecordKey& Console::current() const {

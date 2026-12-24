@@ -239,8 +239,9 @@ ServerConnection::fetch(const std::vector<protocol::FetchItem>& items) {
     return readFetched(state_->request(fetchRequest(items)), items);
 }
 
-std::vector<protocol::SavedRecord> ServerConnection::commit(const kernel::Commit& commit) {
-    return readCommitted(state_->request(commitRequest(commit)), commit.changes.size());
+std::vector<protocol::SavedRecord>
+ServerConnection::commit(const kernel::Commit& commit, const std::vector<kernel::Uuid>& postponed) {
+    return readCommitted(state_->request(commitRequest(commit, postponed)), commit.changes.size());
 }
 
 void ServerConnection::subscribe(const std::vector<std::string>& records) {
@@ -252,8 +253,18 @@ ServerConnection::waitForChanges(std::chrono::milliseconds timeout) {
     return state_->waitForChanges(timeout);
 }
 
-std::vector<protocol::Form> ServerConnection::changeForms(const protocol::FormChanges& changes) {
-    return readOpenForms(state_->request(changeFormsRequest(changes)));
+protocol::WorkspaceState ServerConnection::changeForms(const protocol::FormChanges& changes) {
+    return readWorkspace(state_->request(changeFormsRequest(changes)));
+}
+
+protocol::PostponeResult ServerConnection::postpone(const kernel::Uuid& id,
+                                                    const protocol::Draft& draft,
+                                                    const std::optional<kernel::Uuid>& replaces) {
+    return readPostponeResult(state_->request(postponeRequest(id, draft, replaces)));
+}
+
+std::optional<protocol::Draft> ServerConnection::fetchPostponed(const kernel::Uuid& id) {
+    return readPostponedDraft(state_->request(fetchPostponedRequest(id)));
 }
 
 void ServerConnection::ping() {

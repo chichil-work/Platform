@@ -4,6 +4,7 @@
 #include "Fetch.hpp"
 #include "Notifications.hpp"
 #include "OpenForms.hpp"
+#include "Postponed.hpp"
 #include "Replies.hpp"
 #include "RunOnWorkers.hpp"
 #include <platform/kernel/Error.hpp>
@@ -259,6 +260,12 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
     case v1::Envelope::kChangeForms:
         co_await changeForms(request.change_forms(), reply);
         break;
+    case v1::Envelope::kPostpone:
+        co_await postpone(request.postpone(), reply);
+        break;
+    case v1::Envelope::kFetchPostponed:
+        co_await fetchPostponed(request.fetch_postponed(), reply);
+        break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
         break;
@@ -442,13 +449,16 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
         co_return;
     }
     kernel::Commit changes;
+    std::vector<kernel::Uuid> postponed;
     try {
         changes = readCommit(request, server_.schema);
+        postponed = readPostponedOf(request);
     } catch (const InvalidRequest& invalid) {
         setError(reply, ErrorCode::BadRequest, invalid.what());
         co_return;
     }
 
+    const bool finishesPostponed = !postponed.empty();
     // Для уведомлений: сам пакет уходит в задание.
     std::vector<protocol::ChangedRecord> written = recordsOf(changes);
     std::vector<protocol::SavedRecord> saved;
@@ -456,9 +466,11 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
     bool refused = false;
     try {
         auto job = [&registry = server_.registry, opened = infobase_->opened(),
-                    &schema = server_.schema, user = user_->id, changes = std::move(changes)] {
-            return onInfobase(registry, opened,
-                              [&] { return commitChanges(opened->pool(), schema, user, changes); });
+                    &schema = server_.schema, user = user_->id, changes = std::move(changes),
+                    postponed = std::move(postponed)] {
+            return onInfobase(registry, opened, [&] {
+                return commitChanges(opened->pool(), schema, user, changes, postponed);
+            });
         };
         saved = co_await runOnWorkers(infobase_->workers(), std::move(job));
     } catch (const CommitForbidden& forbidden) {
@@ -500,6 +512,9 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
     // До ответа автору и не дожидаясь его: рассылка будет, даже если автор уже отключился.
     publishChanges(server_, channel_.stream().get_executor(), infobase_, shared_from_this(),
                    std::move(written), saved);
+    if (finishesPostponed) {
+        publishWorkspaceChange(server_, *infobase_, *this);
+    }
     setCommitted(reply, saved);
 }
 
@@ -534,31 +549,94 @@ asio::awaitable<void> Session::changeForms(const v1::ChangeForms& request, v1::E
         co_return;
     }
 
-    WorkspaceForms result;
+    auto action = [&schema = server_.schema, user = user_->id,
+                   changes = std::move(changes)](ConnectionPool& pool) {
+        return changeOpenForms(pool, schema, user, changes);
+    };
+    const auto result =
+        co_await perform(std::move(action), "Не удалось обновить список открытых форм: ", reply);
+    if (!result) {
+        co_return;
+    }
+    if (result->changed) {
+        publishWorkspaceChange(server_, *infobase_, *this);
+    }
+    setWorkspace(reply, result->state);
+}
+
+asio::awaitable<void> Session::postpone(const v1::Postpone& request, v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    PostponeRequest asked;
+    try {
+        asked = readPostpone(request, server_.schema);
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        co_return;
+    }
+    auto action = [&schema = server_.schema, user = user_->id,
+                   asked = std::move(asked)](ConnectionPool& pool) {
+        return server::postpone(pool, schema, user, asked.id, asked.draft, asked.replaces);
+    };
+    const auto result = co_await perform(std::move(action), "Не удалось отложить запись: ", reply);
+    if (!result) {
+        co_return;
+    }
+    if (result->accepted) {
+        publishWorkspaceChange(server_, *infobase_, *this);
+    }
+    setPostponeResult(reply, *result);
+}
+
+asio::awaitable<void> Session::fetchPostponed(const v1::FetchPostponed& request,
+                                              v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    kernel::Uuid id;
+    try {
+        id = readFetchPostponed(request);
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        co_return;
+    }
+    auto action = [&schema = server_.schema, user = user_->id, id](ConnectionPool& pool) {
+        return readPostponed(pool, schema, user, id);
+    };
+    const auto found =
+        co_await perform(std::move(action), "Не удалось прочитать отложенную запись: ", reply);
+    if (found) {
+        setPostponedDraft(reply, *found);
+    }
+}
+
+template <typename Action>
+asio::awaitable<std::optional<std::invoke_result_t<const Action&, ConnectionPool&>>>
+Session::perform(Action action, const char* failed, v1::Envelope& reply) {
+    std::optional<std::invoke_result_t<const Action&, ConnectionPool&>> result;
     std::string failure;
     try {
         auto job = [&registry = server_.registry, opened = infobase_->opened(),
-                    &schema = server_.schema, user = user_->id, changes = std::move(changes)] {
-            return onInfobase(registry, opened, [&] {
-                return changeOpenForms(opened->pool(), schema, user, changes);
-            });
+                    action = std::move(action)] {
+            return onInfobase(registry, opened, [&] { return action(opened->pool()); });
         };
-        result = co_await runOnWorkers(infobase_->workers(), std::move(job));
+        result.emplace(co_await runOnWorkers(infobase_->workers(), std::move(job)));
+        co_return result;
+    } catch (const PostponeRefused& refused) {
+        setError(reply, refused.code(), refused.what());
+        co_return std::nullopt;
     } catch (const InfobaseLost&) {
         replyLost(reply);
-        co_return;
+        co_return std::nullopt;
     } catch (const std::exception& error) {
         failure = error.what();
     }
-    if (!failure.empty()) {
-        server_.log("Не удалось обновить список открытых форм: " + failure);
-        setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
-        co_return;
-    }
-    if (result.changed) {
-        publishWorkspaceChange(server_, *infobase_, *this);
-    }
-    setOpenForms(reply, result.forms);
+    server_.log(failed + failure);
+    setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
+    co_return std::nullopt;
 }
 
 } // namespace platform::server

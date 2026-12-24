@@ -1,13 +1,17 @@
 #include "OpenForms.hpp"
 
+#include "Postponed.hpp"
 #include <platform/storage/AccessRights.hpp>
 #include <platform/storage/OpenForms.hpp>
+#include <platform/storage/Postponed.hpp>
 #include <platform/storage/RecordStorage.hpp>
 
 #include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace platform::server {
 
@@ -43,8 +47,8 @@ bool contains(const std::vector<protocol::Form>& forms, const protocol::Form& fo
 
 } // namespace
 
-WorkspaceForms changeOpenForms(ConnectionPool& pool, const kernel::Schema& schema,
-                               const kernel::Uuid& user, const protocol::FormChanges& changes) {
+ChangedWorkspace changeOpenForms(ConnectionPool& pool, const kernel::Schema& schema,
+                                 const kernel::Uuid& user, const protocol::FormChanges& changes) {
     const ConnectionPool::Lease connection = pool.acquire();
     const std::unique_ptr<storage::Transaction> transaction = connection->begin();
     const storage::SqlDialect& dialect = connection->dialect();
@@ -57,24 +61,33 @@ WorkspaceForms changeOpenForms(ConnectionPool& pool, const kernel::Schema& schem
                (!form.id || records.version(form.record, *form.id) != 0);
     };
 
-    WorkspaceForms result;
+    ChangedWorkspace result;
+    std::vector<protocol::Form>& forms = result.state.forms;
     for (const storage::OpenForm& stored : storage::findOpenForms(*transaction, dialect, user)) {
         const std::optional<protocol::Form> form = readForm(schema, stored);
-        if (form && !contains(changes.closed, *form) && !contains(result.forms, *form) &&
+        if (form && !contains(changes.closed, *form) && !contains(forms, *form) &&
             available(*form)) {
-            result.forms.push_back(*form);
+            forms.push_back(*form);
         } else {
             storage::removeOpenForm(*transaction, dialect, stored.id);
             result.changed = true;
         }
     }
     for (const protocol::Form& form : changes.opened) {
-        if (result.forms.size() < protocol::kMaxOpenForms && !contains(result.forms, form) &&
-            available(form)) {
+        if (forms.size() < protocol::kMaxOpenForms && !contains(forms, form) && available(form)) {
             storage::addOpenForm(
                 *transaction, dialect, user,
                 {kernel::Uuid::generateV7(), kindText(form.kind), form.record, form.id});
-            result.forms.push_back(form);
+            forms.push_back(form);
+            result.changed = true;
+        }
+    }
+    for (protocol::Postponed& item : listPostponed(*transaction, dialect, schema, rights, user)) {
+        if (std::find(changes.dropped.begin(), changes.dropped.end(), item.id) ==
+            changes.dropped.end()) {
+            result.state.postponed.push_back(std::move(item));
+        } else {
+            storage::removePostponed(*transaction, dialect, user, item.id);
             result.changed = true;
         }
     }

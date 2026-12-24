@@ -1,11 +1,11 @@
 #pragma once
 
 #include <platform/client/UserFiles.hpp>
-#include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
+#include <platform/protocol/Protocol.hpp>
 
 #include <filesystem>
 #include <memory>
@@ -16,14 +16,7 @@
 // Черновики на диске (D-092): несохранённые правки переживают выход из программы и её сбой.
 namespace platform::client {
 
-// Несохранённые правки одной записи.
-struct Draft {
-    // Снимок, относительно которого сделаны правки. nullopt - запись ещё ни разу не сохраняли.
-    std::optional<kernel::RecordSnapshot> base = {};
-    kernel::ChangeSet changes = {};
-    // Правки ушли на сервер пакетом с этим id, а ответа ещё нет.
-    std::optional<kernel::Uuid> commit = {};
-};
+using protocol::Draft;
 
 // Черновик, приведённый к нынешнему описанию.
 struct RestoredDraft {

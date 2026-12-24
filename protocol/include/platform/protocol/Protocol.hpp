@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
@@ -37,6 +38,9 @@ inline constexpr std::size_t kMaxQueuedChanges = 10'000;
 // Форм, которые сервер помнит открытыми у одного пользователя (D-095).
 inline constexpr std::size_t kMaxOpenForms = 200;
 
+// Записей, отложенных одним пользователем (D-095).
+inline constexpr std::size_t kMaxPostponed = 200;
+
 // Форм в каждом поле одного ChangeForms.
 inline constexpr std::size_t kMaxFormChanges = 1000;
 
@@ -64,7 +68,9 @@ enum class ErrorCode : int {
     // Запись пакета ссылается на запись, которой нет.
     MissingReference = 12,
     // Нет права изменять запись пакета или помечать её на удаление (D-066).
-    AccessDenied = 13
+    AccessDenied = 13,
+    // Отложенных записей уже kMaxPostponed.
+    LimitReached = 14
 };
 
 // Запись, которую просит клиент.
@@ -126,6 +132,46 @@ struct Form {
 struct FormChanges {
     std::vector<Form> closed = {};
     std::vector<Form> opened = {};
+    // Отложенное, которое больше не нужно.
+    std::vector<kernel::Uuid> dropped = {};
+};
+
+// Несохранённые правки одной записи: черновик на компьютере пользователя (D-092) или отложенное на
+// сервере (D-091).
+struct Draft {
+    // Снимок, относительно которого сделаны правки. nullopt - запись ещё ни разу не сохраняли.
+    std::optional<kernel::RecordSnapshot> base = {};
+    kernel::ChangeSet changes = {};
+    // Только у черновика: правки ушли на сервер пакетом с этим id, а ответа ещё нет.
+    std::optional<kernel::Uuid> commit = {};
+    // Только у черновика: отложенное, которое эти правки продолжают.
+    std::optional<kernel::Uuid> postponed = {};
+};
+
+// Отложенная запись в списке пользователя.
+struct Postponed {
+    // Новый у каждого «Отложить», создаёт клиент.
+    kernel::Uuid id;
+    std::string record;
+    kernel::Uuid recordId;
+    // По часам сервера.
+    kernel::DateTime time;
+
+    friend bool operator==(const Postponed&, const Postponed&) = default;
+};
+
+struct PostponeResult {
+    // false - у записи уже есть другое отложенное, оно в postponed, и ничего не изменилось.
+    bool accepted = false;
+    Postponed postponed;
+};
+
+// Рабочее место пользователя в одной базе (D-095).
+struct WorkspaceState {
+    // В порядке открытия.
+    std::vector<Form> forms = {};
+    // От давнего к новому.
+    std::vector<Postponed> postponed = {};
 };
 
 // SHA-256 описания схемы, 32 байта (D-064).

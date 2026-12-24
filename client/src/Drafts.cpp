@@ -4,7 +4,6 @@
 #include <platform/kernel/ValueText.hpp>
 #include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/RecordMessages.hpp>
-#include <platform/protocol/UuidBytes.hpp>
 #include <platform/protocol/records.pb.h>
 
 #include <openssl/evp.h>
@@ -102,13 +101,7 @@ std::optional<std::string> decrypt(const std::string& key, const std::string& fi
 
 std::string serialize(const Draft& draft) {
     v1::Draft message;
-    if (draft.base) {
-        protocol::toMessage(*draft.base, *message.mutable_base());
-    }
-    protocol::toMessage(draft.changes, *message.mutable_changes());
-    if (draft.commit) {
-        message.set_commit_id(protocol::uuidToBytes(*draft.commit));
-    }
+    protocol::toMessage(draft, message);
     return message.SerializeAsString();
 }
 
@@ -118,15 +111,7 @@ std::optional<Draft> parse(const std::string& text) {
         return std::nullopt;
     }
     try {
-        Draft draft;
-        if (message.has_base()) {
-            draft.base = protocol::fromMessage(message.base());
-        }
-        draft.changes = protocol::fromMessage(message.changes());
-        if (!message.commit_id().empty()) {
-            draft.commit = protocol::uuidFromBytes(message.commit_id());
-        }
-        return draft;
+        return protocol::fromMessage(message);
     } catch (const protocol::ProtocolError&) {
         return std::nullopt;
     }

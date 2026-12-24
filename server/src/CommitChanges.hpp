@@ -27,13 +27,15 @@ public:
 // пакета. Права проверяются раньше всего: и до сохранения, и до ответа из журнала. Пакет, который
 // уже есть в журнале, не применяется снова: ответ берётся из журнала. Два одинаковых пакета сразу
 // идут друг за другом. Record каждой записи должен быть в schema, запись не встречается дважды, id
-// пакета не нулевой - это проверяет вызывающий.
+// пакета не нулевой - это проверяет вызывающий. postponed - отложенное user (D-091), которое
+// удаляется вместе с сохранением.
 //   CommitForbidden;
 //   storage::RecordConflict, storage::ValidationFailed, storage::MissingReference;
 //   kernel::KernelError - изменения не подходят к описанию Record;
 //   CommitMismatch; storage::StorageError - ошибка СУБД.
 std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const kernel::Schema& schema,
                                                  const kernel::Uuid& user,
-                                                 const kernel::Commit& commit);
+                                                 const kernel::Commit& commit,
+                                                 const std::vector<kernel::Uuid>& postponed);
 
 } // namespace platform::server

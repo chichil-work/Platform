@@ -69,7 +69,7 @@ struct ConnectionEvents {
     // Соединения больше нет, reason - текст для пользователя. Один раз, после отказов на все
     // запросы, которые остались без ответа.
     std::function<void(const std::string& reason)> closed = {};
-    // Пользователь открыл или закрыл что-то на другом устройстве (D-095): список отдаёт
+    // Пользователь открыл, закрыл или отложил что-то на другом устройстве (D-095): списки отдаёт
     // changeForms.
     std::function<void()> workspaceChanged = {};
 };
@@ -121,10 +121,14 @@ public:
     void login(const std::string& login, const std::string& password, Callback<User> done);
     void fetch(std::vector<protocol::FetchItem> items,
                Callback<std::vector<protocol::FetchResult>> done);
-    void commit(const kernel::Commit& commit, Callback<std::vector<protocol::SavedRecord>> done);
+    void commit(const kernel::Commit& commit, Callback<std::vector<protocol::SavedRecord>> done,
+                const std::vector<kernel::Uuid>& postponed = {});
     void subscribe(const std::vector<std::string>& records, Callback<void> done);
-    void changeForms(const protocol::FormChanges& changes,
-                     Callback<std::vector<protocol::Form>> done);
+    void changeForms(const protocol::FormChanges& changes, Callback<protocol::WorkspaceState> done);
+    void postpone(const kernel::Uuid& id, const protocol::Draft& draft,
+                  const std::optional<kernel::Uuid>& replaces,
+                  Callback<protocol::PostponeResult> done);
+    void fetchPostponed(const kernel::Uuid& id, Callback<std::optional<protocol::Draft>> done);
 
     // На сейчас, с точностью до сообщения.
     Traffic traffic() const noexcept;

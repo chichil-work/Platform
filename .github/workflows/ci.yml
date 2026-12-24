@@ -15,12 +15,14 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test (${{ matrix.preset }})
-    runs-on: ubuntu-24.04
+    name: Build and test (${{ matrix.os }}, ${{ matrix.preset }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        # GCC 13, libpqxx 7.8, PostgreSQL 16 и GCC 15, libpqxx 7.10, PostgreSQL 18 (D-104).
+        os: [ubuntu-24.04, ubuntu-26.04]
         preset: [debug, release, asan, tsan]
         include:
           # Под TSan - только тесты, где работают потоки.

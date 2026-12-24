@@ -29,7 +29,6 @@ namespace platform::client {
 
 class DelayedTask;
 class DraftStore;
-struct Draft;
 
 // Действие с записью сейчас невозможно. Текст - для пользователя.
 class WorkspaceError : public std::runtime_error {
@@ -41,6 +40,17 @@ public:
 class RecordMissing : public WorkspaceError {
 public:
     RecordMissing();
+};
+
+// Эту запись уже отложили на другом устройстве (D-095). Правки на месте, ничего не изменилось.
+class PostponeConflict : public WorkspaceError {
+public:
+    explicit PostponeConflict(protocol::Postponed existing);
+
+    const protocol::Postponed& existing() const noexcept { return existing_; }
+
+private:
+    protocol::Postponed existing_;
 };
 
 struct RecordKey {
@@ -99,6 +109,8 @@ struct WorkspaceEvents {
     // Открытое изменили на другом устройстве. После Opened и Closed запись здесь не открыта, даже
     // если была открыта раньше. То, что изменилось до ответа на login, - уже в opened и elsewhere.
     std::function<void(const RecordKey&, FormUpdate)> formUpdated = {};
+    // На другом устройстве что-то отложили, сохранили отложенное или удалили: список в postponed.
+    std::function<void()> postponedChanged = {};
     // Связи нет, reason - текст для пользователя. Рабочее место подключается заново само. Приходит
     // при обрыве и после каждой неудачной попытки.
     std::function<void(const std::string& reason)> lost = {};
@@ -122,6 +134,13 @@ struct RecoveredDrafts {
     std::vector<std::string> problems = {};
 };
 
+// Отложенная запись, которую открыли, чтобы продолжить.
+struct ResumedRecord {
+    RecordKey key;
+    // Правки, которые больше не подходят к описанию Record, тексты для пользователя.
+    std::vector<std::string> lost = {};
+};
+
 // Рабочее место пользователя в одной информационной базе (D-096): открытые записи, их правки,
 // сохранение, конфликты и кэш в памяти. Окна и консоль работают с записями только через него.
 //
@@ -136,6 +155,10 @@ struct RecoveredDrafts {
 // Что открыто, одно на всех устройствах пользователя (D-090): список хранит сервер, и он переживает
 // выход из программы. Открытое и закрытое здесь открывается и закрывается и на остальных. Правки и
 // новые записи, которые ещё не сохраняли, есть только здесь.
+//
+// Чтобы продолжить правку на другом устройстве, её откладывают (D-091): правки уходят на сервер, но
+// не в саму запись, и видит их только их автор. Отложенное удаляется, когда его сохранили из
+// открытой записи или вызвали dropPostponed. Открыть и закрыть его можно сколько угодно раз.
 //
 // Вызовы не ждут сервера. Правила те же, что у AsyncConnection: всё в одном потоке, каждый Callback
 // вызывается ровно один раз, пока жив объект, уничтожить объект можно и из него. Методы с key
@@ -175,7 +198,10 @@ public:
     const std::vector<RecordKey>& elsewhere() const noexcept { return elsewhere_; }
     // Запись закрыли на другом устройстве, а здесь она осталась. open откроет её снова и там.
     bool isClosedElsewhere(const RecordKey& key) const;
-    // Сервер сейчас узнаёт, что здесь открыли и закрыли. Если выйти раньше, может не узнать.
+    // Отложенное пользователем, от давнего к новому. Известно с ответа на login.
+    const std::vector<protocol::Postponed>& postponed() const noexcept { return postponed_; }
+    // Сервер сейчас узнаёт, что здесь открыли, закрыли и удалили из отложенного. Если выйти раньше,
+    // может не узнать.
     bool isSharing() const noexcept { return sharing_; }
     // Ссылка действительна до следующего вызова не-const метода и до следующей задачи Executor.
     const kernel::Record& record(const RecordKey& key) const;
@@ -220,6 +246,21 @@ public:
     // Пусто, если выбирать нечего. Номера не меняются, пока выбор не закончен.
     const std::vector<Difference>& differences(const RecordKey& key) const;
     void choose(const RecordKey& key, std::size_t index, Choice choice);
+
+    // Откладывает правки записи, в том числе новой и с незаконченным выбором, и закрывает её на
+    // всех устройствах. Правила модулей и обязательные поля не проверяются. Связь оборвалась до
+    // ответа - запрос повторяется, а отложится одно. После отказа запись открыта, правки на месте.
+    // PostponeConflict - у записи есть отложенное, которое эта правка не продолжает: replaces с его
+    // номером заменяет его, close оставляет его. WorkspaceError, если правок нет.
+    void postpone(const RecordKey& key, const std::optional<kernel::Uuid>& replaces,
+                  Callback<void> done);
+    // Открывает запись с отложенными правками. Если её с тех пор изменили, она сразу isOutdated.
+    // Само отложенное остаётся до save. WorkspaceError - такого отложенного нет или запись открыта
+    // и в ней есть свои правки. KernelError, если отложенное не подходит к описанию Record целиком.
+    void resume(const kernel::Uuid& id, Callback<ResumedRecord> done);
+    // Удаляет отложенное, без связи - после подключения. Спрашивает об этом вызывающий.
+    // WorkspaceError, если его уже нет.
+    void dropPostponed(const kernel::Uuid& id);
 
 private:
     using Snapshot = std::shared_ptr<const kernel::RecordSnapshot>;
@@ -279,21 +320,33 @@ private:
     void announce(std::function<void(const WorkspaceEvents&)> event);
     void announceUpdate(const RecordKey& key, std::optional<RecordUpdate> update);
 
-    // Сообщает серверу, что здесь открыли и закрыли, и узнаёт, что открыто на других устройствах
-    // (D-095). Один запрос за раз: изменения, которые случились до ответа, уходят следующим.
-    // Связи нет - это сделает restore.
+    // Сообщает серверу, что здесь открыли, закрыли и удалили из отложенного, и узнаёт, что сделали
+    // на других устройствах (D-095). Один запрос за раз: изменения, которые случились до ответа,
+    // уходят следующим. Связи нет - это сделает restore.
     void shareForms();
     // Сам запрос. answered зовётся, если ответ пришёл.
     void sendForms(std::function<void()> answered);
-    // Приводит открытое здесь к списку сервера.
+    // Приводит отложенное и открытое здесь к спискам сервера.
+    void takeWorkspace(protocol::WorkspaceState state);
     void takeForms(const std::vector<protocol::Form>& forms);
     void announceForm(const RecordKey& key, FormUpdate update);
+    // Запись только что открыли здесь: открыть её и на остальных устройствах.
+    void shareOpened(Entry& entry);
     // Убирает запись из открытых вместе с черновиком.
     void forget(const RecordKey& key);
+    // То же и на остальных устройствах.
+    void leave(const RecordKey& key);
+
+    // Отложенное из postponed_. WorkspaceError, если его там нет.
+    const protocol::Postponed& findPostponed(const kernel::Uuid& id) const;
+    // У записи бывает одно отложенное: item заменяет прежнее.
+    void takePostponed(const protocol::Postponed& item);
+    // WorkspaceError, если запись открыта и в ней есть правки или она ждёт сервера.
+    void requireUnedited(const RecordKey& key) const;
 
     // Открывает записи, черновики которых остались от прошлых запусков.
     void recoverDrafts();
-    void recoverDraft(const kernel::Uuid& file, const std::optional<Draft>& draft);
+    void recoverDraft(const kernel::Uuid& file, const std::optional<protocol::Draft>& draft);
     // Правки записи изменились: черновик будет записан через секунду.
     void scheduleDraft(Entry& entry);
     // Приводит файл черновика к правкам записи. Без правок файла нет.
@@ -353,6 +406,9 @@ private:
     std::vector<RecordKey> elsewhere_;
     // Закрыто здесь, а сервер этого ещё не подтвердил.
     std::set<RecordKey> closed_;
+    std::vector<protocol::Postponed> postponed_;
+    // Удалено здесь из отложенного, а сервер этого ещё не подтвердил.
+    std::set<kernel::Uuid> dropped_;
     // Запрос shareForms в пути.
     bool sharing_ = false;
     // Пока он в пути, здесь или на другом устройстве что-то ещё открыли или закрыли.

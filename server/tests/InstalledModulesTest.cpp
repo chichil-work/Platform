@@ -48,8 +48,8 @@ TEST(InstalledModules, ReleasedFormatStays) {
     module.primaryKey = true;
     ColumnDefinition userId = required("user_id", {ColumnKind::Uuid});
     userId.primaryKey = true;
-    ColumnDefinition formId = required("id", {ColumnKind::Uuid});
-    formId.primaryKey = true;
+    ColumnDefinition rowId = required("id", {ColumnKind::Uuid});
+    rowId.primaryKey = true;
     const std::vector<TableDefinition> released = {
         {"platform__module",
          {module, required("version", {ColumnKind::Integer}), required("updated_at", moment)}},
@@ -66,11 +66,15 @@ TEST(InstalledModules, ReleasedFormatStays) {
         {"platform__draft_key",
          {userId, required("key", {ColumnKind::String, 0, 0, 64}), required("created_at", moment)}},
         {"platform__open_form",
-         {formId,
+         {rowId,
           required("user_id", {ColumnKind::Uuid}),
           required("kind", {ColumnKind::String, 0, 0, 20}),
           required("record", name),
           {"record_id", {ColumnKind::Uuid}}}},
+        {"platform__postponed",
+         {rowId, required("user_id", {ColumnKind::Uuid}), required("record", name),
+          required("record_id", {ColumnKind::Uuid}), required("postponed_at", moment),
+          required("content", {ColumnKind::Text})}},
     };
     const std::vector<TableDefinition> tables = platform::storage::reorganizationTables();
     for (const TableDefinition& table : released) {
