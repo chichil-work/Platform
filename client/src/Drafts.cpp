@@ -179,20 +179,6 @@ const Item* findRenamed(const std::vector<Item>& items, const std::string& name)
     return renamed == items.end() ? nullptr : &*renamed;
 }
 
-std::shared_ptr<const kernel::RecordDescriptor> findRecord(const kernel::Schema& schema,
-                                                           const std::string& name) {
-    if (auto same = schema.find(name)) {
-        return same;
-    }
-    for (const auto& record : schema.records()) {
-        if (std::find(record->previousNames.begin(), record->previousNames.end(), name) !=
-            record->previousNames.end()) {
-            return record;
-        }
-    }
-    throw kernel::KernelError("Record " + name + " больше нет");
-}
-
 // Поля под нынешними именами. Те, которых больше нет или которым значение не подходит, убирает и
 // добавляет в lost.
 void adaptFields(const kernel::FieldSet& fields, std::vector<kernel::FieldValue>& values,
@@ -234,7 +220,10 @@ void adaptParts(const kernel::RecordDescriptor& descriptor, std::vector<Part>& p
 
 RestoredDraft restoreDraft(const kernel::Schema& schema, Draft draft) {
     kernel::ChangeSet& changes = draft.changes;
-    const auto descriptor = findRecord(schema, changes.record);
+    const auto descriptor = schema.findRenamed(changes.record);
+    if (!descriptor) {
+        throw kernel::KernelError("Record " + changes.record + " больше нет");
+    }
     const std::string place = descriptor->name + ' ' + changes.id.toString() + ": ";
     std::vector<std::string> lost;
     changes.record = descriptor->name;

@@ -43,6 +43,9 @@ std::vector<protocol::SavedRecord> readCommitted(const protocol::v1::Envelope& r
 protocol::v1::Envelope subscribeRequest(const std::vector<std::string>& records);
 void readSubscribed(const protocol::v1::Envelope& reply);
 
+protocol::v1::Envelope changeFormsRequest(const protocol::FormChanges& changes);
+std::vector<protocol::Form> readOpenForms(const protocol::v1::Envelope& reply);
+
 protocol::v1::Envelope pingRequest();
 void readPong(const protocol::v1::Envelope& reply);
 

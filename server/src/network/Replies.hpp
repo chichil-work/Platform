@@ -39,12 +39,16 @@ kernel::Commit readCommit(const protocol::v1::Commit& request, const kernel::Sch
 // InvalidRequest: Record не из schema.
 std::set<std::string> readSubscribe(const protocol::v1::Subscribe& request,
                                     const kernel::Schema& schema);
+// InvalidRequest: форм больше предела, неверная форма или Record не из schema.
+protocol::FormChanges readChangeForms(const protocol::v1::ChangeForms& request,
+                                      const kernel::Schema& schema);
 // Notify из начала очереди, не больше protocol::kMaxNotifyRecords записей; они из неё убираются.
 protocol::v1::Envelope takeNotify(ChangeQueue& queue);
 
 // Если записи не помещаются в одно сообщение, вместо них - отказ ResponseTooLarge.
 void setFetched(protocol::v1::Envelope& reply, const std::vector<protocol::FetchResult>& results);
 void setCommitted(protocol::v1::Envelope& reply, const std::vector<protocol::SavedRecord>& saved);
+void setOpenForms(protocol::v1::Envelope& reply, const std::vector<protocol::Form>& forms);
 // CommitRejected: ни одна запись пакета не сохранена.
 void setConflict(protocol::v1::Envelope& reply, const storage::RecordConflict& conflict);
 void setValidationFailure(protocol::v1::Envelope& reply,

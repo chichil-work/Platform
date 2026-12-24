@@ -87,6 +87,20 @@ std::shared_ptr<const RecordDescriptor> Schema::find(std::string_view name) cons
     return nullptr;
 }
 
+std::shared_ptr<const RecordDescriptor> Schema::findRenamed(std::string_view name) const noexcept {
+    if (auto same = find(name)) {
+        return same;
+    }
+    for (const auto& record : records_) {
+        for (const std::string& previous : record->previousNames) {
+            if (previous == name) {
+                return record;
+            }
+        }
+    }
+    return nullptr;
+}
+
 std::shared_ptr<const RecordDescriptor> Schema::get(std::string_view name) const {
     auto record = find(name);
     if (!record) {

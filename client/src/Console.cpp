@@ -33,6 +33,7 @@ constexpr const char* kHelp =
     "  opened                        открытые записи, текущая отмечена звёздочкой\n"
     "  use НОМЕР                     сделать текущей другую открытую запись\n"
     "  close [yes]                   закрыть запись, yes - вместе с несохранённым\n"
+    "Открытые записи - одни на всех устройствах, где вы вошли, несохранённое - у каждого своё.\n"
     "Команды для текущей записи:\n"
     "  show                          показать\n"
     "  set ПОЛЕ [ЗНАЧЕНИЕ]          изменить поле, без значения - очистить\n"
@@ -197,6 +198,8 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
                },
            .updated = [this](const RecordKey& key,
                              RecordUpdate update) { noticeUpdate(key, update); },
+           .formUpdated = [this](const RecordKey& key,
+                                 FormUpdate update) { noticeForm(key, update); },
            .lost =
                [this](const std::string& reason) {
                    // Причина повторяется при каждой попытке, хватит одного раза.
@@ -263,6 +266,8 @@ bool Console::execute(const std::string& line) {
         runUntil([&] { return arguments.empty() || !lost_; });
         if (!arguments.empty()) {
             run(arguments);
+            // Следующей командой может быть quit, а сервер ещё не знает, что открыто и закрыто.
+            runUntil([this] { return !workspace_.isSharing(); });
         }
     } catch (const UsageError& error) {
         output_ << error.what() << '\n';
@@ -305,6 +310,26 @@ void Console::noticeUpdate(const RecordKey& key, RecordUpdate update) {
     }
 }
 
+void Console::noticeForm(const RecordKey& key, FormUpdate update) {
+    const std::string name = key.record + ' ' + key.id.toString();
+    switch (update) {
+    case FormUpdate::Opened:
+        notice("Открыта на другом устройстве: " + name);
+        break;
+    case FormUpdate::Closed:
+        notice("Закрыта на другом устройстве: " + name);
+        break;
+    case FormUpdate::Kept:
+        notice("Закрыта на другом устройстве, здесь остаётся открытой: " + name);
+        return;
+    }
+    if (current_ == key) {
+        // Сама другую не выбирает: следующая команда изменила бы не ту запись.
+        current_.reset();
+        notice("Текущей записи нет, выберите её: opened, затем use НОМЕР");
+    }
+}
+
 void Console::printRecovered() {
     const RecoveredDrafts& recovered = workspace_.recovered();
     for (const std::string& problem : recovered.problems) {
@@ -321,6 +346,11 @@ void Console::printRecovered() {
     if (current_) {
         output_ << "Текущая запись: " << current_->record << ' ' << current_->id.toString()
                 << ". Все открытые - opened\n";
+    }
+    const std::size_t others = workspace_.elsewhere().size();
+    if (others > 0) {
+        output_ << "Открыто в прошлый раз или на другом устройстве: " << others
+                << ". Список - opened\n";
     }
 }
 
@@ -354,7 +384,11 @@ void Console::run(const Arguments& arguments) {
         create(arguments[1]);
     } else if (command == "open") {
         requireArguments(arguments, 3, "open RECORD ID");
-        open(arguments[1], arguments[2]);
+        const std::optional<kernel::Uuid> id = kernel::Uuid::parse(arguments[2]);
+        if (!id) {
+            throw UsageError("Неверный id: " + arguments[2]);
+        }
+        open({arguments[1], *id});
     } else if (command == "opened") {
         requireArguments(arguments, 1, "opened");
         listOpened();
@@ -402,12 +436,7 @@ void Console::create(const std::string& name) {
     output_ << "Новая запись " << name << ' ' << current_->id.toString() << '\n';
 }
 
-void Console::open(const std::string& name, const std::string& id) {
-    const std::optional<kernel::Uuid> uuid = kernel::Uuid::parse(id);
-    if (!uuid) {
-        throw UsageError("Неверный id: " + id);
-    }
-    const RecordKey key{name, *uuid};
+void Console::open(const RecordKey& key) {
     try {
         wait<void>([&](const auto& done) { workspace_.open(key, done); });
     } catch (const RecordMissing&) {
@@ -420,21 +449,33 @@ void Console::open(const std::string& name, const std::string& id) {
 }
 
 void Console::listOpened() {
-    const std::vector<RecordKey> keys = workspace_.opened();
+    const std::vector<RecordKey> keys = listed();
     if (keys.empty()) {
         output_ << "Открытых записей нет\n";
     }
+    const std::size_t loaded = workspace_.opened().size();
     for (std::size_t i = 0; i < keys.size(); ++i) {
-        output_ << (keys[i] == current_ ? "* " : "  ") << i + 1 << ". " << title(keys[i]) << '\n';
+        output_ << (keys[i] == current_ ? "* " : "  ") << i + 1 << ". ";
+        if (i < loaded) {
+            output_ << title(keys[i]) << '\n';
+        } else {
+            output_ << keys[i].record << ' ' << keys[i].id.toString()
+                    << ", здесь не загружена: use " << i + 1 << '\n';
+        }
     }
 }
 
 void Console::use(const std::string& number) {
-    const std::vector<RecordKey> keys = workspace_.opened();
+    const std::vector<RecordKey> keys = listed();
     if (keys.empty()) {
         throw UsageError("Открытых записей нет");
     }
-    current_ = keys[parseNumber(number, keys.size()) - 1];
+    const std::size_t index = parseNumber(number, keys.size()) - 1;
+    if (index >= workspace_.opened().size()) {
+        open(keys[index]);
+        return;
+    }
+    current_ = keys[index];
     show();
 }
 
@@ -659,6 +700,14 @@ void Console::printNextStep() {
     }
 }
 
+std::vector<RecordKey> Console::listed() const {
+    std::vector<RecordKey> keys = workspace_.opened();
+    for (const RecordKey& key : workspace_.elsewhere()) {
+        keys.push_back(key);
+    }
+    return keys;
+}
+
 std::string Console::title(const RecordKey& key) const {
     const kernel::Record& record = workspace_.record(key);
     std::string text = key.record + ' ' + key.id.toString();
@@ -672,6 +721,9 @@ std::string Console::title(const RecordKey& key) const {
         if (workspace_.isOutdated(key)) {
             text += ", на сервере уже другая";
         }
+        if (workspace_.isClosedElsewhere(key)) {
+            text += ", закрыта на другом устройстве";
+        }
     }
     if (record.isDeleted()) {
         text += ", помечена на удаление";
@@ -681,7 +733,7 @@ std::string Console::title(const RecordKey& key) const {
 
 const RecordKey& Console::current() const {
     if (!current_) {
-        throw UsageError("Нет открытой записи: new RECORD или open RECORD ID");
+        throw UsageError("Нет открытой записи: new RECORD, open RECORD ID или use НОМЕР");
     }
     return *current_;
 }

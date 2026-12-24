@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace platform::protocol {
 
@@ -32,6 +33,12 @@ inline constexpr std::size_t kMaxNotifyRecords = 1000;
 // Разных записей в очереди уведомлений одного соединения. Не помещается - клиент не успевает
 // читать, и сервер закрывает соединение (D-085).
 inline constexpr std::size_t kMaxQueuedChanges = 10'000;
+
+// Форм, которые сервер помнит открытыми у одного пользователя (D-095).
+inline constexpr std::size_t kMaxOpenForms = 200;
+
+// Форм в каждом поле одного ChangeForms.
+inline constexpr std::size_t kMaxFormChanges = 1000;
 
 // Почему сервер отказал. Те же числа - в envelope.proto.
 enum class ErrorCode : int {
@@ -96,6 +103,29 @@ struct ChangedRecord {
     kernel::Uuid id;
     // Новая версия.
     std::int64_t version = 0;
+};
+
+// Вид открытой формы (D-095).
+enum class FormKind {
+    // Карточка записи.
+    Record,
+    // Список записей Record.
+    List
+};
+
+struct Form {
+    FormKind kind = FormKind::Record;
+    std::string record;
+    // Только у карточки.
+    std::optional<kernel::Uuid> id = {};
+
+    friend bool operator==(const Form&, const Form&) = default;
+};
+
+// Что пользователь закрыл и открыл. Сначала закрывается, потом открывается.
+struct FormChanges {
+    std::vector<Form> closed = {};
+    std::vector<Form> opened = {};
 };
 
 // SHA-256 описания схемы, 32 байта (D-064).

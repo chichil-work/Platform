@@ -69,6 +69,9 @@ struct ConnectionEvents {
     // Соединения больше нет, reason - текст для пользователя. Один раз, после отказов на все
     // запросы, которые остались без ответа.
     std::function<void(const std::string& reason)> closed = {};
+    // Пользователь открыл или закрыл что-то на другом устройстве (D-095): список отдаёт
+    // changeForms.
+    std::function<void()> workspaceChanged = {};
 };
 
 // D-093.
@@ -120,6 +123,8 @@ public:
                Callback<std::vector<protocol::FetchResult>> done);
     void commit(const kernel::Commit& commit, Callback<std::vector<protocol::SavedRecord>> done);
     void subscribe(const std::vector<std::string>& records, Callback<void> done);
+    void changeForms(const protocol::FormChanges& changes,
+                     Callback<std::vector<protocol::Form>> done);
 
     // На сейчас, с точностью до сообщения.
     Traffic traffic() const noexcept;

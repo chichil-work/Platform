@@ -43,6 +43,7 @@ private:
     // То, что нужно вывести между командами: приглашение после этого печатается ещё раз.
     void notice(const std::string& text);
     void noticeUpdate(const RecordKey& key, RecordUpdate update);
+    void noticeForm(const RecordKey& key, FormUpdate update);
     // Что вернулось из черновиков прошлого запуска. Последняя такая запись становится текущей.
     void printRecovered();
     // Выполняет задачи очереди, пока done не вернёт true. ConnectionError, если рабочее место
@@ -53,7 +54,7 @@ private:
 
     void run(const Arguments& arguments);
     void create(const std::string& name);
-    void open(const std::string& name, const std::string& id);
+    void open(const RecordKey& key);
     void listOpened();
     void use(const std::string& number);
     void close(const Arguments& arguments);
@@ -72,6 +73,8 @@ private:
     void printConflict(const RecordKey& key);
     // Чего ждёт текущая запись после resolve и choose.
     void printNextStep();
+    // Всё, что показывает opened: открытое здесь, за ним - ещё не загруженное.
+    std::vector<RecordKey> listed() const;
     // Ключ и состояние записи одной строкой.
     std::string title(const RecordKey& key) const;
     // Текущая запись. Если её нет - ошибка команды.

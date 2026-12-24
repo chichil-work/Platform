@@ -60,8 +60,8 @@ std::string createIn(Dialog& dialog, const std::string& record) {
 
 } // namespace
 
-// Конфликт, несколько открытых записей, обрыв связи, уведомление и отказ в правах - через команды
-// консольного клиента.
+// Конфликт, несколько открытых записей, в том числе на двух терминалах, обрыв связи, уведомление и
+// отказ в правах - через команды консольного клиента.
 TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     InfobaseManager databases = manager(installedModules());
     databases.create(name_);
@@ -89,7 +89,10 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     Dialog second({proxy.address(server.address()), name_, "admin"}, "секрет");
     const std::string openProduct = "open trade_product " + product;
     EXPECT_TRUE(contains(first.run(openProduct), "title = Болт М8"));
-    EXPECT_TRUE(contains(second.run(openProduct), "версия 1"));
+    // Открытое на одном терминале есть и на другом (D-090).
+    const std::string shared = second.run("opened");
+    EXPECT_TRUE(contains(shared, "1. trade_unit " + unit + ", здесь не загружена")) << shared;
+    EXPECT_TRUE(contains(second.run("use 2"), "trade_product " + product + ", версия 1"));
     // Раньше, чем сохранит первый: запись без своих правок обновилась бы сама.
     second.run("set title \"Болт М12\"");
     first.run("set title \"Болт М10\"");
@@ -119,6 +122,8 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 4"));
     const std::string heard = second.run("watch 3 trade_product");
     EXPECT_TRUE(contains(heard, "Изменена trade_product " + product + ": версия 4")) << heard;
+    // Единицу закрыл первый.
+    EXPECT_FALSE(contains(second.run("opened"), unit));
 
     Dialog user({server.address(), name_, "user"}, "пароль");
     EXPECT_TRUE(contains(user.run(openProduct), "записи нет"));

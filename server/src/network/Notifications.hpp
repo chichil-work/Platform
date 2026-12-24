@@ -8,7 +8,8 @@
 #include <memory>
 #include <vector>
 
-// Уведомления об изменениях (D-068, D-085). Всё - только из потока сети.
+// Уведомления об изменениях записей (D-068, D-085) и рабочего места (D-095). Всё - только из потока
+// сети.
 namespace platform::server {
 
 class ServedInfobase;
@@ -29,5 +30,10 @@ void publishChanges(SessionContext& server, const boost::asio::any_io_executor& 
                     std::shared_ptr<ServedInfobase> infobase, std::shared_ptr<Session> author,
                     std::vector<protocol::ChangedRecord> written,
                     const std::vector<protocol::SavedRecord>& saved);
+
+// Сообщает остальным соединениям того же пользователя в этой базе, что author изменил список
+// открытых форм. author уже вошёл.
+void publishWorkspaceChange(const SessionContext& server, const ServedInfobase& infobase,
+                            const Session& author);
 
 } // namespace platform::server

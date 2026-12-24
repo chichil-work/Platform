@@ -59,6 +59,8 @@ add_library(platform_server_core STATIC
     src/network/Session.cpp
     src/network/Session.hpp
     src/network/StopSignalsBlock.hpp
+    src/OpenForms.cpp
+    src/OpenForms.hpp
     src/Password.cpp
     src/Password.hpp
     src/PlatformUpdates.cpp

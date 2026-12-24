@@ -70,12 +70,16 @@ public:
     // Вошёл в эту базу и подписан хотя бы на один Record из changes.
     bool awaits(const ServedInfobase& infobase,
                 const std::vector<protocol::ChangedRecord>& changes) const noexcept;
-    // Только после входа, см. awaits.
+    // Вошёл в эту базу под этим пользователем.
+    bool belongsTo(const ServedInfobase& infobase, const kernel::Uuid& user) const noexcept;
+    // Только после входа, см. awaits и belongsTo.
     const kernel::Uuid& userId() const { return user_->id; }
     // Ставит в очередь уведомления о тех changes, на чьи Record подписан и какие вправе читать.
     // Очередь переполнена - закрывает соединение.
     void notify(const std::vector<protocol::ChangedRecord>& changes,
                 const storage::AccessRights& rights);
+    // Ставит в очередь сообщение, что список открытых форм изменило другое соединение (D-095).
+    void notifyWorkspaceChanged();
 
 private:
     // Читает запросы и отвечает на них, пока соединение не пора закрыть.
@@ -99,6 +103,8 @@ private:
     boost::asio::awaitable<void> commit(const protocol::v1::Commit& request,
                                         protocol::v1::Envelope& reply);
     void subscribe(const protocol::v1::Subscribe& request, protocol::v1::Envelope& reply);
+    boost::asio::awaitable<void> changeForms(const protocol::v1::ChangeForms& request,
+                                             protocol::v1::Envelope& reply);
     bool lost() const noexcept;
     // Ответ на запрос к потерянной базе. Заодно закрывает остальные её соединения.
     void replyLost(protocol::v1::Envelope& reply);
@@ -117,6 +123,8 @@ private:
     // Record, об изменении которых сообщать.
     std::set<std::string> subscriptions_;
     ChangeQueue changes_;
+    // Сказать клиенту, что список открытых форм изменился. Сколько раз - неважно.
+    bool workspaceChanged_ = false;
     // Ответ, который писатель ещё не отправил.
     const protocol::v1::Envelope* reply_ = nullptr;
     bool writing_ = false;

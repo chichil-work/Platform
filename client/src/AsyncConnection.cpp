@@ -226,6 +226,14 @@ void AsyncConnection::State::accept(const v1::Envelope& message) {
         });
         return;
     }
+    if (message.request() == 0 && message.has_workspace_changed()) {
+        deliver([target = events] {
+            if (target->workspaceChanged) {
+                target->workspaceChanged();
+            }
+        });
+        return;
+    }
     if (pending.empty() || message.request() != pending.front().number) {
         throw protocol::ProtocolError("Сервер ответил не на тот запрос");
     }
@@ -396,6 +404,12 @@ void AsyncConnection::commit(const kernel::Commit& commit,
 void AsyncConnection::subscribe(const std::vector<std::string>& records, Callback<void> done) {
     state_->send(subscribeRequest(records),
                  state_->finishWith<void>(&readSubscribed, std::move(done)));
+}
+
+void AsyncConnection::changeForms(const protocol::FormChanges& changes,
+                                  Callback<std::vector<protocol::Form>> done) {
+    state_->send(changeFormsRequest(changes),
+                 state_->finishWith<std::vector<protocol::Form>>(&readOpenForms, std::move(done)));
 }
 
 Traffic AsyncConnection::traffic() const noexcept {

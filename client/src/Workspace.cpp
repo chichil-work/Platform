@@ -79,6 +79,18 @@ struct Workspace::Merge {
 };
 
 struct Workspace::Entry {
+    // Что об открытой записи знает сервер (D-095).
+    enum class Form {
+        // Ничего: запись новая или про неё ещё не сообщили.
+        Local,
+        // Сообщили, ответа ещё нет.
+        Sent,
+        // Открыта на всех устройствах.
+        Shared,
+        // Закрыта на другом устройстве, а здесь осталась.
+        Detached
+    };
+
     RecordKey key;
     kernel::Record record;
     // Снимок, относительно которого сделаны правки. У новой записи его нет.
@@ -94,6 +106,7 @@ struct Workspace::Entry {
     std::optional<kernel::Uuid> draft = {};
     // Правки изменились после записи черновика.
     bool draftChanged = false;
+    Form form = Form::Local;
 
     // Последняя версия с сервера, которую учли. nullptr у новой записи.
     const Snapshot& known() const noexcept { return merge ? merge->theirs : base; }
@@ -167,6 +180,10 @@ bool Workspace::isOutdated(const RecordKey& key) const {
     return entry(key).outdated;
 }
 
+bool Workspace::isClosedElsewhere(const RecordKey& key) const {
+    return entry(key).form == Entry::Form::Detached;
+}
+
 RecordKey Workspace::create(const std::string& record) {
     kernel::Record created = kernel::Record::create(schema_.get(record));
     RecordKey key{record, created.id()};
@@ -193,31 +210,54 @@ void Workspace::open(const RecordKey& key, Callback<void> done) {
                     entries_.push_back(
                         {key, kernel::Record::fromSnapshot(descriptor, *snapshot), snapshot});
                     current = &entries_.back();
+                    // Пока шёл ответ, прежнюю запись могли закрыть на другом устройстве.
+                    heard_.try_emplace(key, 0);
                 } else {
                     takeFresh(*current, snapshot);
                 }
                 settle(*current);
+                std::erase(elsewhere_, key);
+                closed_.erase(key);
+                if (current->form == Entry::Form::Local || current->form == Entry::Form::Detached) {
+                    current->form = Entry::Form::Local;
+                    shareForms();
+                }
             });
             if (findEntry(entries_, key) == nullptr) {
                 heard_.erase(key);
+                // Записи нет или её больше нельзя читать: сервер уберёт её из открытых.
+                shareForms();
             }
             done(std::move(answer));
         });
 }
 
 void Workspace::close(const RecordKey& key) {
-    const Entry* closed = &idle(key);
     // Копия: key может быть ссылкой на саму запись.
-    const RecordKey forgotten = key;
-    if (drafts_ && closed->draft) {
+    const RecordKey closed = key;
+    bool shared = std::erase(elsewhere_, closed) > 0;
+    if (!shared) {
+        const Entry::Form form = idle(closed).form;
+        shared = form == Entry::Form::Sent || form == Entry::Form::Shared;
+        forget(closed);
+    }
+    if (shared) {
+        closed_.insert(closed);
+        shareForms();
+    }
+}
+
+void Workspace::forget(const RecordKey& key) {
+    const Entry& forgotten = entry(key);
+    if (drafts_ && forgotten.draft) {
         try {
-            drafts_->remove(*closed->draft);
+            drafts_->remove(*forgotten.draft);
         } catch (const std::exception& error) {
             failDrafts(error.what());
         }
     }
-    entries_.erase(entries_.begin() + (closed - entries_.data()));
-    heard_.erase(forgotten);
+    entries_.erase(entries_.begin() + (&forgotten - entries_.data()));
+    heard_.erase(key);
 }
 
 void Workspace::edit(const RecordKey& key, const std::function<void(kernel::Record&)>& change) {
@@ -284,6 +324,10 @@ Workspace::Request Workspace::prepareCommit(const Entry& sent,
             });
             writeDraft(saved);
             settle(saved);
+            // Новую запись до первого сохранения другим устройствам не показать.
+            if (!answer.failure() && saved.form == Entry::Form::Local) {
+                shareForms();
+            }
             done(std::move(answer));
         });
 }
@@ -365,7 +409,7 @@ void Workspace::connect(std::chrono::milliseconds pause) {
         address_, executor_,
         ConnectionEvents{
             [this](const std::vector<protocol::ChangedRecord>& changes) { hear(changes); },
-            [this](const std::string& reason) { lose(reason); }},
+            [this](const std::string& reason) { lose(reason); }, [this] { shareForms(); }},
         timeouts);
     connection_->openInfobase(infobase_, schema_, [this](Result<kernel::Uuid> opened) {
         if (opened.failure()) {
@@ -394,6 +438,9 @@ void Workspace::connect(std::chrono::milliseconds pause) {
 void Workspace::dropConnection() {
     past_ = traffic();
     connection_.reset();
+    // Ответа не будет, restore отправит всё заново.
+    sharing_ = false;
+    shareAgain_ = false;
 }
 
 void Workspace::restore(const User& user) {
@@ -409,7 +456,8 @@ void Workspace::restore(const User& user) {
     if (first) {
         recoverDrafts();
     }
-    restoring_ = 1;
+    // Подписка и список открытого.
+    restoring_ = 2;
     sendSubscription([this](Result<void> subscribed) {
         if (subscribed.failure()) {
             refuse(subscribed.failure());
@@ -421,6 +469,7 @@ void Workspace::restore(const User& user) {
     for (const auto& [number, repeat] : requests_) {
         repeat();
     }
+    sendForms([this] { finishRestoring(); });
     for (const Entry& opened : entries_) {
         // Новую запись, которую ещё не отправляли, сверять не с чем.
         if (opened.base || opened.busy) {
@@ -647,6 +696,129 @@ void Workspace::announceUpdate(const RecordKey& key, std::optional<RecordUpdate>
     });
 }
 
+void Workspace::shareForms() {
+    if (link_ != Link::Restoring && link_ != Link::Online) {
+        return;
+    }
+    if (sharing_) {
+        shareAgain_ = true;
+    } else {
+        sendForms([] {});
+    }
+}
+
+void Workspace::sendForms(std::function<void()> answered) {
+    const auto formOf = [](const RecordKey& key) {
+        return protocol::Form{protocol::FormKind::Record, key.record, key.id};
+    };
+    protocol::FormChanges changes;
+    for (const RecordKey& key : closed_) {
+        changes.closed.push_back(formOf(key));
+    }
+    for (Entry& opened : entries_) {
+        const bool unknown = opened.form == Entry::Form::Local || opened.form == Entry::Form::Sent;
+        if (unknown && !opened.record.isNew() && changes.opened.size() < protocol::kMaxOpenForms) {
+            opened.form = Entry::Form::Sent;
+            changes.opened.push_back(formOf(opened.key));
+        }
+    }
+    sharing_ = true;
+    connection_->changeForms(changes, [this, closed = closed_, answered = std::move(answered)](
+                                          Result<std::vector<protocol::Form>> result) {
+        if (isUnanswered(result.failure())) {
+            return;
+        }
+        sharing_ = false;
+        // Отказ работе не мешает: несообщённое уйдёт со следующим запросом.
+        if (!result.failure()) {
+            for (const RecordKey& key : closed) {
+                closed_.erase(key);
+            }
+            takeForms(result.get());
+        }
+        if (std::exchange(shareAgain_, false)) {
+            shareForms();
+        }
+        answered();
+    });
+}
+
+void Workspace::takeForms(const std::vector<protocol::Form>& forms) {
+    // Вызывающий ещё ждёт ответа на login: список он прочитает сам, а записи из черновиков должен
+    // найти открытыми.
+    const bool entering = greeting_ != nullptr;
+    std::set<RecordKey> listed;
+    std::vector<RecordKey> others;
+    for (const protocol::Form& form : forms) {
+        // Списки записей клиент пока не открывает и чужие не трогает.
+        if (form.kind != protocol::FormKind::Record || !form.id) {
+            continue;
+        }
+        RecordKey key{form.record, *form.id};
+        // Закрыли здесь, пока шёл ответ.
+        if (closed_.contains(key)) {
+            continue;
+        }
+        listed.insert(key);
+        if (findEntry(entries_, key) == nullptr) {
+            others.push_back(std::move(key));
+        }
+    }
+
+    const std::vector<RecordKey> before = std::exchange(elsewhere_, std::move(others));
+    if (!entering) {
+        for (const RecordKey& key : elsewhere_) {
+            if (std::find(before.begin(), before.end(), key) == before.end()) {
+                announceForm(key, FormUpdate::Opened);
+            }
+        }
+        for (const RecordKey& key : before) {
+            if (!listed.contains(key)) {
+                announceForm(key, FormUpdate::Closed);
+            }
+        }
+    }
+
+    std::vector<RecordKey> closed;
+    for (Entry& opened : entries_) {
+        if (listed.contains(opened.key)) {
+            opened.form = Entry::Form::Shared;
+        } else if (opened.form == Entry::Form::Sent) {
+            // Сервер не принял: открытых уже слишком много или записи нет.
+            opened.form = Entry::Form::Local;
+        } else if (opened.form == Entry::Form::Shared) {
+            if (entering || opened.busy || opened.isModified()) {
+                opened.form = Entry::Form::Detached;
+                announceForm(opened.key, FormUpdate::Kept);
+            } else {
+                closed.push_back(opened.key);
+            }
+        }
+    }
+    for (const RecordKey& key : closed) {
+        forget(key);
+        announceForm(key, FormUpdate::Closed);
+    }
+}
+
+void Workspace::announceForm(const RecordKey& key, FormUpdate update) {
+    announce([this, key, update](const WorkspaceEvents& events) {
+        // Пока событие ждало очереди, запись могли снова открыть или закрыть.
+        FormUpdate current = FormUpdate::Closed;
+        if (const Entry* opened = findEntry(entries_, key)) {
+            if (opened->form != Entry::Form::Detached) {
+                return;
+            }
+            current = FormUpdate::Kept;
+        } else if (std::find(elsewhere_.begin(), elsewhere_.end(), key) != elsewhere_.end()) {
+            current = FormUpdate::Opened;
+        }
+        if (events.formUpdated && current == update) {
+            events.formUpdated(key, update);
+        }
+    });
+}
+
 void Workspace::recoverDrafts() {
     if (draftsFolder_.empty()) {
         return;
@@ -703,6 +875,10 @@ void Workspace::recoverDraft(const kernel::Uuid& file, const std::optional<Draft
     entries_.push_back({key, std::move(restored->record), std::move(restored->base)});
     Entry& opened = entries_.back();
     opened.draft = file;
+    if (opened.base) {
+        // До выхода запись была открыта везде. Нет её в списке сервера - значит, с тех пор закрыли.
+        opened.form = Entry::Form::Shared;
+    }
     if (!restored->commit) {
         scheduleDraft(opened);
         if (opened.isModified()) {

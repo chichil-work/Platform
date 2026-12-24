@@ -173,6 +173,39 @@ message Notify {
   repeated ChangedRecord records = 1;
 }
 
+// Вид открытой формы. Как она выглядит, решает клиент.
+enum FormKind {
+  FORM_KIND_UNSPECIFIED = 0;
+  // Карточка записи.
+  FORM_KIND_RECORD = 1;
+  // Список записей Record.
+  FORM_KIND_LIST = 2;
+}
+
+message Form {
+  FormKind kind = 1;
+  string record = 2;
+  // 16 байт у карточки, у списка пусто.
+  bytes id = 3;
+}
+
+// Что пользователь закрыл и открыл на этом устройстве (D-095), после входа. Без изменений - просто
+// запрос списка. Не больше 1000 форм в каждом поле. Повтор безвреден.
+message ChangeForms {
+  repeated Form closed = 1;
+  repeated Form opened = 2;
+}
+
+// Все открытые формы пользователя в этой базе, в порядке открытия. Формы, которые открыть нельзя, и
+// формы сверх предела сюда не попадают.
+message OpenForms {
+  repeated Form forms = 1;
+}
+
+// Список открытых форм изменило другое соединение того же пользователя. Сообщение по почину
+// сервера, сам список клиент запрашивает через ChangeForms.
+message WorkspaceChanged {}
+
 message Envelope {
   // Номер запроса, его выбирает клиент. Ответ несёт номер своего запроса, сообщение по почину
   // сервера - 0.
@@ -195,5 +228,8 @@ message Envelope {
     Subscribe subscribe = 16;
     Subscribed subscribed = 17;
     Notify notify = 18;
+    ChangeForms change_forms = 19;
+    OpenForms open_forms = 20;
+    WorkspaceChanged workspace_changed = 21;
   }
 }

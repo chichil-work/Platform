@@ -204,6 +204,8 @@ void ServerConnection::State::accept(v1::Envelope message) {
         for (protocol::ChangedRecord& change : readNotify(message.notify())) {
             changes.push_back(std::move(change));
         }
+    } else if (message.request() == 0 && message.has_workspace_changed()) {
+        // Список открытых форм отдаёт changeForms, следить за ним здесь некому.
     } else if (message.request() != 0 && message.request() == awaited && !response) {
         response = std::move(message);
     } else {
@@ -248,6 +250,10 @@ void ServerConnection::subscribe(const std::vector<std::string>& records) {
 std::vector<protocol::ChangedRecord>
 ServerConnection::waitForChanges(std::chrono::milliseconds timeout) {
     return state_->waitForChanges(timeout);
+}
+
+std::vector<protocol::Form> ServerConnection::changeForms(const protocol::FormChanges& changes) {
+    return readOpenForms(state_->request(changeFormsRequest(changes)));
 }
 
 void ServerConnection::ping() {

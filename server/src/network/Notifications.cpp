@@ -129,4 +129,13 @@ void publishChanges(SessionContext& server, const asio::any_io_executor& network
                    asio::detached);
 }
 
+void publishWorkspaceChange(const SessionContext& server, const ServedInfobase& infobase,
+                            const Session& author) {
+    for (const std::shared_ptr<Session>& session : server.sessions) {
+        if (session.get() != &author && session->belongsTo(infobase, author.userId())) {
+            session->notifyWorkspaceChanged();
+        }
+    }
+}
+
 } // namespace platform::server

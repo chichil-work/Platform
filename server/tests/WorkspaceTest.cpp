@@ -2,6 +2,7 @@
 #include "RunningServer.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
+#include <platform/client/ServerConnection.hpp>
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
 #include <platform/kernel/Decimal.hpp>
@@ -9,6 +10,7 @@
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/Value.hpp>
+#include <platform/protocol/Protocol.hpp>
 
 #include <gtest/gtest.h>
 
@@ -30,11 +32,13 @@ using platform::client::Choice;
 using platform::client::CommitConflict;
 using platform::client::ConflictAction;
 using platform::client::Difference;
+using platform::client::FormUpdate;
 using platform::client::RecordKey;
 using platform::client::RecordMissing;
 using platform::client::RecordUpdate;
 using platform::client::Result;
 using platform::client::ServerAddress;
+using platform::client::ServerConnection;
 using platform::client::ServerError;
 using platform::client::TaskQueue;
 using platform::client::User;
@@ -47,6 +51,9 @@ using platform::kernel::Schema;
 using platform::kernel::Uuid;
 using platform::kernel::Value;
 using platform::protocol::ErrorCode;
+using platform::protocol::Form;
+using platform::protocol::FormChanges;
+using platform::protocol::FormKind;
 using platform::protocol::SavedRecord;
 using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
@@ -85,6 +92,8 @@ public:
         : workspace(address, infobase, schema, drafts, queue.executor(),
                     {.updated = [this](const RecordKey& key,
                                        RecordUpdate update) { updates.emplace_back(key, update); },
+                     .formUpdated = [this](const RecordKey& key,
+                                           FormUpdate update) { forms.emplace_back(key, update); },
                      .restored = [this] { ++restored; },
                      .refused = [this](const ServerError& error) { refusal = error.code(); }}),
           user_(user) {
@@ -103,17 +112,31 @@ public:
         updates.clear();
         return heard;
     }
+    bool waitForm(const RecordKey& key, FormUpdate update) {
+        const std::pair<RecordKey, FormUpdate> expected{key, update};
+        const bool heard = waitUntil(
+            [&] { return std::find(forms.begin(), forms.end(), expected) != forms.end(); });
+        forms.clear();
+        return heard;
+    }
 
     void open(const RecordKey& key) {
         waitReply<void>(queue, [&](const auto& done) { workspace.open(key, done); });
+        waitShared();
+    }
+    void close(const RecordKey& key) {
+        workspace.close(key);
+        waitShared();
     }
     void set(const RecordKey& key, const std::string& field, const Value& value) {
         workspace.edit(key, [&](Record& record) { record.set(field, value); });
     }
     // Новая версия.
     std::int64_t save(const RecordKey& key) {
-        return waitReply<SavedRecord>(queue, [&](const auto& done) { workspace.save(key, done); })
-            .version;
+        const SavedRecord saved =
+            waitReply<SavedRecord>(queue, [&](const auto& done) { workspace.save(key, done); });
+        waitShared();
+        return saved.version;
     }
     std::vector<Difference> resolve(const RecordKey& key, ConflictAction action) {
         return waitReply<std::vector<Difference>>(
@@ -127,12 +150,18 @@ public:
     }
 
     std::vector<std::pair<RecordKey, RecordUpdate>> updates;
+    std::vector<std::pair<RecordKey, FormUpdate>> forms;
     int restored = 0;
     ErrorCode refusal = ErrorCode::Unspecified;
     TaskQueue queue;
     Workspace workspace;
 
 private:
+    // Сервер узнал, что здесь открыли и закрыли: дальше об этом узнают другие рабочие места.
+    void waitShared() {
+        EXPECT_TRUE(waitUntil([this] { return !workspace.isSharing(); }));
+    }
+
     const std::string user_;
 };
 
@@ -471,5 +500,119 @@ TEST_F(InfobaseTest, WorkspaceKeepsDrafts) {
         EXPECT_EQ(desk->workspace.recovered().problems.size(), 1U);
         desk.reset();
         EXPECT_TRUE(start()->workspace.recovered().problems.empty());
+    }
+}
+
+// Открытое - одно на всех устройствах пользователя и переживает перезапуск сервера, а правки у
+// каждого устройства свои (D-090, D-095).
+TEST_F(InfobaseTest, DevicesShareWorkspace) {
+    const Schema schema = firstVersion();
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    databases.setPassword(name_, "user", "секрет");
+    auto server = std::make_unique<RunningServer>(manager(schema));
+    TestProxy proxy(server->port());
+    using Keys = std::vector<RecordKey>;
+
+    Desk first(proxy.address(server->address()), name_, schema);
+    auto second = std::make_unique<Desk>(server->address(), name_, schema);
+    const auto create = [&first](const std::string& title) {
+        const RecordKey key = first.workspace.create("trade_product");
+        first.set(key, "title", text(title));
+        EXPECT_EQ(first.save(key), 1);
+        return key;
+    };
+    RecordKey bolt;
+    {
+        SCOPED_TRACE("открыли на одном устройстве");
+        const Desk stranger(server->address(), name_, schema, {}, "user");
+        const std::uint64_t before = stranger.workspace.traffic().received;
+        // Новой записи до первого сохранения на других устройствах нет.
+        first.workspace.create("trade_product");
+        bolt = create("Болт");
+        EXPECT_TRUE(second->waitForm(bolt, FormUpdate::Opened));
+        EXPECT_EQ(second->workspace.elsewhere(), Keys{bolt});
+        EXPECT_TRUE(second->workspace.opened().empty());
+        EXPECT_EQ(stranger.workspace.traffic().received, before);
+
+        second->open(bolt);
+        EXPECT_TRUE(second->workspace.elsewhere().empty());
+        EXPECT_EQ(second->workspace.record(bolt).get("title"), text("Болт"));
+    }
+    {
+        SCOPED_TRACE("закрыли на одном устройстве");
+        first.close(bolt);
+        EXPECT_TRUE(second->waitForm(bolt, FormUpdate::Closed));
+        EXPECT_TRUE(second->workspace.opened().empty());
+        EXPECT_TRUE(second->workspace.elsewhere().empty());
+    }
+    {
+        SCOPED_TRACE("запись с правками не закрывается вслед за другим устройством");
+        first.open(bolt);
+        EXPECT_TRUE(second->waitForm(bolt, FormUpdate::Opened));
+        first.set(bolt, "price", price(2));
+        // Закрыть можно и не загружая.
+        second->close(bolt);
+        EXPECT_TRUE(first.waitForm(bolt, FormUpdate::Kept));
+        EXPECT_TRUE(first.workspace.isClosedElsewhere(bolt));
+        EXPECT_EQ(first.save(bolt), 2);
+        EXPECT_TRUE(first.workspace.isClosedElsewhere(bolt));
+        first.open(bolt);
+        EXPECT_FALSE(first.workspace.isClosedElsewhere(bolt));
+        EXPECT_TRUE(second->waitForm(bolt, FormUpdate::Opened));
+    }
+    const RecordKey washer = create("Шайба");
+    {
+        SCOPED_TRACE("закрыли без связи, сервер перезапущен");
+        second.reset();
+        const auto certificate = server->certificate();
+        server.reset();
+        EXPECT_TRUE(first.waitUntil([&first] { return !first.workspace.isOnline(); }));
+        first.workspace.close(bolt);
+        server = std::make_unique<RunningServer>(manager(schema), OpenedInfobases{},
+                                                 platform::server::NetworkTimeouts{}, nullptr,
+                                                 certificate);
+        proxy.connectTo(server->port());
+        EXPECT_TRUE(first.waitUntil([&first] { return first.restored == 1; }));
+        const Desk third(server->address(), name_, schema);
+        EXPECT_EQ(third.workspace.elsewhere(), Keys{washer});
+    }
+    {
+        SCOPED_TRACE("списки, права и предел");
+        const auto connect = [&](const std::string& user) {
+            auto connection = std::make_unique<ServerConnection>(server->address());
+            connection->openInfobase(name_, schema);
+            EXPECT_THROW(connection->changeForms({}), ServerError);
+            connection->login(user, "секрет");
+            return connection;
+        };
+        const Form card{FormKind::Record, "trade_product", washer.id};
+        const Form list{FormKind::List, "trade_product"};
+        const auto admin = connect("admin");
+        // Повтор второй формы не создаёт.
+        EXPECT_EQ(admin->changeForms({{}, {list, card}}), (std::vector<Form>{card, list}));
+        const Desk third(server->address(), name_, schema);
+        EXPECT_EQ(third.workspace.elsewhere(), Keys{washer});
+        EXPECT_EQ(admin->changeForms({{list}, {}}), std::vector<Form>{card});
+        EXPECT_THROW(admin->changeForms({{}, {{FormKind::List, "nothing"}}}), ServerError);
+        // У пользователя нет права читать товары.
+        EXPECT_TRUE(connect("user")->changeForms({{}, {card, list}}).empty());
+
+        execute(name_, "INSERT INTO trade_product (id, version, deleted, created_by, created_at, "
+                       "updated_by, updated_at) SELECT ('00000000-0000-7000-8000-' || "
+                       "lpad(n::text, 12, '0'))::uuid, 1, false, created_by, created_at, "
+                       "updated_by, updated_at FROM trade_product, generate_series(100, 350) n "
+                       "WHERE title = 'Шайба'");
+        FormChanges many;
+        for (int n = 100; n <= 350; ++n) {
+            many.opened.push_back(
+                {FormKind::Record, "trade_product",
+                 Uuid::parse("00000000-0000-7000-8000-000000000" + std::to_string(n))});
+        }
+        EXPECT_EQ(admin->changeForms(many).size(), platform::protocol::kMaxOpenForms);
+        // Записей больше нет - нет и форм.
+        execute(name_, "DELETE FROM trade_product WHERE title IS NULL");
+        EXPECT_EQ(admin->changeForms({}), std::vector<Form>{card});
     }
 }

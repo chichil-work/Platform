@@ -24,6 +24,8 @@ public:
 
     // nullptr, если Record нет.
     std::shared_ptr<const RecordDescriptor> find(std::string_view name) const noexcept;
+    // Как find, а если такого имени нет - Record, у которого оно прежнее (D-051).
+    std::shared_ptr<const RecordDescriptor> findRenamed(std::string_view name) const noexcept;
     // KernelError, если Record нет.
     std::shared_ptr<const RecordDescriptor> get(std::string_view name) const;
 

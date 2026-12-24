@@ -194,6 +194,28 @@ void readSubscribed(const v1::Envelope& reply) {
     require(reply.has_subscribed());
 }
 
+v1::Envelope changeFormsRequest(const protocol::FormChanges& changes) {
+    v1::Envelope message;
+    // И без изменений - ChangeForms: так запрашивают список.
+    v1::ChangeForms& request = *message.mutable_change_forms();
+    for (const protocol::Form& form : changes.closed) {
+        protocol::toMessage(form, *request.add_closed());
+    }
+    for (const protocol::Form& form : changes.opened) {
+        protocol::toMessage(form, *request.add_opened());
+    }
+    return message;
+}
+
+std::vector<protocol::Form> readOpenForms(const v1::Envelope& reply) {
+    require(reply.has_open_forms());
+    std::vector<protocol::Form> forms;
+    for (const v1::Form& form : reply.open_forms().forms()) {
+        forms.push_back(protocol::fromMessage(form));
+    }
+    return forms;
+}
+
 v1::Envelope pingRequest() {
     v1::Envelope message;
     message.mutable_ping();

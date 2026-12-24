@@ -78,6 +78,29 @@ std::set<std::string> readSubscribe(const v1::Subscribe& request, const kernel::
     return records;
 }
 
+protocol::FormChanges readChangeForms(const v1::ChangeForms& request,
+                                      const kernel::Schema& schema) {
+    const auto read = [&schema](const auto& messages) {
+        if (static_cast<std::size_t>(messages.size()) > protocol::kMaxFormChanges) {
+            throw InvalidRequest("В одном запросе не больше " +
+                                 std::to_string(protocol::kMaxFormChanges) + " форм");
+        }
+        std::vector<protocol::Form> forms;
+        for (const v1::Form& message : messages) {
+            forms.push_back(protocol::fromMessage(message));
+            if (!schema.find(forms.back().record)) {
+                throw InvalidRequest("Неизвестный Record «" + forms.back().record + "»");
+            }
+        }
+        return forms;
+    };
+    try {
+        return {read(request.closed()), read(request.opened())};
+    } catch (const protocol::ProtocolError& error) {
+        throw InvalidRequest(error.what());
+    }
+}
+
 v1::Envelope takeNotify(ChangeQueue& queue) {
     v1::Envelope message;
     v1::Notify& notify = *message.mutable_notify();
@@ -126,6 +149,13 @@ void setCommitted(v1::Envelope& reply, const std::vector<protocol::SavedRecord>&
             message.set_updated_by(protocol::uuidToBytes(record.stamp->user));
             message.set_updated_at(record.stamp->time.timePoint().time_since_epoch().count());
         }
+    }
+}
+
+void setOpenForms(v1::Envelope& reply, const std::vector<protocol::Form>& forms) {
+    v1::OpenForms& message = *reply.mutable_open_forms();
+    for (const protocol::Form& form : forms) {
+        protocol::toMessage(form, *message.add_forms());
     }
 }
 

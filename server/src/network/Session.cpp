@@ -3,6 +3,7 @@
 #include "CommitChanges.hpp"
 #include "Fetch.hpp"
 #include "Notifications.hpp"
+#include "OpenForms.hpp"
 #include "Replies.hpp"
 #include "RunOnWorkers.hpp"
 #include <platform/kernel/Error.hpp>
@@ -105,6 +106,7 @@ asio::awaitable<void> Session::run() {
     // Писатель работает с этим объектом: закрыть канал и дождаться его.
     closing_ = true;
     changes_.clear();
+    workspaceChanged_ = false;
     channel_.close();
     while (writing_) {
         co_await waitForWriter();
@@ -158,13 +160,19 @@ void Session::startWriter() {
 asio::awaitable<void> Session::writeQueued() {
     try {
         // При остановке сервера неотправленные уведомления отбрасываются.
-        while (reply_ != nullptr || (!changes_.empty() && !server_.stopping)) {
+        while (reply_ != nullptr ||
+               (!server_.stopping && (workspaceChanged_ || !changes_.empty()))) {
             if (reply_ != nullptr) {
                 co_await channel_.write(*reply_);
                 reply_ = nullptr;
                 written_.cancel();
             } else {
-                const v1::Envelope message = takeNotify(changes_);
+                v1::Envelope message;
+                if (std::exchange(workspaceChanged_, false)) {
+                    message.mutable_workspace_changed();
+                } else {
+                    message = takeNotify(changes_);
+                }
                 co_await channel_.write(message);
             }
         }
@@ -190,6 +198,15 @@ bool Session::awaits(const ServedInfobase& infobase,
                        [this](const protocol::ChangedRecord& change) {
                            return subscriptions_.contains(change.record);
                        });
+}
+
+bool Session::belongsTo(const ServedInfobase& infobase, const kernel::Uuid& user) const noexcept {
+    return !closing_ && user_ && infobase_.get() == &infobase && user_->id == user;
+}
+
+void Session::notifyWorkspaceChanged() {
+    workspaceChanged_ = true;
+    startWriter();
 }
 
 void Session::notify(const std::vector<protocol::ChangedRecord>& changes,
@@ -238,6 +255,9 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
         break;
     case v1::Envelope::kSubscribe:
         subscribe(request.subscribe(), reply);
+        break;
+    case v1::Envelope::kChangeForms:
+        co_await changeForms(request.change_forms(), reply);
         break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
@@ -499,6 +519,46 @@ void Session::subscribe(const v1::Subscribe& request, v1::Envelope& reply) {
     std::erase_if(changes_,
                   [this](const auto& item) { return !subscriptions_.contains(item.first.first); });
     reply.mutable_subscribed();
+}
+
+asio::awaitable<void> Session::changeForms(const v1::ChangeForms& request, v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    protocol::FormChanges changes;
+    try {
+        changes = readChangeForms(request, server_.schema);
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        co_return;
+    }
+
+    WorkspaceForms result;
+    std::string failure;
+    try {
+        auto job = [&registry = server_.registry, opened = infobase_->opened(),
+                    &schema = server_.schema, user = user_->id, changes = std::move(changes)] {
+            return onInfobase(registry, opened, [&] {
+                return changeOpenForms(opened->pool(), schema, user, changes);
+            });
+        };
+        result = co_await runOnWorkers(infobase_->workers(), std::move(job));
+    } catch (const InfobaseLost&) {
+        replyLost(reply);
+        co_return;
+    } catch (const std::exception& error) {
+        failure = error.what();
+    }
+    if (!failure.empty()) {
+        server_.log("Не удалось обновить список открытых форм: " + failure);
+        setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
+        co_return;
+    }
+    if (result.changed) {
+        publishWorkspaceChange(server_, *infobase_, *this);
+    }
+    setOpenForms(reply, result.forms);
 }
 
 } // namespace platform::server

@@ -294,6 +294,24 @@ kernel::ChangeSet fromMessage(const v1::ChangeSet& message) {
     }
 }
 
+void toMessage(const Form& form, v1::Form& message) {
+    message.set_kind(form.kind == FormKind::List ? v1::FORM_KIND_LIST : v1::FORM_KIND_RECORD);
+    message.set_record(form.record);
+    if (form.id) {
+        message.set_id(uuidToBytes(*form.id));
+    }
+}
+
+Form fromMessage(const v1::Form& message) {
+    if (message.kind() == v1::FORM_KIND_RECORD) {
+        return {FormKind::Record, message.record(), readUuid(message.id())};
+    }
+    if (message.kind() != v1::FORM_KIND_LIST || !message.id().empty()) {
+        throw ProtocolError("Неизвестный вид формы");
+    }
+    return {FormKind::List, message.record()};
+}
+
 std::string encode(const kernel::ChangeSet& changes) {
     v1::ChangeSet message;
     toMessage(changes, message);
