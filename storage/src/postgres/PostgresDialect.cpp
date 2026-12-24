@@ -579,6 +579,12 @@ std::string PostgresDialect::selectRows(const std::string& table,
            (orderBy.empty() ? std::string() : " ORDER BY " + nameList(orderBy));
 }
 
+std::string PostgresDialect::selectByKeys(const std::string& table,
+                                          const std::vector<std::string>& columns,
+                                          const std::vector<std::string>& keys) const {
+    return "SELECT " + nameList(columns) + " FROM " + quotedName(table) + where(keysEqual(keys, 1));
+}
+
 std::string PostgresDialect::updateByKeys(const std::string& table,
                                           const std::vector<std::string>& columns,
                                           const std::vector<std::string>& keys) const {

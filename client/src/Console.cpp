@@ -51,7 +51,8 @@ constexpr const char* kHelp =
     "Значение с пробелами - в двойных кавычках: set title \"Болт М8\". Кавычка внутри - \\\".\n"
     "Подписка watch остаётся: следующий watch покажет и то, что пришло между ними.\n"
     "После обрыва связи клиент подключается сам, несохранённое остаётся.\n"
-    "При выходе несохранённое пропадает.\n";
+    "Несохранённое остаётся и после выхода: его откроет следующий вход с этого компьютера.\n"
+    "Не нужно - close yes или reload yes.\n";
 
 constexpr std::size_t kMaxWatchSeconds = 24 * 60 * 60;
 
@@ -188,37 +189,43 @@ kernel::Schema clientSchema() {
 
 Console::Console(const ConsoleOptions& options, const std::string& password, std::ostream& output)
     : output_(output), prompt_(options.prompt),
-      workspace_(options.address, options.infobase, clientSchema(), queue_.executor(),
-                 {.changed =
-                      [this](const std::vector<protocol::ChangedRecord>& changes) {
-                          heard_.insert(heard_.end(), changes.begin(), changes.end());
-                      },
-                  .updated = [this](const RecordKey& key,
-                                    RecordUpdate update) { noticeUpdate(key, update); },
-                  .lost =
-                      [this](const std::string& reason) {
-                          // Причина повторяется при каждой попытке, хватит одного раза.
-                          if (lost_ != reason) {
-                              lost_ = reason;
-                              notice(reason + ". Подключаюсь снова");
-                          }
-                      },
-                  .restored =
-                      [this] {
-                          lost_.reset();
-                          notice("Связь восстановлена");
-                      },
-                  .refused =
-                      [this](const ServerError& error) {
-                          refused_ = error.what();
-                          if (reading_) {
-                              notice(*refused_ + ". Нажмите Enter, чтобы выйти");
-                          }
-                      }}) {
+      workspace_(
+          options.address, options.infobase, clientSchema(), options.drafts, queue_.executor(),
+          {.changed =
+               [this](const std::vector<protocol::ChangedRecord>& changes) {
+                   heard_.insert(heard_.end(), changes.begin(), changes.end());
+               },
+           .updated = [this](const RecordKey& key,
+                             RecordUpdate update) { noticeUpdate(key, update); },
+           .lost =
+               [this](const std::string& reason) {
+                   // Причина повторяется при каждой попытке, хватит одного раза.
+                   if (lost_ != reason) {
+                       lost_ = reason;
+                       notice(reason + ". Подключаюсь снова");
+                   }
+               },
+           .restored =
+               [this] {
+                   lost_.reset();
+                   notice("Связь восстановлена");
+               },
+           .refused =
+               [this](const ServerError& error) {
+                   refused_ = error.what();
+                   if (reading_) {
+                       notice(*refused_ + ". Нажмите Enter, чтобы выйти");
+                   }
+               },
+           .draftsFailed =
+               [this](const std::string& reason) {
+                   notice("Несохранённое не записывается на диск и при выходе пропадёт. " + reason);
+               }}) {
     const User user =
         wait<User>([&](const auto& done) { workspace_.login(options.login, password, done); });
     output_ << "База " << options.infobase << ", вы вошли как " << user.name
             << ". help - список команд\n";
+    printRecovered();
     output_.flush();
 }
 
@@ -295,6 +302,25 @@ void Console::noticeUpdate(const RecordKey& key, RecordUpdate update) {
     case RecordUpdate::Missing:
         notice("Записи больше нет в базе: " + title(key));
         break;
+    }
+}
+
+void Console::printRecovered() {
+    const RecoveredDrafts& recovered = workspace_.recovered();
+    for (const std::string& problem : recovered.problems) {
+        output_ << problem << '\n';
+    }
+    for (const RecordKey& key : recovered.saved) {
+        output_ << "Сохранено в конце прошлого запуска: " << title(key) << '\n';
+        current_ = key;
+    }
+    for (const RecordKey& key : recovered.edited) {
+        output_ << "Осталось с прошлого запуска: " << title(key) << '\n';
+        current_ = key;
+    }
+    if (current_) {
+        output_ << "Текущая запись: " << current_->record << ' ' << current_->id.toString()
+                << ". Все открытые - opened\n";
     }
 }
 

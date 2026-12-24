@@ -1,0 +1,90 @@
+#include <platform/client/UserFiles.hpp>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstdlib>
+#include <stdexcept>
+#include <string>
+#include <system_error>
+#include <utility>
+
+namespace platform::client {
+
+namespace {
+
+[[noreturn]] void fail(const std::filesystem::path& file, int error) {
+    throw std::runtime_error("Не удалось заблокировать " + file.string() + ": " +
+                             std::generic_category().message(error));
+}
+
+int openLock(const std::filesystem::path& file) {
+    const int descriptor = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (descriptor < 0) {
+        fail(file, errno);
+    }
+    return descriptor;
+}
+
+// 0 или номер ошибки. Сигнал ожидание не прерывает.
+int lockFile(int descriptor, int operation) {
+    while (::flock(descriptor, operation) != 0) {
+        if (errno != EINTR) {
+            return errno;
+        }
+    }
+    return 0;
+}
+
+// Пусто, если переменной нет или в ней не полный путь: такой XDG велит не учитывать.
+std::filesystem::path folderFrom(const char* variable) {
+    const char* value = std::getenv(variable);
+    const std::filesystem::path folder = value == nullptr ? "" : value;
+    return folder.is_absolute() ? folder : std::filesystem::path();
+}
+
+} // namespace
+
+std::filesystem::path userDraftsFolder() {
+    std::filesystem::path state = folderFrom("XDG_STATE_HOME");
+    if (state.empty()) {
+        const std::filesystem::path home = folderFrom("HOME");
+        if (home.empty()) {
+            return {};
+        }
+        state = home / ".local" / "state";
+    }
+    return state / "platform" / "drafts";
+}
+
+FileLock FileLock::wait(const std::filesystem::path& file) {
+    // Объект закроет файл и после ошибки.
+    FileLock lock(openLock(file));
+    if (const int error = lockFile(lock.descriptor_, LOCK_EX)) {
+        fail(file, error);
+    }
+    return lock;
+}
+
+std::optional<FileLock> FileLock::tryTake(const std::filesystem::path& file) {
+    FileLock lock(openLock(file));
+    if (const int error = lockFile(lock.descriptor_, LOCK_EX | LOCK_NB)) {
+        if (error == EWOULDBLOCK) {
+            return std::nullopt;
+        }
+        fail(file, error);
+    }
+    return lock;
+}
+
+FileLock::FileLock(FileLock&& other) noexcept : descriptor_(std::exchange(other.descriptor_, -1)) {}
+
+FileLock::~FileLock() {
+    if (descriptor_ >= 0) {
+        ::close(descriptor_);
+    }
+}
+
+} // namespace platform::client

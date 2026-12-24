@@ -104,3 +104,12 @@ message ChangeSet {
   repeated FieldValue fields = 5;
   repeated TablePartChange table_parts = 6;
 }
+
+// Несохранённые правки одной записи: в таком виде клиент держит их в файле черновика (D-092).
+message Draft {
+  // Снимок, относительно которого сделаны правки (D-094). Нет у записи, которую ещё не сохраняли.
+  RecordSnapshot base = 1;
+  ChangeSet changes = 2;
+  // UUID, 16 байт. Есть, если правки ушли на сервер пакетом с таким id, а ответа ещё нет.
+  bytes commit_id = 3;
+}

@@ -316,6 +316,7 @@ asio::awaitable<void> Session::login(const v1::Auth& request, v1::Envelope& repl
         co_return;
     }
     std::optional<LoginUser> user;
+    std::string key;
     std::string failure;
     LoginAttempts& attempts = infobase_->opened()->loginAttempts();
     const std::chrono::milliseconds firstDelay = server_.timeouts.loginDelay;
@@ -348,6 +349,13 @@ asio::awaitable<void> Session::login(const v1::Auth& request, v1::Envelope& repl
             return checkLogin(candidate, password);
         };
         user = co_await runOnWorkers(*server_.workers, std::move(checkJob));
+        if (user) {
+            auto keyJob = [&registry = server_.registry, opened = infobase_->opened(),
+                           id = user->id] {
+                return onInfobase(registry, opened, [&] { return draftKey(opened->pool(), id); });
+            };
+            key = co_await runOnWorkers(infobase_->workers(), std::move(keyJob));
+        }
     } catch (const InfobaseLost&) {
         replyLost(reply);
         co_return;
@@ -355,7 +363,7 @@ asio::awaitable<void> Session::login(const v1::Auth& request, v1::Envelope& repl
         failure = error.what();
     }
     if (!failure.empty()) {
-        server_.log("Не удалось проверить пароль: " + failure);
+        server_.log("Не удалось выполнить вход: " + failure);
         setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
         co_return;
     }
@@ -368,6 +376,7 @@ asio::awaitable<void> Session::login(const v1::Auth& request, v1::Envelope& repl
     v1::AuthAccepted& accepted = *reply.mutable_auth_accepted();
     accepted.set_user_id(protocol::uuidToBytes(user->id));
     accepted.set_user_name(user->name);
+    accepted.set_draft_key(key);
     user_ = std::move(user);
 }
 

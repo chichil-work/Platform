@@ -3,6 +3,7 @@
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
 
+#include <filesystem>
 #include <functional>
 #include <iosfwd>
 #include <optional>
@@ -17,6 +18,8 @@ struct ConsoleOptions {
     std::string login;
     // Печатать "> " перед каждой командой: для человека за терминалом.
     bool prompt = false;
+    // Каталог черновиков. Пусто - несохранённое при выходе пропадает.
+    std::filesystem::path drafts = {};
 };
 
 // Диалог с рабочим местом (D-086, D-096). Открытых записей может быть несколько, команды работают с
@@ -40,6 +43,8 @@ private:
     // То, что нужно вывести между командами: приглашение после этого печатается ещё раз.
     void notice(const std::string& text);
     void noticeUpdate(const RecordKey& key, RecordUpdate update);
+    // Что вернулось из черновиков прошлого запуска. Последняя такая запись становится текущей.
+    void printRecovered();
     // Выполняет задачи очереди, пока done не вернёт true. ConnectionError, если рабочее место
     // больше не подключается.
     void runUntil(const std::function<bool()>& done);

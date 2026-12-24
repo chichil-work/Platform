@@ -29,4 +29,8 @@ LoginCandidate findLoginCandidate(ConnectionPool& pool, const std::string& login
 // Пароль сверяется и без пользователя: время ответа одно.
 std::optional<LoginUser> checkLogin(const LoginCandidate& candidate, const std::string& password);
 
+// Ключ черновиков пользователя, 32 байта (D-092). Создаётся при первом входе и больше не меняется.
+// StorageError - ошибка базы.
+std::string draftKey(ConnectionPool& pool, const kernel::Uuid& user);
+
 } // namespace platform::server

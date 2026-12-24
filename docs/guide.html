@@ -42,6 +42,19 @@
   nav .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
   nav a { display: block; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 6px; font-size: 14px; }
   nav a:hover { color: var(--text); background: var(--accent-soft); }
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree ul { margin-left: 11px; padding-left: 5px; border-left: 1px solid var(--line); }
+  .tree li { margin: 0; max-width: none; }
+  .tree .row { display: flex; align-items: flex-start; }
+  .tree .row a { flex: 1; min-width: 0; margin-left: 0; line-height: 1.4; }
+  .tree ul a { font-size: 13px; }
+  .tree a.active { color: var(--accent); background: var(--accent-soft); }
+  .tree button, .tree .leaf { flex: none; width: 22px; height: 28px; }
+  .tree .flat > li > .row > .leaf { display: none; }
+  .tree button { padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
+  .tree button:hover, .tree button:focus-visible { color: var(--text); background: var(--accent-soft); }
+  .tree button::before { content: "▶"; display: inline-block; transition: transform 0.15s; }
+  .tree button[aria-expanded="true"]::before { transform: rotate(90deg); }
   main { padding: 40px 48px 80px; min-width: 0; }
   header.hero { margin-bottom: 36px; }
   header.hero h1 { font-size: 32px; line-height: 1.2; margin: 0 0 8px; letter-spacing: -0.01em; }
@@ -216,6 +229,12 @@ admin|scrypt$15$8$1$</pre>
     <li>Второй сам печатает «Обновлено с сервера…», <code>show</code> в нём показывает «Болт второй». Затем <code>new trade_unit</code>, <code>opened</code> — две записи, <code>use 1</code> — снова товар.</li>
     <li>В третьем: <code>watch 60 trade_product</code>. Пока он ждёт, во втором: <code>set title "Болт третий"</code> и <code>save</code>. Третий должен напечатать «Изменена trade_product … : версия N».</li>
     <li>Обрыв связи. Когда <code>watch</code> закончится, в третьем: <code>set title "Болт четвёртый"</code>, без <code>save</code>. Остановите сервер (Ctrl+C) — оба клиента печатают «Нет связи с сервером… Подключаюсь снова» и не завершаются. В третьем наберите <code>save</code>: команда ждёт. Запустите сервер той же командой — не позже чем через полминуты «Связь восстановлена» и «Сохранено, версия N».</li>
+    <li>Сбой клиента. В третьем: <code>set title "Болт пятый"</code>, без <code>save</code>, подождите две секунды. В четвёртом терминале убейте третий клиент — последний из запущенных:
+      <pre>pkill -9 -n -x platform_client</pre>
+      Там же найдите введённое в черновиках — команда ничего не выводит, а файл с расширением <code>.draft</code> есть:
+      <pre>grep -r "Болт пятый" ~/.local/state/platform/drafts
+find ~/.local/state/platform/drafts -name '*.draft'</pre>
+      В третьем повторите <code>connect</code> под <code>admin</code>: «Осталось с прошлого запуска: trade_product …», <code>show</code> показывает «Болт пятый». После <code>save</code> команда <code>find</code> ничего не выводит. Подробнее — в <a href="admin.html#drafts">руководстве администратора</a>.</li>
     <li>Четвёртый терминал — тот же <code>connect</code>, но логин <code>user</code>. Команда <code>open</code> того же товара отвечает «Не открыто: записи нет»: ролей у пользователя нет. Если роль ему уже выдавали, запись откроется; как выдать и отнять роль — в <a href="admin.html#grant">руководстве администратора</a>.</li>
   </ol>
   <p>Клиент не должен зависеть от PostgreSQL — эта команда ничего не выводит:</p>
@@ -532,6 +551,125 @@ psql -d "$DB" -c 'SELECT l.line_number, p.title
       setTimeout(function () { button.textContent = "Копировать"; }, 1500);
     });
   });
+</script>
+<script>
+  // Дерево меню. Разделы - ссылки из nav, подпункты - заголовки h3 этих разделов: новый заголовок
+  // попадает в меню сам. data-under - раздел показан внутри другого. Без скрипта остаётся список.
+  (function () {
+    var nav = document.querySelector("nav");
+    var narrow = window.matchMedia("(max-width: 860px)");
+    var nodes = [];
+    var active = null;
+
+    function make(tag, name) {
+      var element = document.createElement(tag);
+      if (name) { element.className = name; }
+      return element;
+    }
+    function add(list, parent, link, target) {
+      var node = { link: link, target: target, parent: parent, list: make("ul"), button: null, chosen: null };
+      var item = make("li");
+      node.row = item.appendChild(make("div", "row"));
+      node.mark = node.row.appendChild(make("span", "leaf"));
+      node.row.appendChild(link);
+      list.appendChild(item);
+      nodes.push(node);
+      return node;
+    }
+    // Раздел node и все, внутри которых он лежит.
+    function contains(node, inner) {
+      while (inner && inner !== node) { inner = inner.parent; }
+      return Boolean(inner);
+    }
+    function render() {
+      nodes.forEach(function (node) {
+        node.link.classList.toggle("active", node === active);
+        if (!node.button) { return; }
+        // На узком экране меню стоит над текстом: раскрываясь само, оно сдвигало бы страницу.
+        var open = node.chosen === null ? !narrow.matches && contains(node, active) : node.chosen;
+        node.list.hidden = !open;
+        node.button.setAttribute("aria-expanded", String(open));
+      });
+    }
+    function update() {
+      var found = null;
+      var hash = decodeURIComponent(location.hash.slice(1));
+      var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      var highest = -Infinity;
+      nodes.forEach(function (node) {
+        var top = node.target.getBoundingClientRect().top;
+        // В конце страницы заголовок до верха не доезжает.
+        if (atEnd && node.target.id === hash && top >= 0 && top < window.innerHeight) {
+          found = node;
+          highest = Infinity;
+        } else if (top <= 100 && top >= highest) {
+          found = node;
+          highest = top;
+        }
+      });
+      if (found === active) { return; }
+      active = found;
+      nodes.forEach(function (node) {
+        // Свёрнутый вручную раздел раскроется, когда к нему вернутся.
+        if (node.chosen === false && !contains(node, active)) { node.chosen = null; }
+      });
+      render();
+      if (active && !narrow.matches) {
+        var link = active.link.getBoundingClientRect();
+        var frame = nav.getBoundingClientRect();
+        if (link.top < frame.top || link.bottom > frame.bottom) {
+          nav.scrollTop += link.top - frame.top - frame.height / 3;
+        }
+      }
+    }
+
+    var links = Array.prototype.slice.call(nav.querySelectorAll('a[href^="#"]'));
+    var tree = make("ul", "tree");
+    nav.insertBefore(tree, links[0]);
+    links.forEach(function (link) {
+      var section = document.getElementById(link.getAttribute("href").slice(1));
+      if (!section) { return; }
+      var parent = nodes.find(function (node) { return node.target.id === link.dataset.under; }) || null;
+      var node = add(parent ? parent.list : tree, parent, link, section);
+      section.querySelectorAll("h3").forEach(function (heading, index) {
+        if (heading.closest(".stage")) { return; }
+        if (!heading.id) { heading.id = section.id + "-" + (index + 1); }
+        var inner = document.createElement("a");
+        inner.href = "#" + heading.id;
+        inner.textContent = heading.textContent;
+        add(node.list, node, inner, heading);
+      });
+    });
+    nodes.forEach(function (node) {
+      if (!node.list.children.length) { return; }
+      node.button = make("button");
+      node.button.type = "button";
+      node.button.setAttribute("aria-label", "Подпункты: " + node.link.textContent);
+      node.button.addEventListener("click", function () {
+        node.chosen = node.list.hidden;
+        render();
+      });
+      node.mark.replaceWith(node.button);
+      node.row.parentNode.appendChild(node.list);
+    });
+    nodes.forEach(function (node) {
+      if (!node.list.querySelector("button")) { node.list.className = "flat"; }
+    });
+
+    render();
+    update();
+    // Меню меняется, когда прокрутка остановилась: иначе по пути раскрывались бы все разделы.
+    var timer = 0;
+    window.addEventListener("scroll", function () {
+      clearTimeout(timer);
+      timer = setTimeout(update, 100);
+    }, { passive: true });
+    window.addEventListener("hashchange", update);
+    narrow.addEventListener("change", render);
+    // Ссылка на подпункт, id которого только что появился.
+    var opened = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (opened) { opened.scrollIntoView(); }
+  })();
 </script>
 </body>
 </html>

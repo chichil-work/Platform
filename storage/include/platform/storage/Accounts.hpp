@@ -8,12 +8,16 @@
 #include <string>
 #include <vector>
 
-// Учётные записи для входа (D-065): пользователи platform_user и хеши их паролей.
+// Учётные записи для входа (D-065): пользователи platform_user, хеши их паролей и ключи черновиков.
 namespace platform::storage {
 
 // Пароли отдельно от Record: поля Record попадают в кэш клиентов (D-026). Служебная таблица
 // реорганизации, её создаёт reorganize.
 inline constexpr const char* kPasswordTable = "platform__password";
+
+// Ключи, которыми клиенты шифруют черновики (D-092): свой у каждого пользователя. Отдельно от
+// Record и от паролей: смена пароля черновики не трогает.
+inline constexpr const char* kDraftKeyTable = "platform__draft_key";
 
 struct Account {
     kernel::Uuid id;
@@ -35,5 +39,12 @@ std::vector<kernel::Uuid> findUsersByLogin(Transaction& transaction, const SqlDi
 // Хеш пароля пользователя. Прежний заменяется.
 void setPasswordHash(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
                      const std::string& hash);
+
+// Ключ черновиков текстом, каким его записал addDraftKey. nullopt - ключа ещё нет.
+std::optional<std::string> findDraftKey(Transaction& transaction, const SqlDialect& dialect,
+                                        const kernel::Uuid& user);
+// StorageError, если ключ у пользователя уже есть.
+void addDraftKey(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
+                 const std::string& key);
 
 } // namespace platform::storage

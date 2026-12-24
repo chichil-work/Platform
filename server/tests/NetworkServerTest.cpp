@@ -148,6 +148,14 @@ TEST_F(InfobaseTest, ClientLogsIn) {
     EXPECT_EQ(user.id, kAdministratorUserId);
     EXPECT_EQ(user.name, "Администратор");
     EXPECT_EQ(refusal([&] { connection.login("admin", "секрет"); }), ErrorCode::BadRequest);
+    // Ключ черновиков от входа к входу один, у каждого пользователя свой (D-092).
+    databases.setPassword(name_, "user", "пароль");
+    ServerConnection again(server.address());
+    again.openInfobase(name_, firstVersion());
+    EXPECT_EQ(again.login("admin", "секрет").draftKey, user.draftKey);
+    ServerConnection other(server.address());
+    other.openInfobase(name_, firstVersion());
+    EXPECT_NE(other.login("user", "пароль").draftKey, user.draftKey);
     EXPECT_NO_THROW(connection.ping());
 }
 

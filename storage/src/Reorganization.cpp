@@ -913,6 +913,8 @@ std::vector<TableDefinition> reorganizationTables() {
     module.primaryKey = true;
     // Хеш с параметрами и солью текстом, см. server/src/Password.hpp.
     constexpr std::size_t kHashLength = 200;
+    // 32 байта в шестнадцатеричном виде, см. server/src/Login.cpp.
+    constexpr std::size_t kDraftKeyLength = 64;
     ColumnDefinition userId = required("user_id", {ColumnKind::Uuid});
     userId.primaryKey = true;
     return {
@@ -930,6 +932,9 @@ std::vector<TableDefinition> reorganizationTables() {
         {kPasswordTable,
          {userId, required("hash", {ColumnKind::String, 0, 0, kHashLength}),
           required("updated_at", moment)}},
+        {kDraftKeyTable,
+         {userId, required("key", {ColumnKind::String, 0, 0, kDraftKeyLength}),
+          required("created_at", moment)}},
     };
 }
 

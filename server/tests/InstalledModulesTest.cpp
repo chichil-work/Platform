@@ -61,6 +61,8 @@ TEST(InstalledModules, ReleasedFormatStays) {
         {"platform__password",
          {userId, required("hash", {ColumnKind::String, 0, 0, 200}),
           required("updated_at", moment)}},
+        {"platform__draft_key",
+         {userId, required("key", {ColumnKind::String, 0, 0, 64}), required("created_at", moment)}},
     };
     const std::vector<TableDefinition> tables = platform::storage::reorganizationTables();
     for (const TableDefinition& table : released) {

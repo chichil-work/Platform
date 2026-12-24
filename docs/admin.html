@@ -34,6 +34,19 @@
   nav .sub { color: var(--muted); font-size: 12px; margin-bottom: 20px; }
   nav a { display: block; color: var(--muted); text-decoration: none; padding: 4px 8px; border-radius: 6px; font-size: 14px; }
   nav a:hover { color: var(--text); background: var(--accent-soft); }
+  .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+  .tree ul { margin-left: 11px; padding-left: 5px; border-left: 1px solid var(--line); }
+  .tree li { margin: 0; max-width: none; }
+  .tree .row { display: flex; align-items: flex-start; }
+  .tree .row a { flex: 1; min-width: 0; margin-left: 0; line-height: 1.4; }
+  .tree ul a { font-size: 13px; }
+  .tree a.active { color: var(--accent); background: var(--accent-soft); }
+  .tree button, .tree .leaf { flex: none; width: 22px; height: 28px; }
+  .tree .flat > li > .row > .leaf { display: none; }
+  .tree button { padding: 0; border: 0; border-radius: 6px; background: none; color: var(--muted); font-size: 10px; cursor: pointer; }
+  .tree button:hover, .tree button:focus-visible { color: var(--text); background: var(--accent-soft); }
+  .tree button::before { content: "▶"; display: inline-block; transition: transform 0.15s; }
+  .tree button[aria-expanded="true"]::before { transform: rotate(90deg); }
   nav .other { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; border-radius: 0; }
   nav .other + .other { margin-top: 0; border-top: none; padding-top: 4px; }
   main { padding: 40px 48px 80px; min-width: 0; }
@@ -100,7 +113,7 @@
 <header class="hero">
   <h1>Руководство администратора</h1>
   <p>Как установить сервер Platform, создавать и обновлять информационные базы, делать копии и разбираться с ошибками. Здесь описано только то, что сервер уже умеет; руководство растёт вместе с ним.</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-24</span><span class="chip">Соответствует подзадаче 4.4</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-24</span><span class="chip">Соответствует подзадаче 4.5</span></div>
 </header>
 <!-- END:hero -->
 
@@ -113,7 +126,7 @@
   <p><b>Список информационных баз</b> хранится в служебной базе <code>platform_catalog</code>, в таблице <code>catalog_infobase</code>. Сервер создаёт её сам при первой команде. Базы PostgreSQL, которых нет в этом списке, сервер не видит.</p>
   <p><b>Модули</b> — части прикладного решения, например служебный <code>platform</code> и демо-модуль <code>trade</code>. Модули встроены в сервер: новая версия модулей приходит вместе с новой сборкой сервера. База помнит свои модули: если хотя бы одного на сервере нет, она <a href="#remove-module">закрыта</a>.</p>
   <p><b>Реорганизация.</b> Модули описывают записи, а таблицы под них сервер строит сам: сравнивает описание с таблицами базы, создаёт недостающее, переименовывает поля по подсказкам разработчика, меняет тип колонки и убирает лишнее. Данные при этом не теряются: поле с данными, которого нет в описании, сервер не удаляет, а <a href="#deleted">откладывает</a>; если смена типа изменит значения, база ждёт подтверждения, а прежние значения остаются копией. Новее сервер или старее базы — разницы нет: базу, которую обновила новая сборка, можно вернуть <a href="#rollback">и на прежнюю</a>. Всё делается в одной транзакции: либо база приведена к описанию целиком, либо не изменена.</p>
-  <p><b>Служебные таблицы</b> есть в каждой базе: <code>platform__module</code> — версии модулей, <code>platform__rename</code> — прежние имена таблиц и колонок, <code>platform__deleted</code> — <a href="#deleted">удалённые</a> колонки и таблицы, <code>platform__password</code> — хеши <a href="#password">паролей</a> пользователей. По первым трём прежняя сборка сервера узнаёт, что переименовала и удалила новая. Удалять или менять их вручную нельзя.</p>
+  <p><b>Служебные таблицы</b> есть в каждой базе: <code>platform__module</code> — версии модулей, <code>platform__rename</code> — прежние имена таблиц и колонок, <code>platform__deleted</code> — <a href="#deleted">удалённые</a> колонки и таблицы, <code>platform__password</code> — хеши <a href="#password">паролей</a> пользователей, <code>platform__draft_key</code> — ключи, которыми клиенты шифруют <a href="#drafts">черновики</a>. По первым трём прежняя сборка сервера узнаёт, что переименовала и удалила новая. Удалять или менять их вручную нельзя.</p>
   <p><b>Версии модулей и обработчики обновления.</b> Когда версия модуля в базе растёт, сервер выполняет код модуля для этой версии, например добавляет встроенных пользователей. При возврате на прежнюю сборку код не выполняется, при повторном обновлении выполнится снова.</p>
   <p><b>Сверка таблиц.</b> После реорганизации сервер ещё раз сравнивает таблицы с описанием. Расхождение здесь — ошибка самого сервера: база остаётся закрытой и не изменённой.</p>
   <p><b>Журнал изменений.</b> Каждое сохранение записи попадает в таблицы <code>platform_change</code> (кто, когда, какая версия) и <code>platform_change_value</code> (какое поле, что было и что стало). Из журнала восстанавливаются прежние версии записей.</p>
@@ -429,7 +442,7 @@ platform_server move-column demo trade_product code__deleted code --overwrite --
     <tr><td><code>watch СЕКУНДЫ RECORD …</code></td><td>Подписывается на эти Record и печатает, что сохранили другие. Подписка остаётся до выхода: следующий <code>watch</code> покажет и то, что пришло между ними</td></tr>
     <tr><td><code>help</code>, <code>quit</code></td><td>Справка с именами всех Record; выход</td></tr>
   </table>
-  <p>Значение с пробелами пишется в двойных кавычках: <code>set title "Болт М8"</code>, кавычка внутри значения — <code>\"</code>. Даты — <code>2026-12-23</code>, числа — с точкой, да и нет — <code>true</code> и <code>false</code>, ссылка на другую запись — её id. Изменения, не сохранённые командой <code>save</code>, пропадают при выходе; переход к другой записи их не трогает.</p>
+  <p>Значение с пробелами пишется в двойных кавычках: <code>set title "Болт М8"</code>, кавычка внутри значения — <code>\"</code>. Даты — <code>2026-12-23</code>, числа — с точкой, да и нет — <code>true</code> и <code>false</code>, ссылка на другую запись — её id. Переход к другой записи несохранённых изменений не трогает, выход из клиента тоже: они остаются в <a href="#drafts">черновиках</a>.</p>
   <p>Открытые записи следуют за сервером. Если запись изменили другие, а своих изменений в ней нет, клиент обновляет её и печатает «Обновлено с сервера». Если свои изменения есть, они остаются, а клиент печатает «Запись изменили на сервере, ваши изменения на месте»: перед <code>save</code> понадобится <code>carry</code>, <code>compare</code> или <code>reload</code>.</p>
   <h3 id="reconnect">Если связь оборвалась</h3>
   <p>Пока клиент запущен, он поддерживает соединение сам, даже если команд нет. Если сервер не отвечает, клиент замечает это за полминуты, печатает причину и «Подключаюсь снова». Пробует он сначала через секунду, потом всё реже, но не реже раза в 30 секунд. Завершать клиент не нужно:</p>
@@ -439,7 +452,20 @@ platform_server move-column demo trade_product code__deleted code --overwrite --
     <li>если связь оборвалась во время <code>save</code>, клиент повторяет сохранение, и запись сохраняется один раз;</li>
     <li>после «Связь восстановлена» открытые записи уже сверены с сервером. Что другие сохранили без связи, <code>watch</code> не покажет.</li>
   </ul>
-  <p>Клиент завершается с кодом <code>1</code>, и несохранённое пропадает, только если подключиться заново нельзя: пароль сменили, у сервера другая версия или другие модули. Соединение компьютера, который выключили или отсоединили от сети без <code>quit</code>, сервер может держать до 60 минут.</p>
+  <p>Клиент завершается с кодом <code>1</code>, только если подключиться заново нельзя: пароль сменили, у сервера другая версия или другие модули. Несохранённое откроет следующий вход. Соединение компьютера, который выключили или отсоединили от сети без <code>quit</code>, сервер может держать до 60 минут.</p>
+  <h3 id="drafts">Черновики: несохранённое после выхода и сбоя</h3>
+  <p>Через секунду после изменения клиент сам записывает его в черновик на своём компьютере. Если клиент закрыли, убили или выключился компьютер, следующий вход того же пользователя в ту же базу откроет эти записи с изменениями:</p>
+  <pre class="out">База demo, вы вошли как Администратор. help - список команд
+Осталось с прошлого запуска: trade_product 00000000-0000-7000-8000-00de00000201, версия 3, есть несохранённые изменения
+Текущая запись: trade_product 00000000-0000-7000-8000-00de00000201. Все открытые - opened</pre>
+  <ul>
+    <li>Если клиент не дождался ответа на <code>save</code>, при входе он узнаёт у сервера, сохранена ли запись, и при необходимости сохраняет её. Тогда вместо «Осталось» — «Сохранено в конце прошлого запуска».</li>
+    <li>Ненужный черновик удаляют <code>close yes</code> и <code>reload yes</code>, после <code>save</code> он удаляется сам.</li>
+    <li>Черновики лежат в <code>~/.local/state/platform/drafts</code>, а если задана переменная <code>XDG_STATE_HOME</code> — в <code>$XDG_STATE_HOME/platform/drafts</code>. Удалить этот каталог, пока клиенты не запущены, можно: пропадёт только несохранённое.</li>
+    <li>Файлы зашифрованы. Ключ у каждого пользователя свой, хранится в базе и приходит клиенту при входе, поэтому без логина и пароля черновик не прочитать. Смена пароля черновикам не мешает.</li>
+    <li>Черновики привязаны к адресу, порту и имени базы, с которыми запускали клиент. По другому адресу того же сервера они не откроются, но и не пропадут.</li>
+    <li>Одновременно запущенные клиенты черновиков друг друга не видят.</li>
+  </ul>
   <h3 id="grant">Выдать пользователю роль</h3>
   <p>Нужен вход пользователя с ролью «Администратор информационной базы». Сначала роль — что и с какими записями можно делать (<code>read</code>, <code>change</code>, <code>mark_deleted</code>):</p>
   <pre>new platform_role
@@ -578,14 +604,18 @@ demo: добавлены демо-данные, сохранений: 9
     <tr><td><code>set-password</code>: «База … не обновлена под версию сервера»</td><td>Базу последней обновляла другая сборка сервера</td><td>Сделать <a href="#backup">копию</a> и выполнить <code>update-infobase ИМЯ</code></td></tr>
     <tr><td><code>set-password</code>: «… нет пользователя с логином …»</td><td>Логин набран неверно или у пользователя нет логина</td><td>Посмотреть логины: <code>psql -d infobase_ИМЯ -c 'SELECT name, login FROM platform_user'</code></td></tr>
     <tr><td>У клиента «Неверный логин или пароль»</td><td>Неверный логин или пароль, пользователь помечен на удаление, пароль не задан или это «Система». Причину сервер не называет, чтобы по ней не подбирали логины</td><td>Задать пароль заново: <code>set-password ИМЯ ЛОГИН</code></td></tr>
-    <tr><td>«Не удалось проверить пароль: …» в выводе работающего сервера</td><td>Не ответил PostgreSQL; клиент видит только «Ошибка сервера»</td><td>Проверить PostgreSQL по тексту ошибки</td></tr>
+    <tr><td>«Не удалось выполнить вход: …» в выводе работающего сервера</td><td>Не ответил PostgreSQL; клиент видит только «Ошибка сервера»</td><td>Проверить PostgreSQL по тексту ошибки</td></tr>
     <tr><td>«Не удалось сохранить пакет: …» в выводе работающего сервера</td><td>Клиент сохранял изменения, а PostgreSQL не ответил или отказал; пакет не сохранён целиком, клиент видит только «Ошибка сервера»</td><td>Проверить PostgreSQL по тексту ошибки. Конфликты версий, незаполненные поля и ссылки на несуществующие записи сюда не попадают: о них сообщается клиенту</td></tr>
     <tr><td>«demo: потеряна связь с PostgreSQL, база закрыта» в выводе работающего сервера; у клиента «Нет связи с сервером … Подключаюсь снова»</td><td>PostgreSQL перезапустили или остановили, пропала связь с ним или подключение сервера завершили вручную</td><td>Проверить, что PostgreSQL работает. Перезапускать не нужно ни сервер, ни клиент: он подключается сам. Сразу после возвращения PostgreSQL клиент до 30 секунд может видеть «Информационная база сейчас недоступна»</td></tr>
     <tr><td>«Список информационных баз занял другой сервер, базы закрыты»</td><td>Пока у сервера не было связи с PostgreSQL, на том же списке баз запустили второй</td><td>Оставить один сервер. Если остановить второй, первый заберёт список обратно не позже чем через 30 секунд</td></tr>
     <tr><td>Пользователь вошёл, но записей не видит или не может их сохранить</td><td>У него нет роли с нужным правом. Сервер об этом не пишет: это не ошибка</td><td>Выдать роль, см. <a href="#rights">права пользователей</a></td></tr>
     <tr><td>«Не удалось прочитать записи: …» в выводе работающего сервера</td><td>Клиент запросил записи, а PostgreSQL не ответил или в таблице неверные данные; клиент видит только «Ошибка сервера»</td><td>Проверить PostgreSQL по тексту ошибки; если в тексте имя поля — значение в таблице не подходит к его описанию</td></tr>
     <tr><td>«Не удалось разослать уведомления: …» в выводе работающего сервера</td><td>Пакет сохранён, но прочитать права получателей из PostgreSQL не удалось; подписанные клиенты об этом изменении не узнают, пока не запросят запись сами</td><td>Проверить PostgreSQL по тексту ошибки</td></tr>
-    <tr><td>У клиента «… Неизвестно, сохранена ли запись»</td><td>Связь оборвалась во время <code>save</code>, а подключиться заново не вышло: сменили пароль или обновили сервер. Пакет мог сохраниться, а ответ не дойти</td><td>Запустить клиент снова, открыть запись и посмотреть её версию и поля. Новую запись открывать по id, который напечатал <code>new</code></td></tr>
+    <tr><td>У клиента «… Неизвестно, сохранена ли запись»</td><td>Связь оборвалась во время <code>save</code>, а подключиться заново не вышло: сменили пароль или обновили сервер. Пакет мог сохраниться, а ответ не дойти</td><td>Запустить клиент снова: при входе он узнает это у сервера и напечатает, сохранена ли запись, см. <a href="#drafts">черновики</a></td></tr>
+    <tr><td>У клиента «Несохранённое не записывается на диск и при выходе пропадёт»</td><td>Нет места, нет прав на каталог <a href="#drafts">черновиков</a> или диск отказал; причина — в том же сообщении</td><td>Сохранить изменения командой <code>save</code>, затем исправить причину. Клиент пробует снова после каждой правки, а если каталог не открылся при входе — после перезапуска</td></tr>
+    <tr><td>У клиента «Правка не подходит к этой версии: …»</td><td>Пока запись ждала в черновике, сервер обновили, и такого поля больше нет или у него другой тип</td><td>Значение напечатано в сообщении: при необходимости внести его в другое поле. Остальные изменения на месте</td></tr>
+    <tr><td>У клиента «Черновик повреждён: …» или «Черновик не подходит к этой версии: …»</td><td>Файл испорчен или в новой версии нет такого вида записей</td><td>Внести изменения заново. Файл перенесён в каталог <code>rejected</code>, больше клиент о нём не сообщит</td></tr>
+    <tr><td>У клиента «Есть ещё один черновик той же записи…»</td><td>Одну запись правили в двух клиентах, и оба завершились без <code>save</code></td><td>Сохранить или закрыть открытую, выйти и войти снова: откроется второй черновик</td></tr>
     <tr><td>«Не удалось занять адрес 0.0.0.0:7430: …»</td><td>Порт занят другой программой, такого адреса нет на этой машине или порт меньше 1024</td><td>Задать другой <code>port</code> или <code>address</code> в <a href="#settings">файле настроек</a>; кто занял порт: <code>ss -ltnp | grep 7430</code></td></tr>
     <tr><td>«Не удалось прочитать сертификат …» или «… ключ …»</td><td>Нет файла, нет прав на чтение, файл не PEM, ключ с паролем или от другого сертификата</td><td>Проверить пути и права, при необходимости создать <a href="#network">сертификат</a> заново</td></tr>
     <tr><td>У клиента «Нет связи с сервером …»</td><td>Сервер не запущен, порт закрыт сетевым экраном, клиент не доверяет сертификату или обращается по адресу, которого в сертификате нет</td><td>Проверить строку «Клиенты подключаются по адресу» у сервера, файл <code>server.crt</code> у клиента и <code>subjectAltName</code>: <code>openssl x509 -in server.crt -noout -ext subjectAltName</code></td></tr>
@@ -669,6 +699,125 @@ demo: добавлены демо-данные, сохранений: 9
       setTimeout(function () { button.textContent = "Копировать"; }, 1500);
     });
   });
+</script>
+<script>
+  // Дерево меню. Разделы - ссылки из nav, подпункты - заголовки h3 этих разделов: новый заголовок
+  // попадает в меню сам. data-under - раздел показан внутри другого. Без скрипта остаётся список.
+  (function () {
+    var nav = document.querySelector("nav");
+    var narrow = window.matchMedia("(max-width: 860px)");
+    var nodes = [];
+    var active = null;
+
+    function make(tag, name) {
+      var element = document.createElement(tag);
+      if (name) { element.className = name; }
+      return element;
+    }
+    function add(list, parent, link, target) {
+      var node = { link: link, target: target, parent: parent, list: make("ul"), button: null, chosen: null };
+      var item = make("li");
+      node.row = item.appendChild(make("div", "row"));
+      node.mark = node.row.appendChild(make("span", "leaf"));
+      node.row.appendChild(link);
+      list.appendChild(item);
+      nodes.push(node);
+      return node;
+    }
+    // Раздел node и все, внутри которых он лежит.
+    function contains(node, inner) {
+      while (inner && inner !== node) { inner = inner.parent; }
+      return Boolean(inner);
+    }
+    function render() {
+      nodes.forEach(function (node) {
+        node.link.classList.toggle("active", node === active);
+        if (!node.button) { return; }
+        // На узком экране меню стоит над текстом: раскрываясь само, оно сдвигало бы страницу.
+        var open = node.chosen === null ? !narrow.matches && contains(node, active) : node.chosen;
+        node.list.hidden = !open;
+        node.button.setAttribute("aria-expanded", String(open));
+      });
+    }
+    function update() {
+      var found = null;
+      var hash = decodeURIComponent(location.hash.slice(1));
+      var atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      var highest = -Infinity;
+      nodes.forEach(function (node) {
+        var top = node.target.getBoundingClientRect().top;
+        // В конце страницы заголовок до верха не доезжает.
+        if (atEnd && node.target.id === hash && top >= 0 && top < window.innerHeight) {
+          found = node;
+          highest = Infinity;
+        } else if (top <= 100 && top >= highest) {
+          found = node;
+          highest = top;
+        }
+      });
+      if (found === active) { return; }
+      active = found;
+      nodes.forEach(function (node) {
+        // Свёрнутый вручную раздел раскроется, когда к нему вернутся.
+        if (node.chosen === false && !contains(node, active)) { node.chosen = null; }
+      });
+      render();
+      if (active && !narrow.matches) {
+        var link = active.link.getBoundingClientRect();
+        var frame = nav.getBoundingClientRect();
+        if (link.top < frame.top || link.bottom > frame.bottom) {
+          nav.scrollTop += link.top - frame.top - frame.height / 3;
+        }
+      }
+    }
+
+    var links = Array.prototype.slice.call(nav.querySelectorAll('a[href^="#"]'));
+    var tree = make("ul", "tree");
+    nav.insertBefore(tree, links[0]);
+    links.forEach(function (link) {
+      var section = document.getElementById(link.getAttribute("href").slice(1));
+      if (!section) { return; }
+      var parent = nodes.find(function (node) { return node.target.id === link.dataset.under; }) || null;
+      var node = add(parent ? parent.list : tree, parent, link, section);
+      section.querySelectorAll("h3").forEach(function (heading, index) {
+        if (heading.closest(".stage")) { return; }
+        if (!heading.id) { heading.id = section.id + "-" + (index + 1); }
+        var inner = document.createElement("a");
+        inner.href = "#" + heading.id;
+        inner.textContent = heading.textContent;
+        add(node.list, node, inner, heading);
+      });
+    });
+    nodes.forEach(function (node) {
+      if (!node.list.children.length) { return; }
+      node.button = make("button");
+      node.button.type = "button";
+      node.button.setAttribute("aria-label", "Подпункты: " + node.link.textContent);
+      node.button.addEventListener("click", function () {
+        node.chosen = node.list.hidden;
+        render();
+      });
+      node.mark.replaceWith(node.button);
+      node.row.parentNode.appendChild(node.list);
+    });
+    nodes.forEach(function (node) {
+      if (!node.list.querySelector("button")) { node.list.className = "flat"; }
+    });
+
+    render();
+    update();
+    // Меню меняется, когда прокрутка остановилась: иначе по пути раскрывались бы все разделы.
+    var timer = 0;
+    window.addEventListener("scroll", function () {
+      clearTimeout(timer);
+      timer = setTimeout(update, 100);
+    }, { passive: true });
+    window.addEventListener("hashchange", update);
+    narrow.addEventListener("change", render);
+    // Ссылка на подпункт, id которого только что появился.
+    var opened = location.hash && document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (opened) { opened.scrollIntoView(); }
+  })();
 </script>
 </body>
 </html>

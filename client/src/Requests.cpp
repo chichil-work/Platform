@@ -15,6 +15,8 @@ namespace v1 = protocol::v1;
 
 namespace {
 
+constexpr std::size_t kDraftKeyBytes = 32;
+
 void require(bool expected) {
     if (!expected) {
         throw protocol::ProtocolError("Сервер прислал не то, что просили");
@@ -100,7 +102,9 @@ v1::Envelope authRequest(const std::string& login, const std::string& password) 
 
 User readUser(const v1::Envelope& reply) {
     require(reply.has_auth_accepted());
-    return {readUuid(reply.auth_accepted().user_id()), reply.auth_accepted().user_name()};
+    const v1::AuthAccepted& accepted = reply.auth_accepted();
+    require(accepted.draft_key().size() == kDraftKeyBytes);
+    return {readUuid(accepted.user_id()), accepted.user_name(), accepted.draft_key()};
 }
 
 v1::Envelope fetchRequest(const std::vector<protocol::FetchItem>& items) {

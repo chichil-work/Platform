@@ -82,6 +82,8 @@ struct ServerInfo {
 struct User {
     kernel::Uuid id;
     std::string name;
+    // Ключ черновиков, 32 байта (D-092). На диск не пишется и никому не показывается.
+    std::string draftKey;
 };
 
 } // namespace platform::client

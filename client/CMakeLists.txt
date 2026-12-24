@@ -5,15 +5,21 @@ add_library(platform_client_core STATIC
     include/platform/client/ConnectionTypes.hpp
     include/platform/client/ServerConnection.hpp
     include/platform/client/TaskQueue.hpp
+    include/platform/client/UserFiles.hpp
     include/platform/client/Workspace.hpp
     src/AsyncConnection.cpp
     src/Connect.cpp
     src/Connect.hpp
     src/ConnectionTypes.cpp
+    src/DelayedTask.cpp
+    src/DelayedTask.hpp
+    src/Drafts.cpp
+    src/Drafts.hpp
     src/Requests.cpp
     src/Requests.hpp
     src/ServerConnection.cpp
     src/TaskQueue.cpp
+    src/UserFilesLinux.cpp
     src/Workspace.cpp
 )
 add_library(platform::client_core ALIAS platform_client_core)
@@ -21,7 +27,7 @@ add_library(platform::client_core ALIAS platform_client_core)
 target_include_directories(platform_client_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(platform_client_core
     PUBLIC platform::kernel platform::protocol
-    PRIVATE platform::transport
+    PRIVATE platform::transport OpenSSL::Crypto Threads::Threads
 )
 platform_set_warnings(platform_client_core)
 platform_asio_sources(src/AsyncConnection.cpp src/Connect.cpp src/ServerConnection.cpp)

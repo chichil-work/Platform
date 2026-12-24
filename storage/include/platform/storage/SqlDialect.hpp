@@ -134,6 +134,10 @@ public:
     virtual std::string selectRows(const std::string& table,
                                    const std::vector<std::string>& columns,
                                    const std::vector<std::string>& orderBy) const = 0;
+    // Значения keys. Колонки columns строк, где каждая из keys равна своему значению.
+    virtual std::string selectByKeys(const std::string& table,
+                                     const std::vector<std::string>& columns,
+                                     const std::vector<std::string>& keys) const = 0;
     // Значения columns, затем keys. Меняет строки, где каждая из keys равна своему значению.
     virtual std::string updateByKeys(const std::string& table,
                                      const std::vector<std::string>& columns,

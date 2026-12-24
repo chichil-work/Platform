@@ -60,6 +60,8 @@ public:
     std::string quoteName(std::string_view name) const override;
     std::string selectRows(const std::string& table, const std::vector<std::string>& columns,
                            const std::vector<std::string>& orderBy) const override;
+    std::string selectByKeys(const std::string& table, const std::vector<std::string>& columns,
+                             const std::vector<std::string>& keys) const override;
     std::string updateByKeys(const std::string& table, const std::vector<std::string>& columns,
                              const std::vector<std::string>& keys) const override;
     std::string deleteByKeys(const std::string& table,

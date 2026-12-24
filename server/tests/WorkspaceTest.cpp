@@ -1,5 +1,6 @@
 #include "InfobaseTest.hpp"
 #include "RunningServer.hpp"
+#include "TestFolder.hpp"
 #include "TestProxy.hpp"
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
@@ -14,7 +15,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <string>
 #include <thread>
@@ -48,6 +52,7 @@ using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
+using platform::server::test::TestFolder;
 using platform::server::test::TestProxy;
 
 namespace {
@@ -60,20 +65,34 @@ Value price(std::int64_t whole) {
     return Value(Decimal(whole * 100, 2));
 }
 
+// Файлы черновиков, кроме негодных.
+std::vector<std::filesystem::path> draftsIn(const TestFolder& folder) {
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(folder.path())) {
+        if (entry.path().extension() == ".draft" &&
+            entry.path().parent_path().filename() != "rejected") {
+            files.push_back(entry.path());
+        }
+    }
+    return files;
+}
+
 // Рабочее место, каждый вызов которого ждёт ответа.
 class Desk {
 public:
-    Desk(const ServerAddress& address, const std::string& infobase, const Schema& schema)
-        : workspace(address, infobase, schema, queue.executor(),
+    Desk(const ServerAddress& address, const std::string& infobase, const Schema& schema,
+         const std::filesystem::path& drafts = {}, const std::string& user = "admin")
+        : workspace(address, infobase, schema, drafts, queue.executor(),
                     {.updated = [this](const RecordKey& key,
                                        RecordUpdate update) { updates.emplace_back(key, update); },
                      .restored = [this] { ++restored; },
-                     .refused = [this](const ServerError& error) { refusal = error.code(); }}) {
+                     .refused = [this](const ServerError& error) { refusal = error.code(); }}),
+          user_(user) {
         login("секрет");
     }
 
     void login(const std::string& password) {
-        waitReply<User>(queue, [&](const auto& done) { workspace.login("admin", password, done); });
+        waitReply<User>(queue, [&](const auto& done) { workspace.login(user_, password, done); });
     }
     bool waitUntil(const std::function<bool()>& done) { return queue.runUntil(done, 30s); }
     // Ждёт события об этой записи.
@@ -112,6 +131,9 @@ public:
     ErrorCode refusal = ErrorCode::Unspecified;
     TaskQueue queue;
     Workspace workspace;
+
+private:
+    const std::string user_;
 };
 
 } // namespace
@@ -326,5 +348,128 @@ TEST_F(InfobaseTest, WorkspaceRestoresConnection) {
         desk.resolve(nut, ConflictAction::Carry);
         EXPECT_EQ(desk.save(nut), 4);
         EXPECT_EQ(stored("title", nut), "Гайка М10");
+    }
+}
+
+// Несохранённое переживает выход и сбой программы (D-092): черновики пишутся сами, прочитать их
+// может только следующая программа того же пользователя после входа.
+TEST_F(InfobaseTest, WorkspaceKeepsDrafts) {
+    const Schema schema = firstVersion();
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    databases.setPassword(name_, "user", "секрет");
+    const RunningServer server(manager(schema));
+    TestProxy proxy(server.port());
+    const TestFolder folder;
+    const auto start = [&](const std::string& user = "admin") {
+        return std::make_unique<Desk>(proxy.address(server.address()), name_, schema, folder.path(),
+                                      user);
+    };
+    const auto version = [&](const RecordKey& key) {
+        return query(name_, "SELECT coalesce(max(version), 0) FROM trade_product WHERE id = '" +
+                                key.id.toString() + "'");
+    };
+    using Keys = std::vector<RecordKey>;
+
+    std::unique_ptr<Desk> desk = start();
+    const RecordKey bolt = desk->workspace.create("trade_product");
+    desk->set(bolt, "title", text("Болт"));
+    EXPECT_EQ(desk->save(bolt), 1);
+    EXPECT_TRUE(draftsIn(folder).empty());
+    desk->set(bolt, "price", price(2));
+    const RecordKey nut = desk->workspace.create("trade_product");
+    desk->set(nut, "title", text("Гайка М8"));
+    {
+        SCOPED_TRACE("черновики пишутся сами, в файлах ничего не прочитать");
+        EXPECT_TRUE(desk->waitUntil([&folder] { return draftsIn(folder).size() == 2; }));
+        for (const std::filesystem::path& file : draftsIn(folder)) {
+            std::ifstream input(file, std::ios::binary);
+            const std::string bytes{std::istreambuf_iterator<char>(input),
+                                    std::istreambuf_iterator<char>()};
+            EXPECT_FALSE(bytes.empty());
+            EXPECT_EQ(bytes.find("Гайка"), std::string::npos);
+            EXPECT_EQ(bytes.find("trade_product"), std::string::npos);
+        }
+    }
+    {
+        SCOPED_TRACE("черновики работающей программы и другого пользователя не открываются");
+        EXPECT_TRUE(start()->workspace.opened().empty());
+        EXPECT_TRUE(start("user")->workspace.opened().empty());
+    }
+    {
+        SCOPED_TRACE("программа не дождалась ответа на пакет");
+        proxy.dropReplies();
+        desk->workspace.save(bolt, [](Result<SavedRecord>) { ADD_FAILURE(); });
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        while (version(bolt) != "2" && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        desk.reset();
+        proxy.cut();
+
+        EXPECT_TRUE(start("user")->workspace.opened().empty());
+        desk = start();
+        EXPECT_EQ(desk->workspace.recovered().saved, Keys{bolt});
+        EXPECT_EQ(desk->workspace.recovered().edited, Keys{nut});
+        EXPECT_TRUE(desk->workspace.recovered().problems.empty());
+        EXPECT_FALSE(desk->workspace.isModified(bolt));
+        EXPECT_EQ(desk->workspace.record(bolt).get("price"), price(2));
+        EXPECT_EQ(version(bolt), "2");
+        EXPECT_EQ(desk->workspace.record(nut).get("title"), text("Гайка М8"));
+        EXPECT_EQ(desk->save(nut), 1);
+        EXPECT_TRUE(draftsIn(folder).empty());
+    }
+    {
+        SCOPED_TRACE("запись изменили, пока программа не работала");
+        // Последнюю секунду правок записывает выход.
+        desk->set(bolt, "price", price(3));
+        desk.reset();
+        Desk author(server.address(), name_, schema);
+        author.open(bolt);
+        author.set(bolt, "title", text("Болт М10"));
+        EXPECT_EQ(author.save(bolt), 3);
+
+        desk = start();
+        EXPECT_EQ(desk->workspace.recovered().edited, Keys{bolt});
+        EXPECT_TRUE(desk->workspace.isOutdated(bolt));
+        desk->resolve(bolt, ConflictAction::Carry);
+        EXPECT_EQ(desk->save(bolt), 4);
+        EXPECT_EQ(desk->workspace.record(bolt).get("title"), text("Болт М10"));
+        EXPECT_EQ(desk->workspace.record(bolt).get("price"), price(3));
+    }
+    {
+        SCOPED_TRACE("одну запись правили две программы");
+        std::unique_ptr<Desk> second = start();
+        second->open(bolt);
+        second->set(bolt, "price", price(5));
+        desk->set(bolt, "price", price(6));
+        desk.reset();
+        second.reset();
+
+        desk = start();
+        EXPECT_EQ(desk->workspace.recovered().edited, Keys{bolt});
+        EXPECT_EQ(desk->workspace.recovered().problems.size(), 1U);
+        const Value first = desk->workspace.record(bolt).get("price");
+        // Закрытая запись черновика не оставляет, второй черновик ждёт своей очереди.
+        desk->workspace.close(bolt);
+        EXPECT_EQ(draftsIn(folder).size(), 1U);
+        desk.reset();
+        desk = start();
+        EXPECT_EQ(desk->workspace.recovered().edited, Keys{bolt});
+        EXPECT_TRUE(desk->workspace.recovered().problems.empty());
+        EXPECT_NE(desk->workspace.record(bolt).get("price"), first);
+    }
+    {
+        SCOPED_TRACE("файл повреждён");
+        desk.reset();
+        const std::vector<std::filesystem::path> files = draftsIn(folder);
+        ASSERT_EQ(files.size(), 1U);
+        std::filesystem::resize_file(files.front(), std::filesystem::file_size(files.front()) - 1);
+        desk = start();
+        EXPECT_TRUE(desk->workspace.opened().empty());
+        EXPECT_EQ(desk->workspace.recovered().problems.size(), 1U);
+        desk.reset();
+        EXPECT_TRUE(start()->workspace.recovered().problems.empty());
     }
 }

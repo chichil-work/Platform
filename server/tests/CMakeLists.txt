@@ -5,6 +5,7 @@ platform_add_test(
         CommandLineTest.cpp
         ConnectionPoolTest.cpp
         ConsoleClientTest.cpp
+        DraftsTest.cpp
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
         NetworkServerTest.cpp

@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -21,9 +22,14 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace platform::client {
+
+class DelayedTask;
+class DraftStore;
+struct Draft;
 
 // Действие с записью сейчас невозможно. Текст - для пользователя.
 class WorkspaceError : public std::runtime_error {
@@ -88,6 +94,19 @@ struct WorkspaceEvents {
     // Связи нет, и само рабочее место больше не подключается: пароль не подошёл или у сервера
     // другая версия. Правки на месте, продолжить можно через login.
     std::function<void(const ServerError&)> refused = {};
+    // Черновики на диск не пишутся, reason - текст для пользователя. Работать можно дальше. Один
+    // раз, пока запись снова не удастся.
+    std::function<void(const std::string& reason)> draftsFailed = {};
+};
+
+// Что нашлось в черновиках при первом входе (D-092).
+struct RecoveredDrafts {
+    // Открыты вместе с несохранёнными правками.
+    std::vector<RecordKey> edited = {};
+    // Открыты и сохранены: прошлый запуск не дождался ответа на пакет, а сейчас ответ получен.
+    std::vector<RecordKey> saved = {};
+    // Что вернуть не удалось, тексты для пользователя.
+    std::vector<std::string> problems = {};
 };
 
 // Рабочее место пользователя в одной информационной базе (D-096): открытые записи, их правки,
@@ -97,14 +116,20 @@ struct WorkspaceEvents {
 // Callback приходит уже после подключения. Новые запросы к серверу, пока связи нет, бросают
 // WorkspaceError; править, закрывать и создавать записи можно.
 //
+// Несохранённые правки сами пишутся в зашифрованные черновики, через секунду после правки (D-092).
+// Выход из программы их не удаляет: записи с правками снова откроет первый вход следующего запуска.
+// Лишним черновик становится, когда запись сохранили, закрыли или вернули к версии с сервера.
+//
 // Вызовы не ждут сервера. Правила те же, что у AsyncConnection: всё в одном потоке, каждый Callback
 // вызывается ровно один раз, пока жив объект, уничтожить объект можно и из него. Методы с key
 // бросают WorkspaceError, если запись не открыта; тогда Callback не вызывается.
 class Workspace {
 public:
-    // Подключается только login.
-    Workspace(ServerAddress address, std::string infobase, kernel::Schema schema, Executor executor,
-              WorkspaceEvents events, ConnectionTimeouts timeouts = {});
+    // Подключается только login. drafts - каталог черновиков, обычно userDraftsFolder(); пусто -
+    // черновиков нет.
+    Workspace(ServerAddress address, std::string infobase, kernel::Schema schema,
+              std::filesystem::path drafts, Executor executor, WorkspaceEvents events,
+              ConnectionTimeouts timeouts = {});
     Workspace(const Workspace&) = delete;
     Workspace& operator=(const Workspace&) = delete;
     ~Workspace();
@@ -120,6 +145,8 @@ public:
     void login(const std::string& login, const std::string& password, Callback<User> done);
     // Вход выполнен и связь есть, насколько известно.
     bool isOnline() const noexcept { return link_ == Link::Online; }
+    // Заполнено, когда пришёл ответ на первый удачный login, и больше не меняется.
+    const RecoveredDrafts& recovered() const noexcept { return recovered_; }
     // О каких Record сообщать в events.changed. Заменяет прежний набор. За открытыми записями
     // рабочее место следит само. KernelError, если такого Record нет.
     void subscribe(const std::vector<std::string>& records, Callback<void> done);
@@ -173,6 +200,8 @@ private:
 
     struct Merge;
     struct Entry;
+    // Номер запроса и действие, которое его отправляет.
+    using Request = std::pair<const std::uint64_t, std::function<void()>>;
 
     enum class Link {
         // Нужен login.
@@ -200,9 +229,13 @@ private:
     // WorkspaceError, если связи нет.
     void requireOnline() const;
 
-    // Отправляет запрос и хранит его до ответа: после обрыва он уйдёт ещё раз. send получает
-    // Callback и отправляет с ним запрос через connection_. WorkspaceError, если связи нет.
+    // Запрос, который хранится в requests_ до ответа: после обрыва он уйдёт ещё раз. send получает
+    // Callback и отправляет с ним запрос через connection_.
+    template <typename T> Request prepare(std::function<void(Callback<T>)> send, Callback<T> done);
+    // Отправляет такой запрос. WorkspaceError, если связи нет.
     template <typename T> void request(std::function<void(Callback<T>)> send, Callback<T> done);
+    // Пакет с правками записи и с id из sent.commit.
+    Request prepareCommit(const Entry& sent, Callback<protocol::SavedRecord> done);
     void sendSubscription(Callback<void> done);
     // Уведомления о Record приходят до конца работы.
     void follow(const std::string& record);
@@ -219,6 +252,16 @@ private:
     // Ставят событие в очередь Executor.
     void announce(std::function<void(const WorkspaceEvents&)> event);
     void announceUpdate(const RecordKey& key, std::optional<RecordUpdate> update);
+
+    // Открывает записи, черновики которых остались от прошлых запусков.
+    void recoverDrafts();
+    void recoverDraft(const kernel::Uuid& file, const std::optional<Draft>& draft);
+    // Правки записи изменились: черновик будет записан через секунду.
+    void scheduleDraft(Entry& entry);
+    // Приводит файл черновика к правкам записи. Без правок файла нет.
+    void writeDraft(Entry& entry);
+    void writeChangedDrafts();
+    void failDrafts(const std::string& reason);
 
     // WorkspaceError, если запись не открыта; idle - ещё и если она ждёт сервера, editable - и если
     // ждёт выбора.
@@ -237,6 +280,7 @@ private:
     const ServerAddress address_;
     const std::string infobase_;
     const kernel::Schema schema_;
+    const std::filesystem::path draftsFolder_;
     const Executor executor_;
     // Общие с задачами: событие может уничтожить рабочее место.
     const std::shared_ptr<const WorkspaceEvents> events_;
@@ -270,6 +314,11 @@ private:
     // Снимки всего, что получено за время работы. На диск не попадают (D-092).
     std::map<RecordKey, Snapshot> cache_;
     std::vector<Entry> entries_;
+    // Нет до первого входа: ключ приходит с сервера.
+    std::unique_ptr<DraftStore> drafts_;
+    std::unique_ptr<DelayedTask> draftsTimer_;
+    RecoveredDrafts recovered_;
+    bool draftsFailed_ = false;
     // Байты прежних соединений.
     Traffic past_;
     // Последним: его уничтожают первым, и ответы больше не приходят. Пусто, пока нужен login.

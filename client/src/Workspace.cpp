@@ -1,5 +1,8 @@
+#include "DelayedTask.hpp"
+#include "Drafts.hpp"
 #include <platform/client/Workspace.hpp>
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/Error.hpp>
 
 #include <algorithm>
 #include <type_traits>
@@ -12,6 +15,8 @@ namespace {
 // Паузы между попытками подключиться (D-093): каждая следующая вдвое длиннее.
 constexpr std::chrono::milliseconds kFirstPause = std::chrono::seconds(1);
 constexpr std::chrono::milliseconds kLongestPause = std::chrono::seconds(30);
+// От правки до записи черновика (D-092).
+constexpr std::chrono::milliseconds kDraftDelay = std::chrono::seconds(1);
 
 // Ответа на запрос нет, и неизвестно, выполнен ли он: связь потеряна или сервер сам потерял базу
 // (D-082), тогда он следом закрывает соединение.
@@ -83,6 +88,12 @@ struct Workspace::Entry {
     std::optional<Merge> merge = {};
     // Правки сделаны не от той версии, которая сейчас на сервере.
     bool outdated = false;
+    // Правки ушли с этим id, а ответа ещё нет.
+    std::optional<kernel::Uuid> commit = {};
+    // Файл черновика. nullopt - его нет.
+    std::optional<kernel::Uuid> draft = {};
+    // Правки изменились после записи черновика.
+    bool draftChanged = false;
 
     // Последняя версия с сервера, которую учли. nullptr у новой записи.
     const Snapshot& known() const noexcept { return merge ? merge->theirs : base; }
@@ -92,13 +103,16 @@ struct Workspace::Entry {
 RecordMissing::RecordMissing() : WorkspaceError("Записи нет в базе") {}
 
 Workspace::Workspace(ServerAddress address, std::string infobase, kernel::Schema schema,
-                     Executor executor, WorkspaceEvents events, ConnectionTimeouts timeouts)
+                     std::filesystem::path drafts, Executor executor, WorkspaceEvents events,
+                     ConnectionTimeouts timeouts)
     : address_(std::move(address)), infobase_(std::move(infobase)), schema_(std::move(schema)),
-      executor_(std::move(executor)),
+      draftsFolder_(std::move(drafts)), executor_(std::move(executor)),
       events_(std::make_shared<const WorkspaceEvents>(std::move(events))), timeouts_(timeouts),
       pause_(kFirstPause) {}
 
 Workspace::~Workspace() {
+    // Последняя секунда правок.
+    writeChangedDrafts();
     *alive_ = false;
 }
 
@@ -157,6 +171,7 @@ RecordKey Workspace::create(const std::string& record) {
     kernel::Record created = kernel::Record::create(schema_.get(record));
     RecordKey key{record, created.id()};
     entries_.push_back({key, std::move(created)});
+    scheduleDraft(entries_.back());
     heard_.try_emplace(key, 0);
     follow(record);
     return key;
@@ -194,15 +209,23 @@ void Workspace::close(const RecordKey& key) {
     const Entry* closed = &idle(key);
     // Копия: key может быть ссылкой на саму запись.
     const RecordKey forgotten = key;
+    if (drafts_ && closed->draft) {
+        try {
+            drafts_->remove(*closed->draft);
+        } catch (const std::exception& error) {
+            failDrafts(error.what());
+        }
+    }
     entries_.erase(entries_.begin() + (closed - entries_.data()));
     heard_.erase(forgotten);
 }
 
 void Workspace::edit(const RecordKey& key, const std::function<void(kernel::Record&)>& change) {
     Entry& edited = editable(key);
-    kernel::Record changed = edited.record;
-    change(changed);
-    edited.record = std::move(changed);
+    kernel::Record copy = edited.record;
+    change(copy);
+    edited.record = std::move(copy);
+    scheduleDraft(edited);
     // Правок могло не остаться: тогда запись снова обновляется сама.
     settle(edited);
 }
@@ -212,16 +235,37 @@ void Workspace::save(const RecordKey& key, Callback<protocol::SavedRecord> done)
     if (sent.outdated) {
         throw WorkspaceError("Запись уже изменили, сначала решите, что делать с вашими правками");
     }
+    requireOnline();
+    sent.commit = kernel::Uuid::generateV7();
+    // Раньше отправки: если программа не доживёт до ответа, следующая повторит тот же пакет.
+    writeDraft(sent);
+    try {
+        Request commit = prepareCommit(sent, std::move(done));
+        commit.second();
+        requests_.insert(std::move(commit));
+    } catch (...) {
+        sent.commit.reset();
+        writeDraft(sent);
+        throw;
+    }
+    // Ответ не может прийти раньше: он приходит задачей Executor.
+    sent.busy = true;
+}
+
+Workspace::Request Workspace::prepareCommit(const Entry& sent,
+                                            Callback<protocol::SavedRecord> done) {
     // Пакет и его id одни и те же при каждом повторе (D-046).
-    request<std::vector<protocol::SavedRecord>>(
-        [this, commit = kernel::Commit{kernel::Uuid::generateV7(), {sent.record.collectChanges()}}](
+    return prepare<std::vector<protocol::SavedRecord>>(
+        [this, commit = kernel::Commit{sent.commit.value(), {sent.record.collectChanges()}}](
             Callback<std::vector<protocol::SavedRecord>> answered) {
             connection_->commit(commit, std::move(answered));
         },
-        [this, key, done = std::move(done)](Result<std::vector<protocol::SavedRecord>> result) {
+        [this, key = sent.key,
+         done = std::move(done)](Result<std::vector<protocol::SavedRecord>> result) {
             // Закрыть запись, пока она busy, нельзя.
             Entry& saved = entry(key);
             saved.busy = false;
+            saved.commit.reset();
             Result<protocol::SavedRecord> answer = attempt<protocol::SavedRecord>([&] {
                 try {
                     protocol::SavedRecord record = result.get().at(0);
@@ -238,11 +282,10 @@ void Workspace::save(const RecordKey& key, Callback<protocol::SavedRecord> done)
                     throw;
                 }
             });
+            writeDraft(saved);
             settle(saved);
             done(std::move(answer));
         });
-    // Ответ не может прийти раньше: он приходит задачей Executor.
-    sent.busy = true;
 }
 
 void Workspace::resolve(const RecordKey& key, ConflictAction action,
@@ -257,6 +300,7 @@ void Workspace::resolve(const RecordKey& key, ConflictAction action,
                           current.busy = false;
                           Result<std::vector<Difference>> answer = attempt<std::vector<Difference>>(
                               [&] { return takeVersion(current, loaded.get(), action); });
+                          scheduleDraft(current);
                           settle(current);
                           done(std::move(answer));
                       });
@@ -277,6 +321,7 @@ void Workspace::choose(const RecordKey& key, std::size_t index, Choice choice) {
     Merge merge = *current.merge;
     merge.differences.at(index).choice = choice;
     applyMerge(current, std::move(merge));
+    scheduleDraft(current);
 }
 
 const Workspace::Entry& Workspace::entry(const RecordKey& key) const {
@@ -358,8 +403,12 @@ void Workspace::restore(const User& user) {
                         "Здесь работает " + user_->name + ", войдите под тем же логином")));
         return;
     }
+    const bool first = !user_;
     user_ = user;
     link_ = Link::Restoring;
+    if (first) {
+        recoverDrafts();
+    }
     restoring_ = 1;
     sendSubscription([this](Result<void> subscribed) {
         if (subscribed.failure()) {
@@ -450,20 +499,25 @@ void Workspace::requireOnline() const {
 }
 
 template <typename T>
+Workspace::Request Workspace::prepare(std::function<void(Callback<T>)> send, Callback<T> done) {
+    const std::uint64_t number = ++lastRequest_;
+    return {number, [this, number, send = std::move(send), done = std::move(done)] {
+                send([this, number, done](Result<T> result) {
+                    // Без ответа запрос остаётся в requests_: его повторит restore.
+                    if (!isUnanswered(result.failure())) {
+                        requests_.erase(number);
+                        done(std::move(result));
+                    }
+                });
+            }};
+}
+
+template <typename T>
 void Workspace::request(std::function<void(Callback<T>)> send, Callback<T> done) {
     requireOnline();
-    const std::uint64_t number = ++lastRequest_;
-    std::function<void()> repeat = [this, number, send = std::move(send), done = std::move(done)] {
-        send([this, number, done](Result<T> result) {
-            // Без ответа запрос остаётся в requests_: его повторит restore.
-            if (!isUnanswered(result.failure())) {
-                requests_.erase(number);
-                done(std::move(result));
-            }
-        });
-    };
-    repeat();
-    requests_.emplace(number, std::move(repeat));
+    Request prepared = prepare<T>(std::move(send), std::move(done));
+    prepared.second();
+    requests_.insert(std::move(prepared));
 }
 
 void Workspace::sendSubscription(Callback<void> done) {
@@ -589,6 +643,133 @@ void Workspace::announceUpdate(const RecordKey& key, std::optional<RecordUpdate>
         // Пока событие ждало очереди, запись могли закрыть.
         if (events.updated && findEntry(entries_, key) != nullptr) {
             events.updated(key, update);
+        }
+    });
+}
+
+void Workspace::recoverDrafts() {
+    if (draftsFolder_.empty()) {
+        return;
+    }
+    try {
+        // Адрес - часть места: у копии базы на другом сервере ключ тот же.
+        drafts_ = std::make_unique<DraftStore>(draftsFolder_, user_.value().draftKey,
+                                               address_.host + ':' + std::to_string(address_.port) +
+                                                   '/' + infobase_);
+        draftsTimer_ =
+            std::make_unique<DelayedTask>(executor_, kDraftDelay, [this, alive = alive_] {
+                if (*alive) {
+                    writeChangedDrafts();
+                }
+            });
+        for (const DraftStore::Stored& stored : drafts_->load()) {
+            recoverDraft(stored.file, stored.draft);
+        }
+        // Править можно было и до входа.
+        draftsTimer_->start();
+    } catch (const std::exception& error) {
+        failDrafts(error.what());
+    }
+}
+
+void Workspace::recoverDraft(const kernel::Uuid& file, const std::optional<Draft>& draft) {
+    if (!draft) {
+        recovered_.problems.push_back("Черновик повреждён: " + drafts_->reject(file).string());
+        return;
+    }
+    std::optional<RestoredDraft> restored;
+    try {
+        restored.emplace(restoreDraft(schema_, *draft));
+    } catch (const kernel::KernelError& error) {
+        recovered_.problems.push_back(std::string("Черновик не подходит к этой версии: ") +
+                                      error.what() + ". Он остался в файле " +
+                                      drafts_->reject(file).string());
+        return;
+    }
+    const RecordKey key{restored->record.descriptor().name, restored->record.id()};
+    if (findEntry(entries_, key) != nullptr) {
+        // Правки двух программ. Файл остаётся на месте до следующего запуска.
+        recovered_.problems.push_back("Есть ещё один черновик той же записи, он откроется при "
+                                      "следующем запуске: " +
+                                      key.record + ' ' + key.id.toString());
+        return;
+    }
+    for (const std::string& lost : restored->lost) {
+        recovered_.problems.push_back("Правка не подходит к этой версии: " + lost);
+    }
+    heard_.try_emplace(key, 0);
+    // Подписку отправит restore.
+    followed_.insert(key.record);
+    entries_.push_back({key, std::move(restored->record), std::move(restored->base)});
+    Entry& opened = entries_.back();
+    opened.draft = file;
+    if (!restored->commit) {
+        scheduleDraft(opened);
+        if (opened.isModified()) {
+            recovered_.edited.push_back(key);
+        }
+        return;
+    }
+    // Правки уже отправляли: сначала выяснить, сохранены ли они (D-093).
+    opened.commit = restored->commit;
+    opened.busy = true;
+    requests_.insert(prepareCommit(opened, [this, key](Result<protocol::SavedRecord> saved) {
+        (saved.failure() ? recovered_.edited : recovered_.saved).push_back(key);
+    }));
+}
+
+void Workspace::scheduleDraft(Entry& entry) {
+    entry.draftChanged = true;
+    if (draftsTimer_) {
+        draftsTimer_->start();
+    }
+}
+
+void Workspace::writeDraft(Entry& entry) {
+    if (!drafts_) {
+        return;
+    }
+    Draft draft;
+    // Пока выбор не закончен, правки пользователя - в нём.
+    draft.changes = entry.merge ? entry.merge->mine : entry.record.collectChanges();
+    draft.commit = entry.commit;
+    if (const Snapshot& base = entry.merge ? entry.merge->base : entry.base) {
+        draft.base = *base;
+    }
+    const bool empty =
+        !draft.changes.deleted && draft.changes.fields.empty() && draft.changes.tableParts.empty();
+    try {
+        if (!empty) {
+            const kernel::Uuid file = entry.draft.value_or(kernel::Uuid::generateV7());
+            drafts_->write(file, draft);
+            entry.draft = file;
+        } else if (entry.draft) {
+            drafts_->remove(*entry.draft);
+            entry.draft.reset();
+        }
+        entry.draftChanged = false;
+        draftsFailed_ = false;
+    } catch (const std::exception& error) {
+        // Черновик будет записан после следующей правки.
+        failDrafts(error.what());
+    }
+}
+
+void Workspace::writeChangedDrafts() {
+    for (Entry& entry : entries_) {
+        if (entry.draftChanged) {
+            writeDraft(entry);
+        }
+    }
+}
+
+void Workspace::failDrafts(const std::string& reason) {
+    if (std::exchange(draftsFailed_, true)) {
+        return;
+    }
+    announce([reason](const WorkspaceEvents& events) {
+        if (events.draftsFailed) {
+            events.draftsFailed(reason);
         }
     });
 }

@@ -36,4 +36,17 @@ void setPasswordHash(Transaction& transaction, const SqlDialect& dialect, const 
                       {id, hash, dialect.toText(kernel::DateTime::now())});
 }
 
+std::optional<std::string> findDraftKey(Transaction& transaction, const SqlDialect& dialect,
+                                        const kernel::Uuid& user) {
+    const std::vector<Transaction::Row> rows = transaction.query(
+        dialect.selectByKeys(kDraftKeyTable, {"key"}, {"user_id"}), {dialect.toText(user)});
+    return rows.empty() ? std::nullopt : rows.front().at(0);
+}
+
+void addDraftKey(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
+                 const std::string& key) {
+    transaction.query(dialect.insertRow(kDraftKeyTable, {"user_id", "key", "created_at"}),
+                      {dialect.toText(user), key, dialect.toText(kernel::DateTime::now())});
+}
+
 } // namespace platform::storage

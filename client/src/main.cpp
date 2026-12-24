@@ -1,5 +1,6 @@
 #include "Console.hpp"
 #include <platform/client/ServerConnection.hpp>
+#include <platform/client/UserFiles.hpp>
 #include <platform/kernel/Version.hpp>
 
 #include <termios.h>
@@ -74,7 +75,11 @@ int main(int argc, char* argv[]) {
                 {arguments[1], parsePort(arguments[2]), arguments[3]},
                 arguments[4],
                 arguments[5],
-                terminal};
+                terminal,
+                platform::client::userDraftsFolder()};
+            if (options.drafts.empty()) {
+                std::cerr << "Домашний каталог неизвестен: несохранённое при выходе пропадёт\n";
+            }
             // До подключения: у соединения без входа только 10 секунд.
             const std::string password = readPassword(terminal);
             return platform::client::runConsole(options, password, std::cin, std::cout, std::cerr);

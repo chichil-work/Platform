@@ -2,6 +2,7 @@
 #include "InfobaseTest.hpp"
 #include "InstalledModules.hpp"
 #include "RunningServer.hpp"
+#include "TestFolder.hpp"
 #include "TestProxy.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 
@@ -20,6 +21,7 @@ using platform::server::installedModules;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
+using platform::server::test::TestFolder;
 using platform::server::test::TestProxy;
 
 namespace {
@@ -148,4 +150,15 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(output.str(), "Нет открытой записи"));
     EXPECT_EQ(runConsole(admin, "неверный", input, output, errors), 1);
     EXPECT_FALSE(errors.str().empty());
+
+    // Несохранённое ждёт следующего запуска (D-092).
+    const TestFolder folder;
+    const ConsoleOptions withDrafts{server.address(), name_, "admin", false, folder.path()};
+    std::istringstream unfinished("new trade_unit\nset title кг\nquit\n");
+    EXPECT_EQ(runConsole(withDrafts, "секрет", unfinished, output, errors), 0);
+    output.str({});
+    std::istringstream finished("save\nquit\n");
+    EXPECT_EQ(runConsole(withDrafts, "секрет", finished, output, errors), 0);
+    EXPECT_TRUE(contains(output.str(), "Осталось с прошлого запуска: trade_unit"));
+    EXPECT_TRUE(contains(output.str(), "Сохранено, версия 1")) << output.str();
 }
