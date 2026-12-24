@@ -13,6 +13,7 @@ add_library(platform_kernel STATIC
     include/platform/kernel/PlatformUser.hpp
     include/platform/kernel/Record.hpp
     include/platform/kernel/RecordDescriptor.hpp
+    include/platform/kernel/RecordEdits.hpp
     include/platform/kernel/RecordSnapshot.hpp
     include/platform/kernel/Schema.hpp
     include/platform/kernel/SchemaBuilder.hpp
@@ -34,6 +35,7 @@ add_library(platform_kernel STATIC
     src/PlatformUser.cpp
     src/Record.cpp
     src/RecordDescriptor.cpp
+    src/RecordEdits.cpp
     src/Schema.cpp
     src/SchemaBuilder.cpp
     src/TablePart.cpp

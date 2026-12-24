@@ -9,6 +9,7 @@ platform_add_test(
         ModuleTest.cpp
         PlatformModuleTest.cpp
         RecordDescriptorTest.cpp
+        RecordEditsTest.cpp
         RecordTest.cpp
         SchemaTest.cpp
         TablePartTest.cpp

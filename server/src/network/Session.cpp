@@ -218,7 +218,7 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
     reply.set_request(request.request());
     switch (request.body_case()) {
     case v1::Envelope::kServerInfoRequest:
-        // Файлы клиента сервер начнёт раздавать на этапе 5 (D-071).
+        // Файлы клиента сервер начнёт раздавать на этапе 6 (D-071).
         reply.mutable_server_info()->set_platform_version(std::string(kernel::version()));
         break;
     case v1::Envelope::kPing:
