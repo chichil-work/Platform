@@ -11,6 +11,7 @@ platform_add_test(
         PasswordTest.cpp
         SettingsTest.cpp
         TradeUpgradeTest.cpp
+        WorkspaceTest.cpp
     LIBS
         platform::client_console
         platform::client_core

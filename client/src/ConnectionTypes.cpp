@@ -6,8 +6,7 @@ namespace platform::client {
 
 CommitConflict::CommitConflict(std::string record, const kernel::Uuid& id, std::int64_t expected,
                                std::int64_t actual)
-    : ServerError(protocol::ErrorCode::Conflict,
-                  "Запись уже изменил другой пользователь, обновите её и повторите"),
+    : ServerError(protocol::ErrorCode::Conflict, "Запись уже изменили, обновите её и повторите"),
       record_(std::move(record)), id_(id), expected_(expected), actual_(actual) {}
 
 CommitInvalid::CommitInvalid(std::string record, const kernel::Uuid& id,

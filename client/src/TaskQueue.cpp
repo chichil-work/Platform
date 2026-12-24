@@ -12,6 +12,10 @@ void TaskQueue::post(std::function<void()> task) {
     added_.notify_one();
 }
 
+Executor TaskQueue::executor() {
+    return [this](std::function<void()> task) { post(std::move(task)); };
+}
+
 bool TaskQueue::runUntil(const std::function<bool()>& done, std::chrono::milliseconds limit) {
     const auto deadline = std::chrono::steady_clock::now() + limit;
     while (!done()) {

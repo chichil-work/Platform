@@ -22,7 +22,6 @@
 #include <functional>
 #include <future>
 #include <memory>
-#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -34,7 +33,6 @@ using platform::client::CommitConflict;
 using platform::client::ConnectionError;
 using platform::client::ConnectionEvents;
 using platform::client::ConnectionTimeouts;
-using platform::client::Executor;
 using platform::client::Result;
 using platform::client::ServerAddress;
 using platform::client::ServerConnection;
@@ -42,6 +40,7 @@ using platform::client::ServerError;
 using platform::client::TaskQueue;
 using platform::client::Traffic;
 using platform::client::User;
+using platform::client::waitReply;
 using platform::kernel::kAdministratorUserId;
 using platform::kernel::Record;
 using platform::kernel::Schema;
@@ -63,21 +62,6 @@ namespace {
 
 namespace asio = boost::asio;
 using tcp = asio::ip::tcp;
-
-Executor runIn(TaskQueue& queue) {
-    return [&queue](std::function<void()> task) { queue.post(std::move(task)); };
-}
-
-// Отправляет запрос и выполняет задачи очереди, пока не придёт ответ.
-template <typename T, typename Request> T wait(TaskQueue& queue, Request request) {
-    std::unique_ptr<Result<T>> answer;
-    request(
-        [&answer](Result<T> result) { answer = std::make_unique<Result<T>>(std::move(result)); });
-    if (!queue.runUntil([&answer] { return answer != nullptr; }, 10s)) {
-        throw std::runtime_error("Ответ не пришёл");
-    }
-    return answer->get();
-}
 
 Schema emptySchema() {
     return platform::kernel::SchemaBuilder().build();
@@ -152,19 +136,20 @@ TEST_F(InfobaseTest, AsyncClientWorks) {
     const ConnectionEvents events{
         [&heard](std::vector<ChangedRecord> changes) { heard = std::move(changes); },
         [&closed](const std::string& reason) { closed = reason; }};
-    AsyncConnection client(server.address(), runIn(queue), events, {10s, 200ms, 10s});
+    AsyncConnection client(server.address(), queue.executor(), events, {10s, 200ms, 10s});
 
     // После отказа можно попробовать ещё раз на том же соединении.
     try {
-        wait<void>(queue, [&](auto done) { client.openInfobase(name_, emptySchema(), done); });
+        waitReply<void>(queue, [&](auto done) { client.openInfobase(name_, emptySchema(), done); });
         ADD_FAILURE() << "отказа нет";
     } catch (const ServerError& error) {
         EXPECT_EQ(error.code(), ErrorCode::SchemaMismatch);
     }
-    wait<void>(queue, [&](auto done) { client.openInfobase(name_, schema, done); });
-    const User user = wait<User>(queue, [&](auto done) { client.login("admin", "секрет", done); });
+    waitReply<void>(queue, [&](auto done) { client.openInfobase(name_, schema, done); });
+    const User user =
+        waitReply<User>(queue, [&](auto done) { client.login("admin", "секрет", done); });
     EXPECT_EQ(user.id, kAdministratorUserId);
-    wait<void>(queue, [&](auto done) { client.subscribe({"trade_product"}, done); });
+    waitReply<void>(queue, [&](auto done) { client.subscribe({"trade_product"}, done); });
 
     // Второй запрос отправлен, не дожидаясь первого.
     Record product = Record::create(schema.get("trade_product"));
@@ -202,7 +187,7 @@ TEST_F(InfobaseTest, AsyncClientWorks) {
     const auto commitStale = [&](auto done) {
         client.commit({Uuid::generateV7(), {product.collectChanges()}}, done);
     };
-    EXPECT_THROW(wait<std::vector<SavedRecord>>(queue, commitStale), CommitConflict);
+    EXPECT_THROW(waitReply<std::vector<SavedRecord>>(queue, commitStale), CommitConflict);
     const Traffic after = client.traffic();
     EXPECT_GT(after.sent, before.sent);
     EXPECT_GT(after.received, before.received);
@@ -214,7 +199,7 @@ TEST(AsyncConnection, ReportsLostServer) {
         TaskQueue queue;
         std::string closed;
         const AsyncConnection client(
-            address, runIn(queue),
+            address, queue.executor(),
             {.closed = [&closed](const std::string& reason) { closed = reason; }}, timeouts);
         EXPECT_TRUE(queue.runUntil([&] { return !closed.empty(); }, 10s));
         return closed;
@@ -231,7 +216,7 @@ TEST(AsyncConnection, ReportsLostServer) {
         TaskQueue queue;
         std::vector<std::string> order;
         AsyncConnection client(
-            server.address(), runIn(queue),
+            server.address(), queue.executor(),
             {.closed = [&order](const std::string&) { order.push_back("closed"); }},
             {2s, 60s, 60s});
         const auto request = [&] {
@@ -293,15 +278,15 @@ TEST(AsyncConnection, DestroyedConnectionIsSilent) {
     {
         SCOPED_TRACE("запрос без ответа");
         {
-            AsyncConnection client(server.address(), runIn(queue), {});
+            AsyncConnection client(server.address(), queue.executor(), {});
             client.openInfobase("demo", emptySchema(), count);
         }
         EXPECT_FALSE(queue.runUntil([&] { return called > 0; }, 0ms));
     }
     {
         SCOPED_TRACE("уничтожено из своего же ответа");
-        auto client =
-            std::make_unique<AsyncConnection>(server.address(), runIn(queue), ConnectionEvents{});
+        auto client = std::make_unique<AsyncConnection>(server.address(), queue.executor(),
+                                                        ConnectionEvents{});
         client->openInfobase("demo", emptySchema(), [&](Result<void> result) {
             client.reset();
             EXPECT_THROW(result.get(), ServerError);

@@ -3,15 +3,16 @@
 #include "ClientModules.hpp"
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/PlatformModule.hpp>
+#include <platform/kernel/Record.hpp>
+#include <platform/kernel/RecordEdits.hpp>
+#include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/ValueText.hpp>
 #include <platform/protocol/RecordCodec.hpp>
 
-#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <exception>
 #include <istream>
 #include <ostream>
@@ -26,25 +27,32 @@ namespace {
 constexpr const char* kHelp =
     "Команды:\n"
     "  new RECORD                    новая запись в памяти\n"
-    "  open RECORD ID                прочитать запись с сервера\n"
-    "  show                          показать открытую запись\n"
+    "  open RECORD ID                открыть запись с сервера\n"
+    "  opened                        открытые записи, текущая отмечена звёздочкой\n"
+    "  use НОМЕР                     сделать текущей другую открытую запись\n"
+    "  close [yes]                   закрыть запись, yes - вместе с несохранённым\n"
+    "Команды для текущей записи:\n"
+    "  show                          показать\n"
     "  set ПОЛЕ [ЗНАЧЕНИЕ]          изменить поле, без значения - очистить\n"
     "  add ЧАСТЬ ПОЛЕ=ЗНАЧЕНИЕ ...  добавить строку табличной части\n"
     "  remove ЧАСТЬ НОМЕР            удалить строку\n"
     "  mark, unmark                  поставить и снять пометку на удаление\n"
-    "  save                          сохранить открытую запись\n"
+    "  save                          сохранить\n"
+    "Если запись тем временем изменили, save её не сохраняет. Тогда:\n"
+    "  carry                         перенести мои изменения на новую версию\n"
+    "  compare                       сравнить с новой версией и решить о каждом изменении\n"
+    "  mine НОМЕР, theirs НОМЕР      оставить моё или то, что на сервере\n"
+    "  reload [yes]                  взять новую версию, yes - без моих изменений\n"
+    "Остальное:\n"
     "  watch СЕКУНДЫ RECORD ...      ждать изменений других пользователей\n"
     "  help, quit                    эта справка, выход\n"
     "Значение с пробелами - в двойных кавычках: set title \"Болт М8\". Кавычка внутри - \\\".\n"
     "Подписка watch остаётся: следующий watch покажет и то, что пришло между ними.\n"
-    "Сервер закрывает соединение через 60 минут без сообщений, и несохранённое пропадает. Срок\n"
-    "продлевают только open, save и watch: остальные команды на сервер не ходят.\n";
+    "При выходе и при потере связи несохранённое пропадает.\n";
 
-// Реже срока сервера (60 минут): ожидание не должно его исчерпать.
-constexpr std::chrono::seconds kPingInterval = std::chrono::minutes(1);
 constexpr std::size_t kMaxWatchSeconds = 24 * 60 * 60;
 
-// Команда набрана неверно.
+// Команду выполнить нельзя: она набрана неверно или не к месту.
 class UsageError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
@@ -113,6 +121,45 @@ kernel::Value fieldValue(const kernel::FieldSet& fields, const std::string& name
     return kernel::parseValueText(text, field->type);
 }
 
+std::string shownValue(const kernel::Value& value) {
+    return kernel::valueText(value).value_or("пусто");
+}
+
+// Правка пользователя и то, что вместо неё на сервере. Номер строки - как в record.
+std::string describe(const kernel::RecordEdit& edit, const kernel::Record& record) {
+    std::string row;
+    for (const kernel::FieldValue& field : edit.row) {
+        row += ' ' + field.field + '=' + shownValue(field.value);
+    }
+    const std::string values =
+        ": у вас " + shownValue(edit.mine) + ", на сервере " + shownValue(edit.theirs);
+    switch (edit.kind) {
+    case kernel::RecordEditKind::DeletionMark:
+        return "пометка на удаление" + values;
+    case kernel::RecordEditKind::Field: {
+        if (edit.part.empty()) {
+            return edit.field + values;
+        }
+        std::size_t number = 1;
+        for (const kernel::Row& other : record.tablePart(edit.part).rows()) {
+            if (other.id() == edit.rowId) {
+                break;
+            }
+            ++number;
+        }
+        return edit.part + '[' + std::to_string(number) + "]." + edit.field + values;
+    }
+    case kernel::RecordEditKind::RowAdded:
+        return edit.part + ": ваша строка" + row + (edit.clash ? ", на сервере её удалили" : "");
+    case kernel::RecordEditKind::RowRemoved:
+        return edit.part + ": вы удалили строку" + row +
+               (edit.clash ? ", на сервере её изменили" : "");
+    case kernel::RecordEditKind::RowOrder:
+        return edit.part + ": ваш порядок строк";
+    }
+    return {};
+}
+
 // Модуль platform и общие части модулей, с которыми собран клиент. Отпечаток такой схемы должен
 // совпасть с серверным.
 kernel::Schema clientSchema() {
@@ -137,9 +184,14 @@ kernel::Schema clientSchema() {
 } // namespace
 
 Console::Console(const ConsoleOptions& options, const std::string& password, std::ostream& output)
-    : schema_(clientSchema()), connection_(options.address), output_(output) {
-    connection_.openInfobase(options.infobase, schema_);
-    const User user = connection_.login(options.login, password);
+    : output_(output),
+      workspace_(options.address, options.infobase, clientSchema(), queue_.executor(),
+                 {[this](const std::vector<protocol::ChangedRecord>& changes) {
+                      heard_.insert(heard_.end(), changes.begin(), changes.end());
+                  },
+                  [this](const std::string& reason) { closed_ = reason; }}) {
+    const User user = waitReply<User>(
+        queue_, [&](const auto& done) { workspace_.login(options.login, password, done); });
     output_ << "База " << options.infobase << ", вы вошли как " << user.name
             << ". help - список команд\n";
     output_.flush();
@@ -156,9 +208,14 @@ bool Console::execute(const std::string& line) {
         }
     } catch (const UsageError& error) {
         output_ << error.what() << '\n';
+    } catch (const WorkspaceError& error) {
+        output_ << error.what() << '\n';
     } catch (const ServerError& error) {
         output_ << error.what() << '\n';
     } catch (const kernel::KernelError& error) {
+        output_ << error.what() << '\n';
+    } catch (const protocol::ProtocolError& error) {
+        // Запрос слишком большой и не отправлен.
         output_ << error.what() << '\n';
     }
     output_.flush();
@@ -170,7 +227,7 @@ void Console::run(const Arguments& arguments) {
     if (command == "help") {
         requireArguments(arguments, 1, "help");
         output_ << kHelp << "Record:";
-        for (const auto& record : schema_.records()) {
+        for (const auto& record : workspace_.schema().records()) {
             output_ << ' ' << record->name;
         }
         output_ << '\n';
@@ -180,6 +237,14 @@ void Console::run(const Arguments& arguments) {
     } else if (command == "open") {
         requireArguments(arguments, 3, "open RECORD ID");
         open(arguments[1], arguments[2]);
+    } else if (command == "opened") {
+        requireArguments(arguments, 1, "opened");
+        listOpened();
+    } else if (command == "use") {
+        requireArguments(arguments, 2, "use НОМЕР");
+        use(arguments[1]);
+    } else if (command == "close") {
+        close(arguments);
     } else if (command == "show") {
         requireArguments(arguments, 1, "show");
         show();
@@ -192,10 +257,21 @@ void Console::run(const Arguments& arguments) {
         remove(arguments[1], arguments[2]);
     } else if (command == "mark" || command == "unmark") {
         requireArguments(arguments, 1, "mark или unmark");
-        opened().setDeleted(command == "mark");
+        mark(command == "mark");
     } else if (command == "save") {
         requireArguments(arguments, 1, "save");
         save();
+    } else if (command == "carry") {
+        requireArguments(arguments, 1, "carry");
+        resolve(ConflictAction::Carry);
+    } else if (command == "compare") {
+        requireArguments(arguments, 1, "compare");
+        resolve(ConflictAction::Compare);
+    } else if (command == "mine" || command == "theirs") {
+        requireArguments(arguments, 2, "mine НОМЕР или theirs НОМЕР");
+        choose(arguments[1], command == "mine" ? Choice::Mine : Choice::Theirs);
+    } else if (command == "reload") {
+        reload(arguments);
     } else if (command == "watch") {
         watch(arguments);
     } else {
@@ -204,43 +280,63 @@ void Console::run(const Arguments& arguments) {
 }
 
 void Console::create(const std::string& name) {
-    record_ = kernel::Record::create(schema_.get(name));
-    output_ << "Новая запись " << name << ' ' << record_->id().toString() << '\n';
+    current_ = workspace_.create(name);
+    output_ << "Новая запись " << name << ' ' << current_->id.toString() << '\n';
 }
 
 void Console::open(const std::string& name, const std::string& id) {
-    const auto descriptor = schema_.get(name);
     const std::optional<kernel::Uuid> uuid = kernel::Uuid::parse(id);
     if (!uuid) {
         throw UsageError("Неверный id: " + id);
     }
-    const std::vector<protocol::FetchResult> results = connection_.fetch({{name, *uuid}});
-    const protocol::FetchResult& result = results.at(0);
-    if (result.status != protocol::FetchStatus::Changed) {
-        // Прежняя открытая запись остаётся.
+    const RecordKey key{name, *uuid};
+    try {
+        waitReply<void>(queue_, [&](const auto& done) { workspace_.open(key, done); });
+    } catch (const RecordMissing&) {
+        // Прежняя текущая запись остаётся.
         output_ << "Не открыто: записи нет\n";
         return;
     }
-    record_ = kernel::Record::fromSnapshot(descriptor, result.snapshot.value());
+    current_ = key;
     show();
 }
 
-void Console::show() {
-    const kernel::Record& record = opened();
-    const kernel::RecordDescriptor& descriptor = record.descriptor();
-    output_ << descriptor.name << ' ' << record.id().toString();
-    if (record.isNew()) {
-        output_ << ", новая, ещё не сохранена";
+void Console::listOpened() {
+    const std::vector<RecordKey> keys = workspace_.opened();
+    if (keys.empty()) {
+        output_ << "Открытых записей нет\n";
+    }
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        output_ << (keys[i] == current_ ? "* " : "  ") << i + 1 << ". " << title(keys[i]) << '\n';
+    }
+}
+
+void Console::use(const std::string& number) {
+    const std::vector<RecordKey> keys = workspace_.opened();
+    if (keys.empty()) {
+        throw UsageError("Открытых записей нет");
+    }
+    current_ = keys[parseNumber(number, keys.size()) - 1];
+    show();
+}
+
+void Console::close(const Arguments& arguments) {
+    workspace_.close(confirmed(arguments));
+    output_ << "Закрыто\n";
+    const std::vector<RecordKey> keys = workspace_.opened();
+    if (keys.empty()) {
+        current_.reset();
     } else {
-        output_ << ", версия " << record.version();
-        if (record.isModified()) {
-            output_ << ", есть несохранённые изменения";
-        }
+        current_ = keys.back();
+        output_ << "Текущая запись: " << title(*current_) << '\n';
     }
-    if (record.isDeleted()) {
-        output_ << ", помечена на удаление";
-    }
-    output_ << '\n';
+}
+
+void Console::show() {
+    const RecordKey& key = current();
+    const kernel::Record& record = workspace_.record(key);
+    const kernel::RecordDescriptor& descriptor = record.descriptor();
+    output_ << title(key) << '\n';
     for (const kernel::FieldDescriptor& field : descriptor.fields.all()) {
         output_ << "  " << field.name << " = "
                 << kernel::valueText(record.get(field.name)).value_or("") << '\n';
@@ -257,6 +353,11 @@ void Console::show() {
             output_ << '\n';
         }
     }
+    const std::vector<Difference>& differences = workspace_.differences(key);
+    if (!differences.empty()) {
+        print(differences);
+        printNextStep();
+    }
 }
 
 void Console::set(const Arguments& arguments) {
@@ -264,70 +365,74 @@ void Console::set(const Arguments& arguments) {
         throw UsageError("Формат команды: set ПОЛЕ [ЗНАЧЕНИЕ], значение с пробелами - в двойных "
                          "кавычках");
     }
-    kernel::Record& record = opened();
     const std::string& name = arguments[1];
     std::optional<std::string> text;
     if (arguments.size() == 3) {
         text = arguments[2];
     }
-    record.set(name, fieldValue(record.descriptor().fields, name, text));
+    workspace_.edit(current(), [&](kernel::Record& record) {
+        record.set(name, fieldValue(record.descriptor().fields, name, text));
+    });
 }
 
 void Console::add(const Arguments& arguments) {
     if (arguments.size() < 3) {
         throw UsageError("Формат команды: add ЧАСТЬ ПОЛЕ=ЗНАЧЕНИЕ ...");
     }
-    // Строку добавляют в копию: ошибка в любом поле оставляет запись прежней.
-    kernel::Record updated = opened();
-    kernel::TablePart& part = updated.tablePart(arguments[1]);
-    const kernel::FieldSet& fields = updated.descriptor().findTablePart(arguments[1])->fields;
-    kernel::Row& row = part.addRow();
-    for (std::size_t i = 2; i < arguments.size(); ++i) {
-        const std::size_t equals = arguments[i].find('=');
-        if (equals == std::string::npos) {
-            throw UsageError("Нужно ПОЛЕ=ЗНАЧЕНИЕ: " + arguments[i]);
+    std::size_t number = 0;
+    workspace_.edit(current(), [&](kernel::Record& record) {
+        kernel::TablePart& part = record.tablePart(arguments[1]);
+        const kernel::FieldSet& fields = record.descriptor().findTablePart(arguments[1])->fields;
+        kernel::Row& row = part.addRow();
+        for (std::size_t i = 2; i < arguments.size(); ++i) {
+            const std::size_t equals = arguments[i].find('=');
+            if (equals == std::string::npos) {
+                throw UsageError("Нужно ПОЛЕ=ЗНАЧЕНИЕ: " + arguments[i]);
+            }
+            const std::string name = arguments[i].substr(0, equals);
+            std::optional<std::string> text;
+            if (equals + 1 < arguments[i].size()) {
+                text = arguments[i].substr(equals + 1);
+            }
+            row.set(name, fieldValue(fields, name, text));
         }
-        const std::string name = arguments[i].substr(0, equals);
-        std::optional<std::string> text;
-        if (equals + 1 < arguments[i].size()) {
-            text = arguments[i].substr(equals + 1);
-        }
-        row.set(name, fieldValue(fields, name, text));
-    }
-    const std::size_t number = part.size();
-    record_ = std::move(updated);
+        number = part.size();
+    });
     output_ << "Добавлена строка " << number << '\n';
 }
 
 void Console::remove(const std::string& part, const std::string& number) {
-    kernel::TablePart& rows = opened().tablePart(part);
-    if (rows.size() == 0) {
-        throw UsageError("В части " + part + " нет строк");
-    }
-    const std::size_t index = parseNumber(number, rows.size()) - 1;
-    // Копия: removeRow меняет вектор, внутри которого лежит id.
-    const kernel::Uuid id = rows.rows()[index].id();
-    rows.removeRow(id);
+    workspace_.edit(current(), [&](kernel::Record& record) {
+        kernel::TablePart& rows = record.tablePart(part);
+        if (rows.size() == 0) {
+            throw UsageError("В части " + part + " нет строк");
+        }
+        const std::size_t index = parseNumber(number, rows.size()) - 1;
+        // Копия: removeRow меняет вектор, внутри которого лежит id.
+        const kernel::Uuid id = rows.rows()[index].id();
+        rows.removeRow(id);
+    });
+}
+
+void Console::mark(bool deleted) {
+    workspace_.edit(current(), [deleted](kernel::Record& record) { record.setDeleted(deleted); });
 }
 
 void Console::save() {
-    kernel::Record& record = opened();
+    const RecordKey& key = current();
     try {
-        const std::vector<protocol::SavedRecord> saved =
-            connection_.commit({kernel::Uuid::generateV7(), {record.collectChanges()}});
-        if (const std::optional<kernel::SaveStamp>& stamp = saved.at(0).stamp) {
-            record.acceptChanges(*stamp);
-            output_ << "Сохранено, версия " << record.version() << '\n';
-        } else {
-            output_ << "Изменений нет, версия " << record.version() << '\n';
-        }
+        const auto saved = waitReply<protocol::SavedRecord>(
+            queue_, [&](const auto& done) { workspace_.save(key, done); });
+        output_ << (saved.stamp ? "Сохранено, версия " : "Изменений нет, версия ") << saved.version
+                << '\n';
     } catch (const CommitConflict& conflict) {
         if (conflict.actual() == 0) {
             output_ << "Не сохранено: записи в базе нет\n";
         } else {
-            output_ << "Не сохранено: запись изменил другой пользователь, у вас версия "
-                    << conflict.expected() << ", в базе " << conflict.actual()
-                    << ". Откройте её заново\n";
+            output_ << "Не сохранено: запись уже изменили, у вас версия " << conflict.expected()
+                    << ", в базе " << conflict.actual()
+                    << ".\nДальше: carry - перенести мои изменения, compare - сравнить, "
+                       "reload - открыть заново\n";
         }
     } catch (const CommitInvalid& invalid) {
         output_ << "Не сохранено:\n";
@@ -338,9 +443,32 @@ void Console::save() {
         output_ << "Не сохранено: " << error.what() << '\n';
     } catch (const ConnectionError&) {
         throw ConnectionError("Нет связи: неизвестно, сохранена ли запись. Откройте её заново");
-    } catch (const protocol::ProtocolError&) {
-        throw ConnectionError("Нет связи: неизвестно, сохранена ли запись. Откройте её заново");
     }
+}
+
+void Console::reload(const Arguments& arguments) {
+    const RecordKey& key = confirmed(arguments);
+    waitReply<std::vector<Difference>>(
+        queue_, [&](const auto& done) { workspace_.resolve(key, ConflictAction::Reload, done); });
+    show();
+}
+
+void Console::resolve(ConflictAction action) {
+    const RecordKey& key = current();
+    print(waitReply<std::vector<Difference>>(
+        queue_, [&](const auto& done) { workspace_.resolve(key, action, done); }));
+    printNextStep();
+}
+
+void Console::choose(const std::string& number, Choice choice) {
+    const RecordKey& key = current();
+    const std::size_t count = workspace_.differences(key).size();
+    if (count == 0) {
+        throw UsageError("Выбирать нечего: сначала carry или compare");
+    }
+    workspace_.choose(key, parseNumber(number, count) - 1, choice);
+    print(workspace_.differences(key));
+    printNextStep();
 }
 
 void Console::watch(const Arguments& arguments) {
@@ -348,22 +476,21 @@ void Console::watch(const Arguments& arguments) {
         throw UsageError("Формат команды: watch СЕКУНДЫ RECORD ...");
     }
     const std::size_t seconds = parseNumber(arguments[1], kMaxWatchSeconds);
-    connection_.subscribe({arguments.begin() + 2, arguments.end()});
+    const std::vector<std::string> records(arguments.begin() + 2, arguments.end());
+    waitReply<void>(queue_, [&](const auto& done) { workspace_.subscribe(records, done); });
     output_ << "Жду изменений " << seconds << " с\n";
     output_.flush();
 
     using Clock = std::chrono::steady_clock;
     const auto end =
         Clock::now() + std::chrono::seconds(static_cast<std::chrono::seconds::rep>(seconds));
-    auto nextPing = Clock::now() + kPingInterval;
     for (auto now = Clock::now(); now < end; now = Clock::now()) {
-        if (now >= nextPing) {
-            connection_.ping();
-            nextPing = now + kPingInterval;
+        queue_.runUntil([this] { return !heard_.empty() || !closed_.empty(); },
+                        std::chrono::ceil<std::chrono::milliseconds>(end - now));
+        print(std::exchange(heard_, {}));
+        if (!closed_.empty()) {
+            throw ConnectionError(closed_);
         }
-        const auto left =
-            std::chrono::ceil<std::chrono::milliseconds>(std::min(end, nextPing) - now);
-        print(connection_.waitForChanges(left));
     }
     output_ << "Ожидание закончено\n";
 }
@@ -377,11 +504,71 @@ void Console::print(const std::vector<protocol::ChangedRecord>& changes) {
     output_.flush();
 }
 
-kernel::Record& Console::opened() {
-    if (!record_) {
+void Console::print(const std::vector<Difference>& differences) {
+    const kernel::Record& record = workspace_.record(current());
+    for (std::size_t i = 0; i < differences.size(); ++i) {
+        const std::string number = std::to_string(i + 1);
+        output_ << "  " << number << ". " << describe(differences[i].edit, record);
+        switch (differences[i].choice) {
+        case Choice::Undecided:
+            output_ << " - выберите: mine " << number << " или theirs " << number;
+            break;
+        case Choice::Mine:
+            output_ << " - оставлено ваше";
+            break;
+        case Choice::Theirs:
+            output_ << " - оставлено как на сервере";
+            break;
+        }
+        output_ << '\n';
+    }
+}
+
+void Console::printNextStep() {
+    const RecordKey& key = current();
+    if (workspace_.differences(key).empty()) {
+        output_ << "Готово: " << title(key) << '\n';
+    } else {
+        output_ << "Пока выбрано не всё, запись нельзя изменить и сохранить\n";
+    }
+}
+
+std::string Console::title(const RecordKey& key) const {
+    const kernel::Record& record = workspace_.record(key);
+    std::string text = key.record + ' ' + key.id.toString();
+    if (record.isNew()) {
+        text += ", новая, ещё не сохранена";
+    } else {
+        text += ", версия " + std::to_string(record.version());
+        if (workspace_.isModified(key)) {
+            text += ", есть несохранённые изменения";
+        }
+    }
+    if (record.isDeleted()) {
+        text += ", помечена на удаление";
+    }
+    return text;
+}
+
+const RecordKey& Console::current() const {
+    if (!current_) {
         throw UsageError("Нет открытой записи: new RECORD или open RECORD ID");
     }
-    return *record_;
+    return *current_;
+}
+
+const RecordKey& Console::confirmed(const Arguments& arguments) const {
+    const std::string& command = arguments[0];
+    const bool agreed = arguments.size() == 2 && arguments[1] == "yes";
+    if (arguments.size() != 1 && !agreed) {
+        throw UsageError("Формат команды: " + command + " [yes]");
+    }
+    const RecordKey& key = current();
+    if (!agreed && workspace_.isModified(key)) {
+        throw UsageError("Несохранённые изменения пропадут. Если они не нужны: " + command +
+                         " yes");
+    }
+    return key;
 }
 
 int runConsole(const ConsoleOptions& options, std::string password, std::istream& input,

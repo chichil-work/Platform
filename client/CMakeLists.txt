@@ -1,9 +1,11 @@
-# Клиентская библиотека протокола (D-070): её используют platform_client и тесты.
+# Клиентская библиотека: протокол (D-070) и рабочее место (D-096). Её используют platform_client и
+# тесты.
 add_library(platform_client_core STATIC
     include/platform/client/AsyncConnection.hpp
     include/platform/client/ConnectionTypes.hpp
     include/platform/client/ServerConnection.hpp
     include/platform/client/TaskQueue.hpp
+    include/platform/client/Workspace.hpp
     src/AsyncConnection.cpp
     src/Connect.cpp
     src/Connect.hpp
@@ -12,6 +14,7 @@ add_library(platform_client_core STATIC
     src/Requests.hpp
     src/ServerConnection.cpp
     src/TaskQueue.cpp
+    src/Workspace.cpp
 )
 add_library(platform::client_core ALIAS platform_client_core)
 

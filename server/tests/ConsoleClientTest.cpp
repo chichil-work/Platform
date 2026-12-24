@@ -56,7 +56,8 @@ std::string createIn(Dialog& dialog, const std::string& record) {
 
 } // namespace
 
-// Итог этапа 3: конфликт, уведомление и отказ в правах - через команды консольного клиента.
+// Конфликт, несколько открытых записей, уведомление и отказ в правах - через команды консольного
+// клиента.
 TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     InfobaseManager databases = manager(installedModules());
     databases.create(name_);
@@ -88,13 +89,28 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 2"));
     second.run("set title \"Болт М12\"");
     EXPECT_TRUE(contains(second.run("save"), "у вас версия 1, в базе 2"));
+    // Наименование изменили обе стороны: без выбора сохранить нельзя.
+    EXPECT_TRUE(contains(second.run("carry"), "title: у вас Болт М12, на сервере Болт М10"));
+    EXPECT_TRUE(contains(second.run("save"), "Сначала выберите"));
+    EXPECT_TRUE(contains(second.run("mine 1"), "Готово"));
+    EXPECT_TRUE(contains(second.run("save"), "Сохранено, версия 3"));
+
+    // Открыты две записи. Несохранённое не пропадает без подтверждения.
+    const std::string both = first.run("opened");
+    EXPECT_TRUE(contains(both, unit)) << both;
+    EXPECT_TRUE(contains(both, "* 2. trade_product " + product)) << both;
+    first.run("set title Лишнее");
+    EXPECT_TRUE(contains(first.run("reload"), "reload yes"));
+    EXPECT_TRUE(contains(first.run("reload yes"), "title = Болт М12"));
+    EXPECT_TRUE(contains(first.run("use 1"), "title = шт"));
+    EXPECT_TRUE(contains(first.run("close"), "Текущая запись: trade_product " + product));
 
     // Первый watch подписывает, следующий печатает и то, что пришло между ними.
     second.run("watch 1 trade_product");
     first.run("set title \"Болт М16\"");
-    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 3"));
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 4"));
     const std::string heard = second.run("watch 3 trade_product");
-    EXPECT_TRUE(contains(heard, "Изменена trade_product " + product + ": версия 3")) << heard;
+    EXPECT_TRUE(contains(heard, "Изменена trade_product " + product + ": версия 4")) << heard;
 
     Dialog user({server.address(), name_, "user"}, "пароль");
     EXPECT_TRUE(contains(user.run(openProduct), "записи нет"));

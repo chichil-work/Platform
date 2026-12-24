@@ -1,8 +1,7 @@
 #pragma once
 
-#include <platform/client/ServerConnection.hpp>
-#include <platform/kernel/Record.hpp>
-#include <platform/kernel/Schema.hpp>
+#include <platform/client/TaskQueue.hpp>
+#include <platform/client/Workspace.hpp>
 
 #include <iosfwd>
 #include <optional>
@@ -19,16 +18,15 @@ struct ConsoleOptions {
     bool prompt = false;
 };
 
-// Диалог с одной открытой записью (D-086): она живёт в памяти, поэтому её версия может отстать
-// от базы, и тогда save получает конфликт.
+// Диалог с рабочим местом (D-086, D-096). Открытых записей может быть несколько, команды работают с
+// текущей.
 class Console {
 public:
-    // Подключается, выбирает базу и входит. Бросает то же, что ServerConnection.
+    // Подключается, выбирает базу и входит. Бросает ConnectionError или ServerError.
     Console(const ConsoleOptions& options, const std::string& password, std::ostream& output);
 
     // Выполняет одну строку и печатает ответ, в том числе отказ сервера. false - пора выходить.
-    // Если связь потеряна, бросает ConnectionError или protocol::ProtocolError: дальше работать не
-    // с чем.
+    // Если связь потеряна, бросает ConnectionError: дальше работать не с чем.
     bool execute(const std::string& line);
 
 private:
@@ -37,20 +35,38 @@ private:
     void run(const Arguments& arguments);
     void create(const std::string& name);
     void open(const std::string& name, const std::string& id);
+    void listOpened();
+    void use(const std::string& number);
+    void close(const Arguments& arguments);
     void show();
     void set(const Arguments& arguments);
     void add(const Arguments& arguments);
     void remove(const std::string& part, const std::string& number);
+    void mark(bool deleted);
     void save();
+    void reload(const Arguments& arguments);
+    void resolve(ConflictAction action);
+    void choose(const std::string& number, Choice choice);
     void watch(const Arguments& arguments);
     void print(const std::vector<protocol::ChangedRecord>& changes);
-    // Открытая запись. Если её нет - ошибка команды.
-    kernel::Record& opened();
+    void print(const std::vector<Difference>& differences);
+    // Чего ждёт текущая запись после resolve и choose.
+    void printNextStep();
+    // Ключ и состояние записи одной строкой.
+    std::string title(const RecordKey& key) const;
+    // Текущая запись. Если её нет - ошибка команды.
+    const RecordKey& current() const;
+    // То же для команд, после которых несохранённое пропадает: они требуют слова yes.
+    const RecordKey& confirmed(const Arguments& arguments) const;
 
-    kernel::Schema schema_;
-    ServerConnection connection_;
     std::ostream& output_;
-    std::optional<kernel::Record> record_;
+    TaskQueue queue_;
+    // Уведомления, которые ещё не напечатаны.
+    std::vector<protocol::ChangedRecord> heard_;
+    // Почему нет связи. Пусто, пока она есть.
+    std::string closed_;
+    Workspace workspace_;
+    std::optional<RecordKey> current_;
 };
 
 // platform_client connect: выполняет строки input, пока не встретит quit или конец ввода.

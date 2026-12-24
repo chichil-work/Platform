@@ -199,12 +199,11 @@ psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__pass
 admin|scrypt$15$8$1$</pre>
   <p>Войти по сети с этим паролем — в следующей проверке.</p>
   <h3 id="console-check">Проверить два клиента: конфликт, уведомление, права</h3>
-  <p>Итог этапа 3. Нужны сертификат и настройки из <a href="#network-check">проверки по сети</a> и база <code>demo</code>, обновлённая под эту сборку. Команды — из корня проекта. Пока сервер остановлен, добавьте демо-данные и задайте два пароля:</p>
+  <p>Нужны сертификат и настройки из <a href="#network-check">проверки по сети</a> и база <code>demo</code>, обновлённая под эту сборку. Команды — из корня проекта. Пока сервер остановлен, добавьте демо-данные и задайте два пароля:</p>
   <pre>./build/release/bin/platform_server update-infobase demo
 ./build/release/bin/platform_server add-demo-data demo
 ./build/release/bin/platform_server set-password demo admin
 ./build/release/bin/platform_server set-password demo user</pre>
-  <p>Сервер отключает клиента, который 60 минут к нему не обращался: срок продлевают только <code>open</code>, <code>save</code> и <code>watch</code>, и несохранённые изменения пропадают. Тогда запустите <code>connect</code> снова и откройте запись.</p>
   <ol>
     <li>Первый терминал — сервер:
       <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
@@ -212,7 +211,9 @@ admin|scrypt$15$8$1$</pre>
       <pre>./build/release/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
     <li>В обоих откройте один демо-товар:
       <pre>open trade_product 00000000-0000-7000-8000-00de00000201</pre></li>
-    <li>Во втором терминале: <code>set title "Болт первый"</code>, затем <code>save</code> — «Сохранено, версия N». В третьем: <code>set title "Болт второй"</code>, затем <code>save</code> — «Не сохранено: запись изменил другой пользователь…».</li>
+    <li>Во втором терминале: <code>set title "Болт первый"</code>, затем <code>save</code> — «Сохранено, версия N». В третьем: <code>set title "Болт второй"</code>, затем <code>save</code> — «Не сохранено: запись уже изменили…».</li>
+    <li>В третьем: <code>carry</code> — «title: у вас Болт второй, на сервере Болт первый». Затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N».</li>
+    <li>Во втором: <code>open</code> того же товара показывает «Болт второй». Затем <code>new trade_unit</code>, <code>opened</code> — две записи, <code>use 1</code> — снова товар.</li>
     <li>В третьем: <code>watch 60 trade_product</code>. Пока он ждёт, во втором: <code>set title "Болт третий"</code> и <code>save</code>. Третий должен напечатать «Изменена trade_product … : версия N».</li>
     <li>Четвёртый терминал — тот же <code>connect</code>, но логин <code>user</code>. Команда <code>open</code> того же товара отвечает «Не открыто: записи нет»: ролей у пользователя нет. Если роль ему уже выдавали, запись откроется; как выдать и отнять роль — в <a href="admin.html#grant">руководстве администратора</a>.</li>
   </ol>
