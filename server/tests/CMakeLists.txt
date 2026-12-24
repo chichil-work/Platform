@@ -20,7 +20,8 @@ platform_add_test(
         platform::transport
 )
 
-platform_asio_sources(AsyncConnectionTest.cpp NetworkServerTest.cpp)
+platform_asio_sources(AsyncConnectionTest.cpp ConsoleClientTest.cpp NetworkServerTest.cpp
+    WorkspaceTest.cpp)
 
 # Временные базы для тестов: TestDatabase.hpp.
 target_include_directories(platform_server_tests PRIVATE "${PROJECT_SOURCE_DIR}/storage/tests")

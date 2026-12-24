@@ -3,6 +3,7 @@
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
 
+#include <functional>
 #include <iosfwd>
 #include <optional>
 #include <string>
@@ -25,12 +26,25 @@ public:
     // Подключается, выбирает базу и входит. Бросает ConnectionError или ServerError.
     Console(const ConsoleOptions& options, const std::string& password, std::ostream& output);
 
+    // Печатает приглашение и читает строку. Пока её набирают, рабочее место продолжает работать:
+    // восстанавливает связь и обновляет записи. nullopt - конец ввода. Бросает как execute.
+    std::optional<std::string> readLine(std::istream& input);
     // Выполняет одну строку и печатает ответ, в том числе отказ сервера. false - пора выходить.
-    // Если связь потеряна, бросает ConnectionError: дальше работать не с чем.
+    // Связи нет - ждёт, пока она восстановится. ConnectionError, если рабочее место больше не
+    // подключается: пароль не подошёл или у сервера другая версия.
     bool execute(const std::string& line);
 
 private:
     using Arguments = std::vector<std::string>;
+
+    // То, что нужно вывести между командами: приглашение после этого печатается ещё раз.
+    void notice(const std::string& text);
+    void noticeUpdate(const RecordKey& key, RecordUpdate update);
+    // Выполняет задачи очереди, пока done не вернёт true. ConnectionError, если рабочее место
+    // больше не подключается.
+    void runUntil(const std::function<bool()>& done);
+    // Как waitReply, но через runUntil: обрыв связи ожидание не прерывает.
+    template <typename T, typename Request> T wait(const Request& request);
 
     void run(const Arguments& arguments);
     void create(const std::string& name);
@@ -50,6 +64,7 @@ private:
     void watch(const Arguments& arguments);
     void print(const std::vector<protocol::ChangedRecord>& changes);
     void print(const std::vector<Difference>& differences);
+    void printConflict(const RecordKey& key);
     // Чего ждёт текущая запись после resolve и choose.
     void printNextStep();
     // Ключ и состояние записи одной строкой.
@@ -60,17 +75,23 @@ private:
     const RecordKey& confirmed(const Arguments& arguments) const;
 
     std::ostream& output_;
+    const bool prompt_;
+    // На экране приглашение, пользователь набирает команду.
+    bool reading_ = false;
     TaskQueue queue_;
     // Уведомления, которые ещё не напечатаны.
     std::vector<protocol::ChangedRecord> heard_;
-    // Почему нет связи. Пусто, пока она есть.
-    std::string closed_;
+    // Почему нет связи. nullopt, пока она есть.
+    std::optional<std::string> lost_;
+    // Почему рабочее место больше не подключается.
+    std::optional<std::string> refused_;
     Workspace workspace_;
     std::optional<RecordKey> current_;
 };
 
 // platform_client connect: выполняет строки input, пока не встретит quit или конец ввода.
-// Возвращает код выхода: 1, если не удалось войти или потеряна связь, причина - в errors.
+// Возвращает код выхода: 1, если не удалось войти или подключиться заново нельзя, причина - в
+// errors.
 int runConsole(const ConsoleOptions& options, std::string password, std::istream& input,
                std::ostream& output, std::ostream& errors);
 

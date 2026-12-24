@@ -9,11 +9,16 @@
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 
+#include <chrono>
 #include <compare>
 #include <cstddef>
+#include <cstdint>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -57,28 +62,66 @@ struct Difference {
     Choice choice = Choice::Undecided;
 };
 
+// Что стало с открытой записью, которую изменили на сервере.
+enum class RecordUpdate {
+    // Своих правок не было, запись уже свежая.
+    Refreshed,
+    // Есть свои правки: они на месте, дальше resolve.
+    Outdated,
+    // Записи больше нет или её нельзя читать. Открытая осталась как была.
+    Missing
+};
+
+// Приходят отдельными задачами Executor, поэтому из них можно вызывать всё, в том числе уничтожить
+// рабочее место.
+struct WorkspaceEvents {
+    // Записи из subscribe, которые сохранили другие (D-085). Сохранённое, пока связи не было, сюда
+    // не попадает: после restored своё нужно перечитать.
+    std::function<void(const std::vector<protocol::ChangedRecord>&)> changed = {};
+    // Открытую запись изменили на сервере.
+    std::function<void(const RecordKey&, RecordUpdate)> updated = {};
+    // Связи нет, reason - текст для пользователя. Рабочее место подключается заново само. Приходит
+    // при обрыве и после каждой неудачной попытки.
+    std::function<void(const std::string& reason)> lost = {};
+    // Связь снова есть, пакеты без ответа повторены, открытые записи сверены.
+    std::function<void()> restored = {};
+    // Связи нет, и само рабочее место больше не подключается: пароль не подошёл или у сервера
+    // другая версия. Правки на месте, продолжить можно через login.
+    std::function<void(const ServerError&)> refused = {};
+};
+
 // Рабочее место пользователя в одной информационной базе (D-096): открытые записи, их правки,
 // сохранение, конфликты и кэш в памяти. Окна и консоль работают с записями только через него.
+//
+// После обрыва подключается само (D-093): правки остаются, запросы без ответа повторяются, их
+// Callback приходит уже после подключения. Новые запросы к серверу, пока связи нет, бросают
+// WorkspaceError; править, закрывать и создавать записи можно.
 //
 // Вызовы не ждут сервера. Правила те же, что у AsyncConnection: всё в одном потоке, каждый Callback
 // вызывается ровно один раз, пока жив объект, уничтожить объект можно и из него. Методы с key
 // бросают WorkspaceError, если запись не открыта; тогда Callback не вызывается.
 class Workspace {
 public:
-    // Начинает подключаться. Не удалось или связь потеряна - events.closed, дальше нужен новый
-    // объект.
+    // Подключается только login.
     Workspace(ServerAddress address, std::string infobase, kernel::Schema schema, Executor executor,
-              ConnectionEvents events, ConnectionTimeouts timeouts = {});
+              WorkspaceEvents events, ConnectionTimeouts timeouts = {});
     Workspace(const Workspace&) = delete;
     Workspace& operator=(const Workspace&) = delete;
     ~Workspace();
 
     const kernel::Schema& schema() const noexcept { return schema_; }
-    Traffic traffic() const noexcept { return connection_.traffic(); }
+    // За всё время работы, вместе с прежними соединениями.
+    Traffic traffic() const noexcept;
 
-    // Выбирает базу и входит. Один раз и до остальных запросов.
+    // Подключается, выбирает базу и входит. Не удалось - ответом ServerError или ConnectionError, и
+    // login можно вызвать ещё раз. После events.refused так же продолжают работу, но только под тем
+    // же пользователем. WorkspaceError, если вход уже выполнен или рабочее место подключается само.
+    // Логин и пароль остаются в памяти для подключения после обрыва.
     void login(const std::string& login, const std::string& password, Callback<User> done);
-    // Как у AsyncConnection. Открытые записи от уведомлений не меняются.
+    // Вход выполнен и связь есть, насколько известно.
+    bool isOnline() const noexcept { return link_ == Link::Online; }
+    // О каких Record сообщать в events.changed. Заменяет прежний набор. За открытыми записями
+    // рабочее место следит само. KernelError, если такого Record нет.
     void subscribe(const std::vector<std::string>& records, Callback<void> done);
 
     // Открытые записи в том порядке, в котором их открыли.
@@ -87,12 +130,17 @@ public:
     const kernel::Record& record(const RecordKey& key) const;
     // Есть что терять при закрытии: несохранённые правки или незаконченный выбор.
     bool isModified(const RecordKey& key) const;
+    // У записи есть правки, а на сервере она уже другая: сохранить нельзя, дальше resolve.
+    bool isOutdated(const RecordKey& key) const;
 
     // Новая запись, сразу открытая. KernelError, если такого Record нет.
     RecordKey create(const std::string& record);
     // Открывает запись. Версия из кэша сверяется с сервером, и целиком запись приходит, только если
     // её там изменили. Уже открытая запись без правок становится свежей, с правками - остаётся как
-    // есть. Нет записи - RecordMissing. KernelError, если такого Record нет.
+    // есть, но может стать isOutdated. Нет записи - RecordMissing. KernelError, если такого Record
+    // нет.
+    //
+    // Пока запись открыта, изменения с сервера приходят сами, о них сообщает events.updated.
     void open(const RecordKey& key, Callback<void> done);
     // Несохранённое пропадает, спрашивает об этом вызывающий. Нельзя, пока запись ждёт сервера.
     void close(const RecordKey& key);
@@ -101,7 +149,9 @@ public:
     // WorkspaceError, пока запись ждёт ответа сервера (D-096) или выбора правок. Сам change методов
     // Workspace не вызывает.
     void edit(const RecordKey& key, const std::function<void(kernel::Record&)>& change);
-    // Сохраняет запись. Нельзя тогда же, когда нельзя править. После отказа правки на месте:
+    // Сохраняет запись. Нельзя тогда же, когда нельзя править, и если запись isOutdated. Связь
+    // оборвалась до ответа - пакет повторяется с тем же id и сохраняется один раз (D-046). После
+    // отказа правки на месте:
     // CommitConflict - запись уже изменили, дальше resolve; остальные - как у
     // ServerConnection::commit. Запись больше предельного размера сообщения - сразу
     // protocol::ProtocolError.
@@ -124,6 +174,53 @@ private:
     struct Merge;
     struct Entry;
 
+    enum class Link {
+        // Нужен login.
+        SignedOut,
+        // Подключение и вход, в том числе пауза перед ними.
+        Connecting,
+        // Вход выполнен, идёт повтор пакетов и сверка записей.
+        Restoring,
+        Online
+    };
+
+    // Новое соединение вместо прежнего, вход после него - сам.
+    void connect(std::chrono::milliseconds pause);
+    void dropConnection();
+    // Порядок D-093: подписка, запросы без ответа, сверка открытых записей.
+    void restore(const User& user);
+    // Один из запросов restore выполнен. Последний заканчивает восстановление.
+    void finishRestoring();
+    // Соединения больше нет: подключиться заново.
+    void lose(const std::string& reason);
+    // Подключиться или войти не удалось. Причина - связь: ничего не делает, следом придёт lose.
+    void refuse(const std::exception_ptr& failure);
+    // Прекращает подключаться и отдаёт причину тому, кто ждёт login.
+    void refuseLogin(std::exception_ptr failure);
+    // WorkspaceError, если связи нет.
+    void requireOnline() const;
+
+    // Отправляет запрос и хранит его до ответа: после обрыва он уйдёт ещё раз. send получает
+    // Callback и отправляет с ним запрос через connection_. WorkspaceError, если связи нет.
+    template <typename T>
+    void request(std::function<void(Callback<T>)> send, Callback<T> done);
+    void sendSubscription(Callback<void> done);
+    // Уведомления о Record приходят до конца работы.
+    void follow(const std::string& record);
+
+    void hear(const std::vector<protocol::ChangedRecord>& changes);
+    // Если слышали о версии новее, чем у записи, загружает её или помечает.
+    void settle(Entry& entry);
+    // Сверяет открытую запись с сервером. checked зовётся, если ответ пришёл.
+    void check(const RecordKey& key, std::function<void()> checked);
+    // Без правок запись становится такой, как fresh, с правками - помечается. nullopt - запись уже
+    // такая, уже помечена или ждёт ответа сервера.
+    std::optional<RecordUpdate> takeFresh(Entry& entry, const Snapshot& fresh);
+    std::optional<RecordUpdate> markOutdated(Entry& entry);
+    // Ставят событие в очередь Executor.
+    void announce(std::function<void(const WorkspaceEvents&)> event);
+    void announceUpdate(const RecordKey& key, std::optional<RecordUpdate> update);
+
     // WorkspaceError, если запись не открыта; idle - ещё и если она ждёт сервера, editable - и если
     // ждёт выбора.
     const Entry& entry(const RecordKey& key) const;
@@ -131,20 +228,53 @@ private:
     Entry& idle(const RecordKey& key);
     Entry& editable(const RecordKey& key);
 
-    // Свежий снимок: из кэша, если на сервере та же версия.
+    // Запрашивает свежий снимок: он берётся из кэша, если на сервере та же версия.
     void load(const RecordKey& key, Callback<Snapshot> done);
     std::vector<Difference> takeVersion(Entry& entry, const Snapshot& theirs,
                                         ConflictAction action) const;
     // Накладывает выбранное. Выбрано всё - заканчивает выбор.
     void applyMerge(Entry& entry, Merge merge) const;
 
+    const ServerAddress address_;
     const std::string infobase_;
     const kernel::Schema schema_;
+    const Executor executor_;
+    // Общие с задачами: событие может уничтожить рабочее место.
+    const std::shared_ptr<const WorkspaceEvents> events_;
+    const ConnectionTimeouts timeouts_;
+    const std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+
+    Link link_ = Link::SignedOut;
+    // Только в памяти (D-093).
+    std::string login_;
+    std::string password_;
+    // Ответ на login. Пусто, если рабочее место подключается само.
+    Callback<User> greeting_;
+    // Нет до первого входа.
+    std::optional<User> user_;
+    // Номер открытия базы.
+    std::optional<kernel::Uuid> opening_;
+    // Перед следующей попыткой.
+    std::chrono::milliseconds pause_;
+    // Сколько запросов restore ещё без ответа.
+    std::size_t restoring_ = 0;
+
+    // Запросы без ответа в порядке отправки.
+    std::map<std::uint64_t, std::function<void()>> requests_;
+    std::uint64_t lastRequest_ = 0;
+    // Набор subscribe и Record открытых записей.
+    std::set<std::string> watched_;
+    std::set<std::string> followed_;
+    // Самая новая версия из уведомлений. Только у открытых записей и у тех, что открываются.
+    std::map<RecordKey, std::int64_t> heard_;
+
     // Снимки всего, что получено за время работы. На диск не попадают (D-092).
     std::map<RecordKey, Snapshot> cache_;
     std::vector<Entry> entries_;
-    // Последним: его уничтожают первым, и ответы больше не приходят.
-    AsyncConnection connection_;
+    // Байты прежних соединений.
+    Traffic past_;
+    // Последним: его уничтожают первым, и ответы больше не приходят. Пусто, пока нужен login.
+    std::unique_ptr<AsyncConnection> connection_;
 };
 
 } // namespace platform::client

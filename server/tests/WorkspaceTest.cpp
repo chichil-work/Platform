@@ -1,5 +1,6 @@
 #include "InfobaseTest.hpp"
 #include "RunningServer.hpp"
+#include "TestProxy.hpp"
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
 #include <platform/kernel/Decimal.hpp>
@@ -10,9 +11,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -23,8 +28,10 @@ using platform::client::ConflictAction;
 using platform::client::Difference;
 using platform::client::RecordKey;
 using platform::client::RecordMissing;
+using platform::client::RecordUpdate;
 using platform::client::Result;
 using platform::client::ServerAddress;
+using platform::client::ServerError;
 using platform::client::TaskQueue;
 using platform::client::User;
 using platform::client::waitReply;
@@ -35,11 +42,13 @@ using platform::kernel::Record;
 using platform::kernel::Schema;
 using platform::kernel::Uuid;
 using platform::kernel::Value;
+using platform::protocol::ErrorCode;
 using platform::protocol::SavedRecord;
 using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
+using platform::server::test::TestProxy;
 
 namespace {
 
@@ -55,9 +64,26 @@ Value price(std::int64_t whole) {
 class Desk {
 public:
     Desk(const ServerAddress& address, const std::string& infobase, const Schema& schema)
-        : workspace(address, infobase, schema, queue.executor(), {}) {
+        : workspace(address, infobase, schema, queue.executor(),
+                    {.updated = [this](const RecordKey& key,
+                                       RecordUpdate update) { updates.emplace_back(key, update); },
+                     .restored = [this] { ++restored; },
+                     .refused = [this](const ServerError& error) { refusal = error.code(); }}) {
+        login("секрет");
+    }
+
+    void login(const std::string& password) {
         waitReply<User>(queue,
-                        [this](const auto& done) { workspace.login("admin", "секрет", done); });
+                        [&](const auto& done) { workspace.login("admin", password, done); });
+    }
+    bool waitUntil(const std::function<bool()>& done) { return queue.runUntil(done, 30s); }
+    // Ждёт события об этой записи.
+    bool waitUpdate(const RecordKey& key, RecordUpdate update) {
+        const std::pair<RecordKey, RecordUpdate> expected{key, update};
+        const bool heard = waitUntil(
+            [&] { return std::find(updates.begin(), updates.end(), expected) != updates.end(); });
+        updates.clear();
+        return heard;
     }
 
     void open(const RecordKey& key) {
@@ -82,6 +108,9 @@ public:
         return workspace.traffic().received - before;
     }
 
+    std::vector<std::pair<RecordKey, RecordUpdate>> updates;
+    int restored = 0;
+    ErrorCode refusal = ErrorCode::Unspecified;
     TaskQueue queue;
     Workspace workspace;
 };
@@ -195,5 +224,108 @@ TEST_F(InfobaseTest, WorkspaceResolvesConflicts) {
         const RecordKey created = workspace.create("trade_product");
         EXPECT_THROW(desk.resolve(created, ConflictAction::Reload), WorkspaceError);
         EXPECT_EQ(workspace.opened(), (std::vector<RecordKey>{key, created}));
+    }
+}
+
+// После обрыва рабочее место подключается само и продолжает с того же места (D-093), а открытые
+// записи следуют за сервером (D-085).
+TEST_F(InfobaseTest, WorkspaceRestoresConnection) {
+    const Schema schema = firstVersion();
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    auto server = std::make_unique<RunningServer>(manager(schema));
+    TestProxy proxy(server->port());
+
+    Desk desk(proxy.address(server->address()), name_, schema);
+    Workspace& workspace = desk.workspace;
+    const auto create = [&desk](const std::string& title) {
+        const RecordKey key = desk.workspace.create("trade_product");
+        desk.set(key, "title", text(title));
+        EXPECT_EQ(desk.save(key), 1);
+        return key;
+    };
+    const RecordKey bolt = create("Болт");
+    const RecordKey nut = create("Гайка");
+    const RecordKey washer = create("Шайба");
+    const auto where = [](const RecordKey& key) {
+        return " WHERE id = '" + key.id.toString() + "'";
+    };
+    const auto stored = [&](const std::string& column, const RecordKey& key) {
+        return query(name_, "SELECT " + column + " FROM trade_product" + where(key));
+    };
+    {
+        SCOPED_TRACE("открытые записи следуют за сервером");
+        Desk author(server->address(), name_, schema);
+        author.open(bolt);
+        author.open(nut);
+        desk.set(nut, "price", price(1));
+        author.set(bolt, "price", price(2));
+        EXPECT_EQ(author.save(bolt), 2);
+        EXPECT_TRUE(desk.waitUpdate(bolt, RecordUpdate::Refreshed));
+        EXPECT_EQ(workspace.record(bolt).get("price"), price(2));
+
+        author.set(nut, "title", text("Гайка М8"));
+        EXPECT_EQ(author.save(nut), 2);
+        EXPECT_TRUE(desk.waitUpdate(nut, RecordUpdate::Outdated));
+        EXPECT_EQ(workspace.record(nut).get("price"), price(1));
+        EXPECT_THROW(desk.save(nut), WorkspaceError);
+        desk.resolve(nut, ConflictAction::Carry);
+        EXPECT_FALSE(workspace.isOutdated(nut));
+        EXPECT_EQ(desk.save(nut), 3);
+    }
+    {
+        SCOPED_TRACE("пакет сохранён, а ответ не дошёл");
+        desk.set(bolt, "price", price(3));
+        proxy.dropReplies();
+        std::int64_t version = 0;
+        workspace.save(bolt, [&version](Result<SavedRecord> saved) {
+            EXPECT_NO_THROW(version = saved.get().version);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        while (stored("version", bolt) != "3" && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        proxy.cut();
+        EXPECT_TRUE(desk.waitUntil([&desk] { return desk.restored == 1; }));
+        EXPECT_EQ(version, 3);
+        EXPECT_EQ(stored("version", bolt), "3");
+        EXPECT_FALSE(workspace.isModified(bolt));
+        EXPECT_TRUE(desk.updates.empty());
+    }
+    {
+        SCOPED_TRACE("сервер перезапущен посреди правки");
+        desk.set(bolt, "price", price(4));
+        desk.set(nut, "price", price(5));
+        const auto certificate = server->certificate();
+        server.reset();
+        // Как после восстановления копии: версия та же, а данные другие.
+        execute(name_, "UPDATE trade_product SET title = 'Гайка М10'" + where(nut));
+        execute(name_, "UPDATE trade_product SET title = 'Шайба М10'" + where(washer));
+        EXPECT_TRUE(desk.waitUntil([&workspace] { return !workspace.isOnline(); }));
+        EXPECT_THROW(desk.save(bolt), WorkspaceError);
+        server = std::make_unique<RunningServer>(manager(schema), OpenedInfobases{},
+                                                 platform::server::NetworkTimeouts{}, nullptr,
+                                                 certificate);
+        proxy.connectTo(server->port());
+        EXPECT_TRUE(desk.waitUntil([&desk] { return desk.restored == 2; }));
+
+        EXPECT_FALSE(workspace.isOutdated(bolt));
+        EXPECT_EQ(desk.save(bolt), 4);
+        EXPECT_TRUE(workspace.isOutdated(nut));
+        EXPECT_EQ(workspace.record(nut).get("price"), price(5));
+        EXPECT_EQ(workspace.record(washer).get("title"), text("Шайба М10"));
+    }
+    {
+        SCOPED_TRACE("пароль сменили");
+        databases.setPassword(name_, "admin", "другой");
+        proxy.cut();
+        EXPECT_TRUE(desk.waitUntil([&desk] { return desk.refusal == ErrorCode::AuthFailed; }));
+        EXPECT_THROW(desk.login("секрет"), ServerError);
+        desk.login("другой");
+        EXPECT_TRUE(workspace.isModified(nut));
+        desk.resolve(nut, ConflictAction::Carry);
+        EXPECT_EQ(desk.save(nut), 4);
+        EXPECT_EQ(stored("title", nut), "Гайка М10");
     }
 }

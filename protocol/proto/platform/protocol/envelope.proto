@@ -45,7 +45,11 @@ message Handshake {
   bytes schema_fingerprint = 4;
 }
 
-message HandshakeAccepted {}
+message HandshakeAccepted {
+  // Номер открытия базы, 16 байт: сервер создаёт его, когда открывает базу (D-093). Номер другой -
+  // базу за это время закрывали, и прежняя версия записи может означать другие данные.
+  bytes opening = 1;
+}
 
 // Вход пользователя (D-065), после HandshakeAccepted.
 message Auth {

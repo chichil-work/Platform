@@ -85,8 +85,9 @@ v1::Envelope handshakeRequest(const std::string& infobase, const kernel::Schema&
     return message;
 }
 
-void readHandshakeAccepted(const v1::Envelope& reply) {
+kernel::Uuid readHandshakeAccepted(const v1::Envelope& reply) {
     require(reply.has_handshake_accepted());
+    return readUuid(reply.handshake_accepted().opening());
 }
 
 v1::Envelope authRequest(const std::string& login, const std::string& password) {

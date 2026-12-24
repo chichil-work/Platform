@@ -4,6 +4,7 @@
 #include "ConnectionPool.hpp"
 #include "LoginAttempts.hpp"
 #include <platform/kernel/Schema.hpp>
+#include <platform/kernel/Uuid.hpp>
 #include <platform/storage/ColumnMove.hpp>
 #include <platform/storage/DatabaseServer.hpp>
 #include <platform/storage/RecordStorage.hpp>
@@ -121,6 +122,8 @@ public:
           pool_(std::move(connect), poolSize) {}
 
     const Infobase& infobase() const noexcept { return infobase_; }
+    // Номер этого открытия (D-093): у каждого следующего он другой и нигде не хранится.
+    const kernel::Uuid& opening() const noexcept { return opening_; }
     ConnectionPool& pool() noexcept { return pool_; }
     std::size_t poolSize() const noexcept { return pool_.size(); }
     LoginAttempts& loginAttempts() noexcept { return loginAttempts_; }
@@ -136,6 +139,7 @@ public:
 
 private:
     Infobase infobase_;
+    const kernel::Uuid opening_ = kernel::Uuid::generateV7();
     LoginAttempts loginAttempts_;
     // Держит блокировку таблиц. Закрывается после пула.
     std::unique_ptr<storage::Connection> lock_;

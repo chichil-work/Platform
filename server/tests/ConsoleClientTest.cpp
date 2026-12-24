@@ -2,6 +2,7 @@
 #include "InfobaseTest.hpp"
 #include "InstalledModules.hpp"
 #include "RunningServer.hpp"
+#include "TestProxy.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 
 #include <gtest/gtest.h>
@@ -19,6 +20,7 @@ using platform::server::installedModules;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
+using platform::server::test::TestProxy;
 
 namespace {
 
@@ -56,8 +58,8 @@ std::string createIn(Dialog& dialog, const std::string& record) {
 
 } // namespace
 
-// Конфликт, несколько открытых записей, уведомление и отказ в правах - через команды консольного
-// клиента.
+// Конфликт, несколько открытых записей, обрыв связи, уведомление и отказ в правах - через команды
+// консольного клиента.
 TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     InfobaseManager databases = manager(installedModules());
     databases.create(name_);
@@ -81,18 +83,22 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
     EXPECT_TRUE(contains(first.run("save"), "Изменений нет, версия 1"));
 
-    Dialog second(admin, "секрет");
+    TestProxy proxy(server.port());
+    Dialog second({proxy.address(server.address()), name_, "admin"}, "секрет");
     const std::string openProduct = "open trade_product " + product;
     EXPECT_TRUE(contains(first.run(openProduct), "title = Болт М8"));
     EXPECT_TRUE(contains(second.run(openProduct), "версия 1"));
+    // Раньше, чем сохранит первый: запись без своих правок обновилась бы сама.
+    second.run("set title \"Болт М12\"");
     first.run("set title \"Болт М10\"");
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 2"));
-    second.run("set title \"Болт М12\"");
-    EXPECT_TRUE(contains(second.run("save"), "у вас версия 1, в базе 2"));
+    EXPECT_TRUE(contains(second.run("save"), "запись уже изменили, у вас версия 1"));
     // Наименование изменили обе стороны: без выбора сохранить нельзя.
     EXPECT_TRUE(contains(second.run("carry"), "title: у вас Болт М12, на сервере Болт М10"));
     EXPECT_TRUE(contains(second.run("save"), "Сначала выберите"));
     EXPECT_TRUE(contains(second.run("mine 1"), "Готово"));
+    // Связь порвалась с несохранённой правкой: команда дожидается подключения.
+    proxy.cut();
     EXPECT_TRUE(contains(second.run("save"), "Сохранено, версия 3"));
 
     // Открыты две записи. Несохранённое не пропадает без подтверждения.

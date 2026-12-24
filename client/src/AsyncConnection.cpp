@@ -13,6 +13,7 @@
 #include <boost/asio/post.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/steady_timer.hpp>
+#include <boost/asio/use_awaitable.hpp>
 #include <boost/system/error_code.hpp>
 
 #include <atomic>
@@ -109,6 +110,7 @@ struct AsyncConnection::State {
     asio::executor_work_guard<asio::io_context::executor_type> guard{context.get_executor()};
     asio::ssl::context tls{asio::ssl::context::tls_client};
     std::unique_ptr<protocol::MessageChannel> channel;
+    // Пауза перед подключением, а потом - ожидание перед Ping.
     asio::steady_timer silence{context};
     std::uint64_t lastRequest = 0;
     // Запросы без ответа, в том числе ещё не отправленные. Сервер отвечает по порядку.
@@ -168,6 +170,11 @@ Finish AsyncConnection::State::finishWith(Read read, Callback<T> done) {
 
 asio::awaitable<void> AsyncConnection::State::run() {
     try {
+        if (timeouts.pause.count() > 0) {
+            silence.expires_after(timeouts.pause);
+            // Объект уничтожают - ожидание прервано исключением.
+            co_await silence.async_wait(asio::use_awaitable);
+        }
         channel = createChannel(context, tls, address);
         const tcp::resolver::results_type endpoints = co_await resolveServer(address);
         if (!stopping) {
@@ -277,6 +284,7 @@ void AsyncConnection::State::fail(const std::string& text) {
     if (reason.empty()) {
         reason = text;
     }
+    silence.cancel();
     if (channel) {
         channel->close();
     }
@@ -336,12 +344,12 @@ AsyncConnection::AsyncConnection(ServerAddress address, Executor executor, Conne
 AsyncConnection::~AsyncConnection() = default;
 
 void AsyncConnection::openInfobase(const std::string& name, const kernel::Schema& schema,
-                                   Callback<void> done) {
+                                   Callback<kernel::Uuid> done) {
     // Сервер другой версии может не понять Handshake, поэтому сначала ServerInfo.
     State& state = *state_;
     state.send(serverInfoRequest(),
                [&state, handshake = handshakeRequest(name, schema),
-                opened = state.finishWith<void>(&readHandshakeAccepted, std::move(done))](
+                opened = state.finishWith<kernel::Uuid>(&readHandshakeAccepted, std::move(done))](
                    const v1::Envelope* reply, std::exception_ptr failure) mutable {
                    if (reply != nullptr) {
                        try {

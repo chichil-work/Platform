@@ -284,7 +284,8 @@ asio::awaitable<void> Session::handshake(const v1::Handshake& request, v1::Envel
     }
     switch (attempt.refusal) {
     case InfobaseRegistry::Refusal::None:
-        reply.mutable_handshake_accepted();
+        reply.mutable_handshake_accepted()->set_opening(
+            protocol::uuidToBytes(infobase_->opened()->opening()));
         break;
     case InfobaseRegistry::Refusal::NotFound:
         setError(reply, ErrorCode::InfobaseNotFound, "Такой информационной базы на сервере нет");

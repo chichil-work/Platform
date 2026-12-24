@@ -3,6 +3,7 @@
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/Schema.hpp>
+#include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 #include <platform/protocol/envelope.pb.h>
 
@@ -23,7 +24,8 @@ ServerInfo readServerInfo(const protocol::v1::Envelope& reply);
 void requireSameVersion(const ServerInfo& server);
 
 protocol::v1::Envelope handshakeRequest(const std::string& infobase, const kernel::Schema& schema);
-void readHandshakeAccepted(const protocol::v1::Envelope& reply);
+// Номер открытия базы (D-093).
+kernel::Uuid readHandshakeAccepted(const protocol::v1::Envelope& reply);
 
 protocol::v1::Envelope authRequest(const std::string& login, const std::string& password);
 User readUser(const protocol::v1::Envelope& reply);

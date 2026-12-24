@@ -1,14 +1,41 @@
 #include <platform/client/Workspace.hpp>
 #include <platform/kernel/ChangeSet.hpp>
 
-#include <exception>
-#include <optional>
+#include <algorithm>
 #include <type_traits>
 #include <utility>
 
 namespace platform::client {
 
 namespace {
+
+// Паузы между попытками подключиться (D-093): каждая следующая вдвое длиннее.
+constexpr std::chrono::milliseconds kFirstPause = std::chrono::seconds(1);
+constexpr std::chrono::milliseconds kLongestPause = std::chrono::seconds(30);
+
+// Ответа на запрос нет, и неизвестно, выполнен ли он: связь потеряна или сервер сам потерял базу
+// (D-082), тогда он следом закрывает соединение.
+bool isUnanswered(const std::exception_ptr& failure) {
+    if (!failure) {
+        return false;
+    }
+    try {
+        std::rethrow_exception(failure);
+    } catch (const ConnectionError&) {
+        return true;
+    } catch (const ServerError& error) {
+        return error.code() == protocol::ErrorCode::InfobaseUnavailable;
+    } catch (...) {
+        return false;
+    }
+}
+
+// Повторять попытку без пользователя бесполезно.
+bool isFinal(protocol::ErrorCode code) {
+    return code == protocol::ErrorCode::AuthFailed ||
+           code == protocol::ErrorCode::VersionMismatch ||
+           code == protocol::ErrorCode::SchemaMismatch;
+}
 
 // nullptr, если запись не открыта.
 template <typename Entries>
@@ -54,36 +81,55 @@ struct Workspace::Entry {
     // Запрос об этой записи в пути.
     bool busy = false;
     std::optional<Merge> merge = {};
+    // Правки сделаны не от той версии, которая сейчас на сервере.
+    bool outdated = false;
+
+    // Последняя версия с сервера, которую учли. nullptr у новой записи.
+    const Snapshot& known() const noexcept { return merge ? merge->theirs : base; }
+    bool isModified() const noexcept { return merge.has_value() || record.isModified(); }
 };
 
 RecordMissing::RecordMissing() : WorkspaceError("Записи нет в базе") {}
 
 Workspace::Workspace(ServerAddress address, std::string infobase, kernel::Schema schema,
-                     Executor executor, ConnectionEvents events, ConnectionTimeouts timeouts)
-    : infobase_(std::move(infobase)), schema_(std::move(schema)),
-      connection_(std::move(address), std::move(executor), std::move(events), timeouts) {}
+                     Executor executor, WorkspaceEvents events, ConnectionTimeouts timeouts)
+    : address_(std::move(address)), infobase_(std::move(infobase)), schema_(std::move(schema)),
+      executor_(std::move(executor)),
+      events_(std::make_shared<const WorkspaceEvents>(std::move(events))), timeouts_(timeouts),
+      pause_(kFirstPause) {}
 
-Workspace::~Workspace() = default;
+Workspace::~Workspace() {
+    *alive_ = false;
+}
+
+Traffic Workspace::traffic() const noexcept {
+    Traffic total = past_;
+    if (connection_) {
+        const Traffic current = connection_->traffic();
+        total.sent += current.sent;
+        total.received += current.received;
+    }
+    return total;
+}
 
 void Workspace::login(const std::string& login, const std::string& password, Callback<User> done) {
-    connection_.openInfobase(infobase_, schema_,
-                             [this, login, password, done = std::move(done)](Result<void> opened) {
-                                 std::exception_ptr failure;
-                                 try {
-                                     opened.get();
-                                 } catch (...) {
-                                     failure = std::current_exception();
-                                 }
-                                 if (failure) {
-                                     done(Result<User>(std::move(failure)));
-                                 } else {
-                                     connection_.login(login, password, done);
-                                 }
-                             });
+    if (link_ != Link::SignedOut) {
+        throw WorkspaceError("Вход уже выполнен");
+    }
+    login_ = login;
+    password_ = password;
+    greeting_ = std::move(done);
+    connect(std::chrono::milliseconds(0));
 }
 
 void Workspace::subscribe(const std::vector<std::string>& records, Callback<void> done) {
-    connection_.subscribe(records, std::move(done));
+    for (const std::string& record : records) {
+        schema_.get(record);
+    }
+    requireOnline();
+    watched_ = {records.begin(), records.end()};
+    request<void>([this](Callback<void> answered) { sendSubscription(std::move(answered)); },
+                  std::move(done));
 }
 
 std::vector<RecordKey> Workspace::opened() const {
@@ -100,37 +146,56 @@ const kernel::Record& Workspace::record(const RecordKey& key) const {
 }
 
 bool Workspace::isModified(const RecordKey& key) const {
-    const Entry& found = entry(key);
-    return found.merge.has_value() || found.record.isModified();
+    return entry(key).isModified();
+}
+
+bool Workspace::isOutdated(const RecordKey& key) const {
+    return entry(key).outdated;
 }
 
 RecordKey Workspace::create(const std::string& record) {
     kernel::Record created = kernel::Record::create(schema_.get(record));
     RecordKey key{record, created.id()};
     entries_.push_back({key, std::move(created)});
+    heard_.try_emplace(key, 0);
+    follow(record);
     return key;
 }
 
 void Workspace::open(const RecordKey& key, Callback<void> done) {
-    load(key, [this, key, descriptor = schema_.get(key.record),
-               done = std::move(done)](Result<Snapshot> loaded) {
-        done(attempt<void>([&] {
-            const Snapshot snapshot = loaded.get();
-            Entry* current = findEntry(entries_, key);
-            if (current == nullptr) {
-                entries_.push_back(
-                    {key, kernel::Record::fromSnapshot(descriptor, *snapshot), snapshot});
-            } else if (!current->busy && !current->merge && !current->record.isModified()) {
-                current->record = kernel::Record::fromSnapshot(descriptor, *snapshot);
-                current->base = snapshot;
+    const auto descriptor = schema_.get(key.record);
+    requireOnline();
+    // Подписка раньше чтения: иначе изменение между ними осталось бы незамеченным.
+    follow(key.record);
+    heard_.try_emplace(key, 0);
+    request<Snapshot>(
+        [this, key](Callback<Snapshot> answered) { load(key, std::move(answered)); },
+        [this, key, descriptor, done = std::move(done)](Result<Snapshot> loaded) {
+            Result<void> answer = attempt<void>([&] {
+                const Snapshot snapshot = loaded.get();
+                Entry* current = findEntry(entries_, key);
+                if (current == nullptr) {
+                    entries_.push_back(
+                        {key, kernel::Record::fromSnapshot(descriptor, *snapshot), snapshot});
+                    current = &entries_.back();
+                } else {
+                    takeFresh(*current, snapshot);
+                }
+                settle(*current);
+            });
+            if (findEntry(entries_, key) == nullptr) {
+                heard_.erase(key);
             }
-        }));
-    });
+            done(std::move(answer));
+        });
 }
 
 void Workspace::close(const RecordKey& key) {
     const Entry* closed = &idle(key);
+    // Копия: key может быть ссылкой на саму запись.
+    const RecordKey forgotten = key;
     entries_.erase(entries_.begin() + (closed - entries_.data()));
+    heard_.erase(forgotten);
 }
 
 void Workspace::edit(const RecordKey& key, const std::function<void(kernel::Record&)>& change) {
@@ -138,26 +203,43 @@ void Workspace::edit(const RecordKey& key, const std::function<void(kernel::Reco
     kernel::Record changed = edited.record;
     change(changed);
     edited.record = std::move(changed);
+    // Правок могло не остаться: тогда запись снова обновляется сама.
+    settle(edited);
 }
 
 void Workspace::save(const RecordKey& key, Callback<protocol::SavedRecord> done) {
     Entry& sent = editable(key);
-    connection_.commit(
-        {kernel::Uuid::generateV7(), {sent.record.collectChanges()}},
+    if (sent.outdated) {
+        throw WorkspaceError("Запись уже изменили, сначала решите, что делать с вашими правками");
+    }
+    // Пакет и его id одни и те же при каждом повторе (D-046).
+    request<std::vector<protocol::SavedRecord>>(
+        [this, commit = kernel::Commit{kernel::Uuid::generateV7(), {sent.record.collectChanges()}}](
+            Callback<std::vector<protocol::SavedRecord>> answered) {
+            connection_->commit(commit, std::move(answered));
+        },
         [this, key, done = std::move(done)](Result<std::vector<protocol::SavedRecord>> result) {
             // Закрыть запись, пока она busy, нельзя.
             Entry& saved = entry(key);
             saved.busy = false;
-            done(attempt<protocol::SavedRecord>([&] {
-                protocol::SavedRecord answer = result.get().at(0);
-                if (answer.stamp) {
-                    saved.record.acceptChanges(*answer.stamp);
-                    saved.base =
-                        std::make_shared<const kernel::RecordSnapshot>(saved.record.toSnapshot());
-                    cache_[key] = saved.base;
+            Result<protocol::SavedRecord> answer = attempt<protocol::SavedRecord>([&] {
+                try {
+                    protocol::SavedRecord record = result.get().at(0);
+                    if (record.stamp) {
+                        saved.record.acceptChanges(*record.stamp);
+                        saved.base = std::make_shared<const kernel::RecordSnapshot>(
+                            saved.record.toSnapshot());
+                        cache_[key] = saved.base;
+                    }
+                    return record;
+                } catch (const CommitConflict& conflict) {
+                    std::int64_t& heard = heard_[key];
+                    heard = std::max(heard, conflict.actual());
+                    throw;
                 }
-                return answer;
-            }));
+            });
+            settle(saved);
+            done(std::move(answer));
         });
     // Ответ не может прийти раньше: он приходит задачей Executor.
     sent.busy = true;
@@ -169,12 +251,16 @@ void Workspace::resolve(const RecordKey& key, ConflictAction action,
     if (asked.record.isNew()) {
         throw WorkspaceError("Запись ещё ни разу не сохраняли, на сервере её нет");
     }
-    load(key, [this, key, action, done = std::move(done)](Result<Snapshot> loaded) {
-        Entry& current = entry(key);
-        current.busy = false;
-        done(attempt<std::vector<Difference>>(
-            [&] { return takeVersion(current, loaded.get(), action); }));
-    });
+    request<Snapshot>(
+        [this, key](Callback<Snapshot> answered) { load(key, std::move(answered)); },
+        [this, key, action, done = std::move(done)](Result<Snapshot> loaded) {
+            Entry& current = entry(key);
+            current.busy = false;
+            Result<std::vector<Difference>> answer = attempt<std::vector<Difference>>(
+                [&] { return takeVersion(current, loaded.get(), action); });
+            settle(current);
+            done(std::move(answer));
+        });
     asked.busy = true;
 }
 
@@ -226,10 +312,292 @@ Workspace::Entry& Workspace::editable(const RecordKey& key) {
     return found;
 }
 
+void Workspace::connect(std::chrono::milliseconds pause) {
+    dropConnection();
+    link_ = Link::Connecting;
+    ConnectionTimeouts timeouts = timeouts_;
+    timeouts.pause = pause;
+    connection_ = std::make_unique<AsyncConnection>(
+        address_, executor_,
+        ConnectionEvents{
+            [this](const std::vector<protocol::ChangedRecord>& changes) { hear(changes); },
+            [this](const std::string& reason) { lose(reason); }},
+        timeouts);
+    connection_->openInfobase(infobase_, schema_, [this](Result<kernel::Uuid> opened) {
+        if (opened.failure()) {
+            refuse(opened.failure());
+            return;
+        }
+        const kernel::Uuid opening = opened.get();
+        if (opening_ != opening) {
+            // Базу закрывали: прежние версии могут означать другие данные.
+            opening_ = opening;
+            cache_.clear();
+            for (auto& [key, version] : heard_) {
+                version = 0;
+            }
+        }
+        connection_->login(login_, password_, [this](Result<User> entered) {
+            if (entered.failure()) {
+                refuse(entered.failure());
+            } else {
+                restore(entered.get());
+            }
+        });
+    });
+}
+
+void Workspace::dropConnection() {
+    past_ = traffic();
+    connection_.reset();
+}
+
+void Workspace::restore(const User& user) {
+    if (user_ && user_->id != user.id) {
+        refuse(std::make_exception_ptr(
+            ServerError(protocol::ErrorCode::AuthFailed,
+                        "Здесь работает " + user_->name + ", войдите под тем же логином")));
+        return;
+    }
+    user_ = user;
+    link_ = Link::Restoring;
+    restoring_ = 1;
+    sendSubscription([this](Result<void> subscribed) {
+        if (subscribed.failure()) {
+            refuse(subscribed.failure());
+        } else {
+            finishRestoring();
+        }
+    });
+    // Раньше сверки: иначе своё же сохранение выглядело бы чужим.
+    for (const auto& [number, repeat] : requests_) {
+        repeat();
+    }
+    for (const Entry& opened : entries_) {
+        // Новую запись, которую ещё не отправляли, сверять не с чем.
+        if (opened.base || opened.busy) {
+            ++restoring_;
+            check(opened.key, [this] { finishRestoring(); });
+        }
+    }
+}
+
+void Workspace::finishRestoring() {
+    if (--restoring_ > 0) {
+        return;
+    }
+    link_ = Link::Online;
+    pause_ = kFirstPause;
+    if (greeting_) {
+        std::exchange(greeting_, nullptr)(Result<User>(user_.value()));
+    } else {
+        announce([](const WorkspaceEvents& events) {
+            if (events.restored) {
+                events.restored();
+            }
+        });
+    }
+}
+
+void Workspace::lose(const std::string& reason) {
+    if (greeting_) {
+        refuseLogin(std::make_exception_ptr(ConnectionError(reason)));
+        return;
+    }
+    announce([reason](const WorkspaceEvents& events) {
+        if (events.lost) {
+            events.lost(reason);
+        }
+    });
+    const std::chrono::milliseconds pause = pause_;
+    pause_ = std::min(pause_ * 2, kLongestPause);
+    connect(pause);
+}
+
+void Workspace::refuse(const std::exception_ptr& failure) {
+    std::optional<ServerError> refusal;
+    try {
+        std::rethrow_exception(failure);
+    } catch (const ServerError& error) {
+        refusal.emplace(error);
+    } catch (const ConnectionError&) {
+        return;
+    }
+    if (greeting_) {
+        refuseLogin(std::make_exception_ptr(*refusal));
+    } else if (isFinal(refusal->code())) {
+        dropConnection();
+        link_ = Link::SignedOut;
+        announce([error = *refusal](const WorkspaceEvents& events) {
+            if (events.refused) {
+                events.refused(error);
+            }
+        });
+    } else {
+        lose(refusal->what());
+    }
+}
+
+void Workspace::refuseLogin(std::exception_ptr failure) {
+    dropConnection();
+    link_ = Link::SignedOut;
+    std::exchange(greeting_, nullptr)(Result<User>(std::move(failure)));
+}
+
+void Workspace::requireOnline() const {
+    if (!isOnline()) {
+        throw WorkspaceError("Нет связи с сервером");
+    }
+}
+
+template <typename T>
+void Workspace::request(std::function<void(Callback<T>)> send, Callback<T> done) {
+    requireOnline();
+    const std::uint64_t number = ++lastRequest_;
+    std::function<void()> repeat = [this, number, send = std::move(send), done = std::move(done)] {
+        send([this, number, done](Result<T> result) {
+            // Без ответа запрос остаётся в requests_: его повторит restore.
+            if (!isUnanswered(result.failure())) {
+                requests_.erase(number);
+                done(std::move(result));
+            }
+        });
+    };
+    repeat();
+    requests_.emplace(number, std::move(repeat));
+}
+
+void Workspace::sendSubscription(Callback<void> done) {
+    std::set<std::string> records = watched_;
+    records.insert(followed_.begin(), followed_.end());
+    connection_->subscribe({records.begin(), records.end()}, std::move(done));
+}
+
+void Workspace::follow(const std::string& record) {
+    const bool added = followed_.insert(record).second;
+    // До входа подписку отправит restore.
+    if (added && (link_ == Link::Restoring || link_ == Link::Online)) {
+        sendSubscription([](const Result<void>&) {});
+    }
+}
+
+void Workspace::hear(const std::vector<protocol::ChangedRecord>& changes) {
+    std::vector<protocol::ChangedRecord> watched;
+    for (const protocol::ChangedRecord& change : changes) {
+        if (watched_.contains(change.record)) {
+            watched.push_back(change);
+        }
+        const RecordKey key{change.record, change.id};
+        const auto heard = heard_.find(key);
+        if (heard == heard_.end()) {
+            continue;
+        }
+        heard->second = std::max(heard->second, change.version);
+        if (Entry* current = findEntry(entries_, key)) {
+            settle(*current);
+        }
+    }
+    if (!watched.empty()) {
+        announce([watched = std::move(watched)](const WorkspaceEvents& events) {
+            if (events.changed) {
+                events.changed(watched);
+            }
+        });
+    }
+}
+
+void Workspace::settle(Entry& entry) {
+    const Snapshot& known = entry.known();
+    const auto heard = heard_.find(entry.key);
+    if (entry.busy || !known || heard == heard_.end() || heard->second <= known->version) {
+        return;
+    }
+    if (entry.isModified()) {
+        announceUpdate(entry.key, markOutdated(entry));
+    } else if (link_ == Link::Restoring || link_ == Link::Online) {
+        check(entry.key, [] {});
+    }
+}
+
+void Workspace::check(const RecordKey& key, std::function<void()> checked) {
+    load(key, [this, key, checked = std::move(checked)](Result<Snapshot> loaded) {
+        if (isUnanswered(loaded.failure())) {
+            // После подключения сверка начнётся заново.
+            return;
+        }
+        // Пока шёл ответ, запись могли закрыть.
+        if (Entry* current = findEntry(entries_, key)) {
+            std::optional<RecordUpdate> update;
+            try {
+                update = takeFresh(*current, loaded.get());
+            } catch (const RecordMissing&) {
+                if (current->base) {
+                    update = RecordUpdate::Missing;
+                }
+            } catch (const std::exception&) {
+                // Прочитать не удалось: причину пользователь увидит, когда вызовет resolve.
+                if (current->base) {
+                    update = markOutdated(*current);
+                }
+            }
+            announceUpdate(key, update);
+        }
+        checked();
+    });
+}
+
+std::optional<RecordUpdate> Workspace::takeFresh(Entry& entry, const Snapshot& fresh) {
+    std::int64_t& heard = heard_[entry.key];
+    heard = std::max(heard, fresh->version);
+    const Snapshot& known = entry.known();
+    if (entry.busy || !known) {
+        return std::nullopt;
+    }
+    // Не версии: у базы, которую закрывали, под той же версией могут быть другие данные.
+    if (*known == *fresh) {
+        entry.outdated = false;
+        return std::nullopt;
+    }
+    if (entry.isModified()) {
+        return markOutdated(entry);
+    }
+    entry.record = kernel::Record::fromSnapshot(schema_.get(entry.key.record), *fresh);
+    entry.base = fresh;
+    entry.outdated = false;
+    return RecordUpdate::Refreshed;
+}
+
+std::optional<RecordUpdate> Workspace::markOutdated(Entry& entry) {
+    if (std::exchange(entry.outdated, true)) {
+        return std::nullopt;
+    }
+    return RecordUpdate::Outdated;
+}
+
+void Workspace::announce(std::function<void(const WorkspaceEvents&)> event) {
+    executor_([alive = alive_, events = events_, event = std::move(event)] {
+        if (*alive) {
+            event(*events);
+        }
+    });
+}
+
+void Workspace::announceUpdate(const RecordKey& key, std::optional<RecordUpdate> update) {
+    if (!update) {
+        return;
+    }
+    announce([this, key, update = *update](const WorkspaceEvents& events) {
+        // Пока событие ждало очереди, запись могли закрыть.
+        if (events.updated && findEntry(entries_, key) != nullptr) {
+            events.updated(key, update);
+        }
+    });
+}
+
 void Workspace::load(const RecordKey& key, Callback<Snapshot> done) {
     const auto cached = cache_.find(key);
     const Snapshot known = cached == cache_.end() ? nullptr : cached->second;
-    connection_.fetch({{key.record, key.id, known ? known->version : 0}},
+    connection_->fetch({{key.record, key.id, known ? known->version : 0}},
                       [this, key, known,
                        done = std::move(done)](Result<std::vector<protocol::FetchResult>> result) {
                           done(attempt<Snapshot>([&] {
@@ -255,6 +623,7 @@ void Workspace::load(const RecordKey& key, Callback<Snapshot> done) {
 std::vector<Difference> Workspace::takeVersion(Entry& entry, const Snapshot& theirs,
                                                ConflictAction action) const {
     const auto descriptor = schema_.get(entry.key.record);
+    entry.outdated = false;
     if (action == ConflictAction::Reload) {
         entry.record = kernel::Record::fromSnapshot(descriptor, *theirs);
         entry.base = theirs;

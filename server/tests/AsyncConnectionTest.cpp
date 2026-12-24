@@ -140,12 +140,19 @@ TEST_F(InfobaseTest, AsyncClientWorks) {
 
     // После отказа можно попробовать ещё раз на том же соединении.
     try {
-        waitReply<void>(queue, [&](auto done) { client.openInfobase(name_, emptySchema(), done); });
+        waitReply<Uuid>(queue, [&](auto done) { client.openInfobase(name_, emptySchema(), done); });
         ADD_FAILURE() << "отказа нет";
     } catch (const ServerError& error) {
         EXPECT_EQ(error.code(), ErrorCode::SchemaMismatch);
     }
-    waitReply<void>(queue, [&](auto done) { client.openInfobase(name_, schema, done); });
+    const Uuid opening =
+        waitReply<Uuid>(queue, [&](auto done) { client.openInfobase(name_, schema, done); });
+    {
+        // Пока база открыта, её номер у всех один.
+        AsyncConnection other(server.address(), queue.executor(), {});
+        EXPECT_EQ(opening, waitReply<Uuid>(
+                               queue, [&](auto done) { other.openInfobase(name_, schema, done); }));
+    }
     const User user =
         waitReply<User>(queue, [&](auto done) { client.login("admin", "секрет", done); });
     EXPECT_EQ(user.id, kAdministratorUserId);
@@ -220,7 +227,7 @@ TEST(AsyncConnection, ReportsLostServer) {
             {.closed = [&order](const std::string&) { order.push_back("closed"); }},
             {2s, 60s, 60s});
         const auto request = [&] {
-            client.openInfobase("demo", emptySchema(), [&order](Result<void> result) {
+            client.openInfobase("demo", emptySchema(), [&order](Result<Uuid> result) {
                 EXPECT_THROW(result.get(), ConnectionError);
                 order.push_back("refused");
             });
@@ -259,7 +266,7 @@ TEST(AsyncConnection, DestroyedConnectionIsSilent) {
     const RunningServer server(withoutDatabases());
     TaskQueue queue;
     int called = 0;
-    const auto count = [&called](Result<void>) { ++called; };
+    const auto count = [&called](const Result<Uuid>&) { ++called; };
     {
         SCOPED_TRACE("ответ уже в очереди");
         std::promise<void> posted;
@@ -287,7 +294,7 @@ TEST(AsyncConnection, DestroyedConnectionIsSilent) {
         SCOPED_TRACE("уничтожено из своего же ответа");
         auto client = std::make_unique<AsyncConnection>(server.address(), queue.executor(),
                                                         ConnectionEvents{});
-        client->openInfobase("demo", emptySchema(), [&](Result<void> result) {
+        client->openInfobase("demo", emptySchema(), [&](Result<Uuid> result) {
             client.reset();
             EXPECT_THROW(result.get(), ServerError);
             ++called;

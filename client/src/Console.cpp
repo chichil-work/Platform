@@ -15,9 +15,11 @@
 #include <cstddef>
 #include <exception>
 #include <istream>
+#include <memory>
 #include <ostream>
 #include <stdexcept>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 namespace platform::client {
@@ -48,7 +50,8 @@ constexpr const char* kHelp =
     "  help, quit                    эта справка, выход\n"
     "Значение с пробелами - в двойных кавычках: set title \"Болт М8\". Кавычка внутри - \\\".\n"
     "Подписка watch остаётся: следующий watch покажет и то, что пришло между ними.\n"
-    "При выходе и при потере связи несохранённое пропадает.\n";
+    "После обрыва связи клиент подключается сам, несохранённое остаётся.\n"
+    "При выходе несохранённое пропадает.\n";
 
 constexpr std::size_t kMaxWatchSeconds = 24 * 60 * 60;
 
@@ -184,17 +187,62 @@ kernel::Schema clientSchema() {
 } // namespace
 
 Console::Console(const ConsoleOptions& options, const std::string& password, std::ostream& output)
-    : output_(output),
+    : output_(output), prompt_(options.prompt),
       workspace_(options.address, options.infobase, clientSchema(), queue_.executor(),
-                 {[this](const std::vector<protocol::ChangedRecord>& changes) {
-                      heard_.insert(heard_.end(), changes.begin(), changes.end());
-                  },
-                  [this](const std::string& reason) { closed_ = reason; }}) {
-    const User user = waitReply<User>(
-        queue_, [&](const auto& done) { workspace_.login(options.login, password, done); });
+                 {.changed =
+                      [this](const std::vector<protocol::ChangedRecord>& changes) {
+                          heard_.insert(heard_.end(), changes.begin(), changes.end());
+                      },
+                  .updated = [this](const RecordKey& key,
+                                    RecordUpdate update) { noticeUpdate(key, update); },
+                  .lost =
+                      [this](const std::string& reason) {
+                          // Причина повторяется при каждой попытке, хватит одного раза.
+                          if (lost_ != reason) {
+                              lost_ = reason;
+                              notice(reason + ". Подключаюсь снова");
+                          }
+                      },
+                  .restored =
+                      [this] {
+                          lost_.reset();
+                          notice("Связь восстановлена");
+                      },
+                  .refused =
+                      [this](const ServerError& error) {
+                          refused_ = error.what();
+                          if (reading_) {
+                              notice(*refused_ + ". Нажмите Enter, чтобы выйти");
+                          }
+                      }}) {
+    const User user = wait<User>(
+        [&](const auto& done) { workspace_.login(options.login, password, done); });
     output_ << "База " << options.infobase << ", вы вошли как " << user.name
             << ". help - список команд\n";
     output_.flush();
+}
+
+std::optional<std::string> Console::readLine(std::istream& input) {
+    if (prompt_) {
+        output_ << "> " << std::flush;
+    }
+    std::optional<std::string> line;
+    bool ready = false;
+    reading_ = prompt_;
+    {
+        // Чтение прервать нельзя, поэтому поток живёт ровно одну строку.
+        const std::jthread reader([this, &input, &line, &ready] {
+            std::string text;
+            if (std::getline(input, text)) {
+                line = std::move(text);
+            }
+            queue_.post([&ready] { ready = true; });
+        });
+        while (!queue_.runUntil([&ready] { return ready; }, std::chrono::hours(1))) {
+        }
+    }
+    reading_ = false;
+    return line;
 }
 
 bool Console::execute(const std::string& line) {
@@ -203,6 +251,9 @@ bool Console::execute(const std::string& line) {
         if (arguments.size() == 1 && arguments[0] == "quit") {
             return false;
         }
+        // Всё, что пришло после прошлой команды.
+        queue_.runUntil([] { return false; }, std::chrono::milliseconds(0));
+        runUntil([&] { return arguments.empty() || !lost_; });
         if (!arguments.empty()) {
             run(arguments);
         }
@@ -220,6 +271,48 @@ bool Console::execute(const std::string& line) {
     }
     output_.flush();
     return true;
+}
+
+void Console::notice(const std::string& text) {
+    if (reading_) {
+        output_ << '\n';
+    }
+    output_ << text << '\n';
+    if (reading_) {
+        output_ << "> ";
+    }
+    output_.flush();
+}
+
+void Console::noticeUpdate(const RecordKey& key, RecordUpdate update) {
+    switch (update) {
+    case RecordUpdate::Refreshed:
+        notice("Обновлено с сервера: " + title(key));
+        break;
+    case RecordUpdate::Outdated:
+        notice("Запись изменили на сервере, ваши изменения на месте: " + title(key));
+        break;
+    case RecordUpdate::Missing:
+        notice("Записи больше нет в базе: " + title(key));
+        break;
+    }
+}
+
+void Console::runUntil(const std::function<bool()>& done) {
+    while (!queue_.runUntil([&] { return refused_ || done(); }, std::chrono::hours(1))) {
+    }
+    if (refused_) {
+        throw ConnectionError(*refused_);
+    }
+}
+
+template <typename T, typename Request> T Console::wait(const Request& request) {
+    const auto answer = std::make_shared<std::unique_ptr<Result<T>>>();
+    request(Callback<T>([answer](Result<T> result) {
+        *answer = std::make_unique<Result<T>>(std::move(result));
+    }));
+    runUntil([&answer] { return *answer != nullptr; });
+    return (*answer)->get();
 }
 
 void Console::run(const Arguments& arguments) {
@@ -291,7 +384,7 @@ void Console::open(const std::string& name, const std::string& id) {
     }
     const RecordKey key{name, *uuid};
     try {
-        waitReply<void>(queue_, [&](const auto& done) { workspace_.open(key, done); });
+        wait<void>([&](const auto& done) { workspace_.open(key, done); });
     } catch (const RecordMissing&) {
         // Прежняя текущая запись остаётся.
         output_ << "Не открыто: записи нет\n";
@@ -420,19 +513,20 @@ void Console::mark(bool deleted) {
 
 void Console::save() {
     const RecordKey& key = current();
+    if (workspace_.isOutdated(key)) {
+        printConflict(key);
+        return;
+    }
     try {
-        const auto saved = waitReply<protocol::SavedRecord>(
-            queue_, [&](const auto& done) { workspace_.save(key, done); });
+        const auto saved = wait<protocol::SavedRecord>(
+            [&](const auto& done) { workspace_.save(key, done); });
         output_ << (saved.stamp ? "Сохранено, версия " : "Изменений нет, версия ") << saved.version
                 << '\n';
     } catch (const CommitConflict& conflict) {
         if (conflict.actual() == 0) {
             output_ << "Не сохранено: записи в базе нет\n";
         } else {
-            output_ << "Не сохранено: запись уже изменили, у вас версия " << conflict.expected()
-                    << ", в базе " << conflict.actual()
-                    << ".\nДальше: carry - перенести мои изменения, compare - сравнить, "
-                       "reload - открыть заново\n";
+            printConflict(key);
         }
     } catch (const CommitInvalid& invalid) {
         output_ << "Не сохранено:\n";
@@ -441,22 +535,22 @@ void Console::save() {
         }
     } catch (const ServerError& error) {
         output_ << "Не сохранено: " << error.what() << '\n';
-    } catch (const ConnectionError&) {
-        throw ConnectionError("Нет связи: неизвестно, сохранена ли запись. Откройте её заново");
+    } catch (const ConnectionError& error) {
+        throw ConnectionError(std::string(error.what()) + ". Неизвестно, сохранена ли запись");
     }
 }
 
 void Console::reload(const Arguments& arguments) {
     const RecordKey& key = confirmed(arguments);
-    waitReply<std::vector<Difference>>(
-        queue_, [&](const auto& done) { workspace_.resolve(key, ConflictAction::Reload, done); });
+    wait<std::vector<Difference>>(
+        [&](const auto& done) { workspace_.resolve(key, ConflictAction::Reload, done); });
     show();
 }
 
 void Console::resolve(ConflictAction action) {
     const RecordKey& key = current();
-    print(waitReply<std::vector<Difference>>(
-        queue_, [&](const auto& done) { workspace_.resolve(key, action, done); }));
+    print(wait<std::vector<Difference>>(
+        [&](const auto& done) { workspace_.resolve(key, action, done); }));
     printNextStep();
 }
 
@@ -477,7 +571,7 @@ void Console::watch(const Arguments& arguments) {
     }
     const std::size_t seconds = parseNumber(arguments[1], kMaxWatchSeconds);
     const std::vector<std::string> records(arguments.begin() + 2, arguments.end());
-    waitReply<void>(queue_, [&](const auto& done) { workspace_.subscribe(records, done); });
+    wait<void>([&](const auto& done) { workspace_.subscribe(records, done); });
     output_ << "Жду изменений " << seconds << " с\n";
     output_.flush();
 
@@ -485,11 +579,11 @@ void Console::watch(const Arguments& arguments) {
     const auto end =
         Clock::now() + std::chrono::seconds(static_cast<std::chrono::seconds::rep>(seconds));
     for (auto now = Clock::now(); now < end; now = Clock::now()) {
-        queue_.runUntil([this] { return !heard_.empty() || !closed_.empty(); },
+        queue_.runUntil([this] { return !heard_.empty() || refused_; },
                         std::chrono::ceil<std::chrono::milliseconds>(end - now));
         print(std::exchange(heard_, {}));
-        if (!closed_.empty()) {
-            throw ConnectionError(closed_);
+        if (refused_) {
+            throw ConnectionError(*refused_);
         }
     }
     output_ << "Ожидание закончено\n";
@@ -524,6 +618,13 @@ void Console::print(const std::vector<Difference>& differences) {
     }
 }
 
+void Console::printConflict(const RecordKey& key) {
+    output_ << "Не сохранено: запись уже изменили, у вас версия "
+            << workspace_.record(key).version()
+            << ".\nДальше: carry - перенести мои изменения, compare - сравнить, "
+               "reload - открыть заново\n";
+}
+
 void Console::printNextStep() {
     const RecordKey& key = current();
     if (workspace_.differences(key).empty()) {
@@ -542,6 +643,9 @@ std::string Console::title(const RecordKey& key) const {
         text += ", версия " + std::to_string(record.version());
         if (workspace_.isModified(key)) {
             text += ", есть несохранённые изменения";
+        }
+        if (workspace_.isOutdated(key)) {
+            text += ", на сервере уже другая";
         }
     }
     if (record.isDeleted()) {
@@ -576,11 +680,8 @@ int runConsole(const ConsoleOptions& options, std::string password, std::istream
     try {
         Console console(options, password, output);
         for (;;) {
-            if (options.prompt) {
-                output << "> " << std::flush;
-            }
-            std::string line;
-            if (!std::getline(input, line) || !console.execute(line)) {
+            const std::optional<std::string> line = console.readLine(input);
+            if (!line || !console.execute(*line)) {
                 return 0;
             }
         }

@@ -3,6 +3,7 @@
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/Schema.hpp>
+#include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 
 #include <chrono>
@@ -31,6 +32,8 @@ public:
         }
         return std::move(value_).value();
     }
+    // nullptr, если ответ есть.
+    const std::exception_ptr& failure() const noexcept { return failure_; }
 
 private:
     std::optional<T> value_;
@@ -47,6 +50,7 @@ public:
             std::rethrow_exception(failure_);
         }
     }
+    const std::exception_ptr& failure() const noexcept { return failure_; }
 
 private:
     std::exception_ptr failure_;
@@ -54,8 +58,9 @@ private:
 
 template <typename T> using Callback = std::function<void(Result<T>)>;
 
-// "Выполни это у себя": ставит задачу в очередь потока вызывающего. Зовётся из сетевого потока,
-// поэтому сама задачу не выполняет и исключений не бросает. Порядок задач сохраняется.
+// "Выполни это у себя": ставит задачу в очередь потока вызывающего. Зовётся из разных потоков, в
+// том числе из сетевого, поэтому сама задачу не выполняет и исключений не бросает. Порядок задач
+// сохраняется.
 using Executor = std::function<void(std::function<void()>)>;
 
 struct ConnectionEvents {
@@ -74,6 +79,8 @@ struct ConnectionTimeouts {
     std::chrono::milliseconds silence = std::chrono::seconds(20);
     // Ответ на Ping.
     std::chrono::milliseconds ping = std::chrono::seconds(10);
+    // Пауза перед подключением. Запросы в это время уже принимаются.
+    std::chrono::milliseconds pause = std::chrono::milliseconds(0);
 };
 
 // Байты соединения вместе с TLS.
@@ -103,8 +110,11 @@ public:
     // То же, что у ServerConnection, но без ожидания. Запрос больше предельного размера сообщения -
     // сразу protocol::ProtocolError, соединение остаётся рабочим.
     //
-    // Следующий запрос - после удачного ответа на openInfobase, а login - до остальных.
-    void openInfobase(const std::string& name, const kernel::Schema& schema, Callback<void> done);
+    // Следующий запрос - после удачного ответа на openInfobase, а login - до остальных. Ответ
+    // openInfobase - номер открытия базы: другой номер значит, что её за это время закрывали, и
+    // прежняя версия записи может означать другие данные (D-093).
+    void openInfobase(const std::string& name, const kernel::Schema& schema,
+                      Callback<kernel::Uuid> done);
     void login(const std::string& login, const std::string& password, Callback<User> done);
     void fetch(std::vector<protocol::FetchItem> items,
                Callback<std::vector<protocol::FetchResult>> done);
