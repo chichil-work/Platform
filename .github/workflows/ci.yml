@@ -25,7 +25,7 @@ jobs:
         include:
           # Под TSan - только тесты, где работают потоки.
           - preset: tsan
-            tests: -R 'InfobaseTest|ConnectionPool|NetworkServer|LoginAttempts'
+            tests: -R 'InfobaseTest|AsyncConnection|ConnectionPool|NetworkServer|LoginAttempts'
     steps:
       - uses: actions/checkout@v5
 

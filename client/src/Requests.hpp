@@ -1,0 +1,49 @@
+#pragma once
+
+#include <platform/client/ConnectionTypes.hpp>
+#include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/Schema.hpp>
+#include <platform/protocol/Protocol.hpp>
+#include <platform/protocol/envelope.pb.h>
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+// Запросы клиента и разбор ответов, общие для ServerConnection и AsyncConnection. Номер запроса
+// ставит соединение. Ответ не на тот вопрос или с неверными данными - protocol::ProtocolError.
+namespace platform::client {
+
+// Отказ сервера - ServerError. Вызывать до разбора ответа.
+void throwIfRefused(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope serverInfoRequest();
+ServerInfo readServerInfo(const protocol::v1::Envelope& reply);
+// Клиент другой версии не работает: ServerError с кодом VersionMismatch (D-071).
+void requireSameVersion(const ServerInfo& server);
+
+protocol::v1::Envelope handshakeRequest(const std::string& infobase, const kernel::Schema& schema);
+void readHandshakeAccepted(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope authRequest(const std::string& login, const std::string& password);
+User readUser(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope fetchRequest(const std::vector<protocol::FetchItem>& items);
+// items - из того же запроса.
+std::vector<protocol::FetchResult> readFetched(const protocol::v1::Envelope& reply,
+                                               const std::vector<protocol::FetchItem>& items);
+
+protocol::v1::Envelope commitRequest(const kernel::Commit& commit);
+// size - число записей пакета. Пакет не сохранён - CommitConflict или CommitInvalid.
+std::vector<protocol::SavedRecord> readCommitted(const protocol::v1::Envelope& reply,
+                                                 std::size_t size);
+
+protocol::v1::Envelope subscribeRequest(const std::vector<std::string>& records);
+void readSubscribed(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope pingRequest();
+void readPong(const protocol::v1::Envelope& reply);
+
+std::vector<protocol::ChangedRecord> readNotify(const protocol::v1::Notify& notify);
+
+} // namespace platform::client

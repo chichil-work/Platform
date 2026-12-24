@@ -7,9 +7,10 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/system/error_code.hpp>
+#include <openssl/bio.h>
+#include <openssl/ssl.h>
 
 #include <array>
-#include <cstdint>
 #include <utility>
 
 namespace platform::protocol {
@@ -118,6 +119,15 @@ void MessageChannel::cancelDeadline() {
 
 bool MessageChannel::expired() const noexcept {
     return core_->expired;
+}
+
+// OpenSSL сам считает зашифрованные байты, которые прошли через него.
+std::uint64_t MessageChannel::bytesSent() const noexcept {
+    return BIO_number_written(SSL_get_wbio(core_->stream.native_handle()));
+}
+
+std::uint64_t MessageChannel::bytesReceived() const noexcept {
+    return BIO_number_read(SSL_get_rbio(core_->stream.native_handle()));
 }
 
 void MessageChannel::close() noexcept {

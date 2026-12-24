@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -44,6 +45,10 @@ public:
     void cancelDeadline();
     // Соединение закрыто по сроку.
     bool expired() const noexcept;
+
+    // Байты в сети вместе с TLS, но без заголовков TCP.
+    std::uint64_t bytesSent() const noexcept;
+    std::uint64_t bytesReceived() const noexcept;
 
     // Начатые операции завершатся с ошибкой.
     void close() noexcept;
