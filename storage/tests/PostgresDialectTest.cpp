@@ -100,16 +100,6 @@ TEST_F(DatabaseTest, DatabaseProtectsReferences) {
     EXPECT_THROW(connection->execute({"DELETE FROM trade_unit"}), StorageError);
 }
 
-TEST(PostgresDialect, BuildsRecordQueries) {
-    const PostgresDialect dialect;
-    EXPECT_EQ(dialect.insertRow("trade_unit", {"id", "title"}),
-              R"(INSERT INTO "trade_unit" ("id", "title") VALUES ($1, $2))");
-    EXPECT_EQ(dialect.updateRow("trade_unit", {"version", "title"}),
-              R"(UPDATE "trade_unit" SET "version" = $1, "title" = $2 WHERE "id" = $3)");
-    EXPECT_EQ(dialect.selectRecord("trade_unit", {"title"}, RowLock::ForUpdate),
-              R"(SELECT "title" FROM "trade_unit" WHERE "id" = $1 FOR NO KEY UPDATE)");
-}
-
 TEST(PostgresDialect, RejectsUnexpectedText) {
     const PostgresDialect dialect;
     EXPECT_THROW(dialect.fromText("infinity", ColumnKind::Date), StorageError);

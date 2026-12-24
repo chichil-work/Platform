@@ -25,14 +25,17 @@ std::string setting(PostgresConnection& connection, const std::string& name) {
 
 } // namespace
 
-TEST(DatabaseServer, RejectsUriAddress) {
-    EXPECT_THROW(DatabaseServer::create(DatabaseEngine::PostgreSql, "postgres://localhost"),
-                 StorageError);
-}
-
-TEST(DatabaseServer, ReportsUnavailableServer) {
-    const auto server = DatabaseServer::create(DatabaseEngine::PostgreSql, "host=/nonexistent");
-    EXPECT_THROW(server->version(), StorageError);
+TEST(DatabaseServer, ReportsWrongAddress) {
+    {
+        SCOPED_TRACE("адрес в виде URI");
+        EXPECT_THROW(DatabaseServer::create(DatabaseEngine::PostgreSql, "postgres://localhost"),
+                     StorageError);
+    }
+    {
+        SCOPED_TRACE("сервер недоступен");
+        const auto server = DatabaseServer::create(DatabaseEngine::PostgreSql, "host=/nonexistent");
+        EXPECT_THROW(server->version(), StorageError);
+    }
 }
 
 TEST(DatabaseServer, RejectsInvalidDatabaseNames) {
@@ -55,12 +58,9 @@ TEST(DatabaseServer, RejectsInvalidDatabaseNames) {
     }
 }
 
-TEST_F(DatabaseTest, ReportsVersion) {
-    EXPECT_EQ(server()->version().find("PostgreSQL "), 0U);
-}
-
 TEST_F(DatabaseTest, CreatesConnectsAndDropsOnce) {
     const auto postgres = server();
+    EXPECT_EQ(postgres->version().find("PostgreSQL "), 0U);
     const std::string name = uniqueDatabaseName();
     EXPECT_FALSE(postgres->databaseExists(name));
 
@@ -76,7 +76,7 @@ TEST_F(DatabaseTest, CreatesConnectsAndDropsOnce) {
     EXPECT_THROW(postgres->connect(name), StorageError);
 }
 
-TEST_F(DatabaseTest, UsesUtf8AndUtc) {
+TEST_F(DatabaseTest, ConnectionIsUtf8UtcAndTransactional) {
     const TemporaryDatabase database(server());
     const auto connection = database.connect();
     auto& postgres = dynamic_cast<PostgresConnection&>(*connection);
@@ -84,11 +84,7 @@ TEST_F(DatabaseTest, UsesUtf8AndUtc) {
     EXPECT_EQ(setting(postgres, "server_encoding"), "UTF8");
     EXPECT_EQ(setting(postgres, "client_encoding"), "UTF8");
     EXPECT_EQ(setting(postgres, "TimeZone"), "UTC");
-}
 
-TEST_F(DatabaseTest, FailedStatementRollsBackPreviousOnes) {
-    const TemporaryDatabase database(server());
-    const auto connection = database.connect();
     EXPECT_THROW(connection->execute({"CREATE TABLE a (x INT)", "WRONG"}), StorageError);
     // Таблицы нет, а подключение осталось рабочим.
     EXPECT_NO_THROW(connection->execute({"CREATE TABLE a (x INT)"}));

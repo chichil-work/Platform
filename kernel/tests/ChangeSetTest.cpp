@@ -55,164 +55,186 @@ std::vector<Uuid> rowIds(const Record& receipt) {
 
 } // namespace
 
-TEST(ChangeSet, ContainsOnlyChangedFields) {
-    Record product = loadedProduct();
-    product.set(Product::kTitle, "Гайка");
-    ChangeSet changes = product.collectChanges();
-    EXPECT_EQ(changes.record, "trade_product");
-    EXPECT_EQ(changes.id, product.id());
-    EXPECT_EQ(changes.baseVersion, 1);
-    EXPECT_FALSE(changes.deleted.has_value());
-    EXPECT_TRUE(changes.tableParts.empty());
-    ASSERT_EQ(changes.fields.size(), 1U);
-    EXPECT_EQ(changes.fields[0], (FieldValue{"title", std::string("Гайка")}));
+TEST(ChangeSet, ContainsOnlyChanges) {
+    {
+        SCOPED_TRACE("поля");
+        Record product = loadedProduct();
+        product.set(Product::kTitle, "Гайка");
+        ChangeSet changes = product.collectChanges();
+        EXPECT_EQ(changes.record, "trade_product");
+        EXPECT_EQ(changes.id, product.id());
+        EXPECT_EQ(changes.baseVersion, 1);
+        EXPECT_FALSE(changes.deleted.has_value());
+        EXPECT_TRUE(changes.tableParts.empty());
+        ASSERT_EQ(changes.fields.size(), 1U);
+        EXPECT_EQ(changes.fields[0], (FieldValue{"title", std::string("Гайка")}));
 
-    product.set(Product::kPrice, std::nullopt);
-    changes = product.collectChanges();
-    ASSERT_EQ(changes.fields.size(), 2U);
-    EXPECT_EQ(changes.fields[1], (FieldValue{"price", Value{}}));
-}
+        product.set(Product::kPrice, std::nullopt);
+        changes = product.collectChanges();
+        ASSERT_EQ(changes.fields.size(), 2U);
+        EXPECT_EQ(changes.fields[1], (FieldValue{"price", Value{}}));
+    }
+    {
+        SCOPED_TRACE("ничего не изменено");
+        const ChangeSet changes = loadedReceipt().collectChanges();
+        EXPECT_FALSE(changes.deleted.has_value());
+        EXPECT_TRUE(changes.fields.empty());
+        EXPECT_TRUE(changes.tableParts.empty());
+    }
+    {
+        SCOPED_TRACE("пометка на удаление");
+        Record product = loadedProduct();
+        product.setDeleted(true);
+        const ChangeSet deletion = product.collectChanges();
+        EXPECT_EQ(deletion.deleted, std::optional<bool>(true));
+        EXPECT_TRUE(deletion.fields.empty());
 
-TEST(ChangeSet, UnchangedRecordGivesNothing) {
-    const ChangeSet changes = loadedReceipt().collectChanges();
-    EXPECT_FALSE(changes.deleted.has_value());
-    EXPECT_TRUE(changes.fields.empty());
-    EXPECT_TRUE(changes.tableParts.empty());
-}
-
-TEST(ChangeSet, DeletionAndRestoreSendOnlyTheMark) {
-    Record product = loadedProduct();
-    product.setDeleted(true);
-    const ChangeSet deletion = product.collectChanges();
-    EXPECT_EQ(deletion.deleted, std::optional<bool>(true));
-    EXPECT_TRUE(deletion.fields.empty());
-
-    product.acceptChanges(stamp(2));
-    product.setDeleted(false);
-    const ChangeSet restore = product.collectChanges();
-    EXPECT_EQ(restore.deleted, std::optional<bool>(false));
-    EXPECT_TRUE(restore.fields.empty());
-}
-
-TEST(ChangeSet, NewRecordContainsAllFilledFieldsAndRows) {
-    Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
-    receipt.set(Receipt::kDate, Date{});
-    Row& row = receipt.tablePart("lines").addRow();
-    row.set(Receipt::Line::kQuantity, Decimal(5));
-
-    const ChangeSet changes = receipt.collectChanges();
-    EXPECT_EQ(changes.baseVersion, 0);
-    EXPECT_EQ(changes.fields, (std::vector<FieldValue>{{"date", Date{}}}));
-    ASSERT_EQ(changes.tableParts.size(), 1U);
-    ASSERT_EQ(changes.tableParts[0].rows.size(), 1U);
-    const RowChange& added = changes.tableParts[0].rows[0];
-    EXPECT_EQ(added.kind, RowChangeKind::Added);
-    EXPECT_EQ(added.fields, (std::vector<FieldValue>{{"quantity", Decimal(5)}}));
-    EXPECT_EQ(changes.tableParts[0].order, rowIds(receipt));
-}
-
-TEST(ChangeSet, DescribesRowChanges) {
-    Record receipt = loadedReceipt();
-    TablePart& lines = receipt.tablePart("lines");
-    const std::vector<Uuid> ids = rowIds(receipt);
-    lines.removeRow(ids[0]);
-    lines.findRow(ids[1])->set(Receipt::Line::kQuantity, Decimal(20));
-    lines.moveRow(ids[2], 0);
-    const Uuid added = lines.addRow().id();
-
-    const ChangeSet changes = receipt.collectChanges();
-    ASSERT_EQ(changes.tableParts.size(), 1U);
-    const TablePartChange& part = changes.tableParts[0];
-    EXPECT_EQ(part.part, "lines");
-    ASSERT_EQ(part.rows.size(), 3U);
-    EXPECT_EQ(part.rows[0], (RowChange{RowChangeKind::Removed, ids[0]}));
-    EXPECT_EQ(part.rows[1],
-              (RowChange{RowChangeKind::Modified, ids[1], {{"quantity", Decimal(20)}}}));
-    EXPECT_EQ(part.rows[2], (RowChange{RowChangeKind::Added, added}));
-    EXPECT_EQ(part.order, (std::vector<Uuid>{ids[2], ids[1], added}));
-}
-
-TEST(ChangeSet, RowFieldChangeHasNoOrder) {
-    Record receipt = loadedReceipt();
-    receipt.tablePart("lines").findRow(rowIds(receipt)[1])->set("quantity", Decimal(20));
-    const ChangeSet changes = receipt.collectChanges();
-    ASSERT_EQ(changes.tableParts.size(), 1U);
-    EXPECT_EQ(changes.tableParts[0].rows.size(), 1U);
-    EXPECT_FALSE(changes.tableParts[0].order.has_value());
-}
-
-TEST(ChangeSet, MovedRowHasOnlyOrder) {
-    Record receipt = loadedReceipt();
-    receipt.tablePart("lines").moveRow(rowIds(receipt)[0], 2);
-    const ChangeSet changes = receipt.collectChanges();
-    ASSERT_EQ(changes.tableParts.size(), 1U);
-    EXPECT_TRUE(changes.tableParts[0].rows.empty());
-    EXPECT_EQ(changes.tableParts[0].order, rowIds(receipt));
+        product.acceptChanges(stamp(2));
+        product.setDeleted(false);
+        const ChangeSet restore = product.collectChanges();
+        EXPECT_EQ(restore.deleted, std::optional<bool>(false));
+        EXPECT_TRUE(restore.fields.empty());
+    }
 }
 
 TEST(ChangeSet, ServerGetsSameStateAsClient) {
-    Record server = loadedReceipt();
-    Record client = server;
-    const std::vector<Uuid> ids = rowIds(client);
-    client.setDeleted(true);
-    client.set(Receipt::kDate, std::nullopt);
-    TablePart& lines = client.tablePart("lines");
-    lines.removeRow(ids[0]);
-    lines.findRow(ids[1])->set(Receipt::Line::kQuantity, Decimal(20));
-    lines.addRow().set(Receipt::Line::kQuantity, Decimal(4));
-    lines.moveRow(ids[2], 0);
+    {
+        SCOPED_TRACE("изменения новой записи");
+        Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
+        receipt.set(Receipt::kDate, Date{});
+        Row& row = receipt.tablePart("lines").addRow();
+        row.set(Receipt::Line::kQuantity, Decimal(5));
 
-    const ChangeSet changes = client.collectChanges();
-    server.applyChanges(changes);
-    EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
-    EXPECT_EQ(server.collectChanges(), changes);
-}
-
-TEST(ChangeSet, AllRowsCanBeRemoved) {
-    Record server = loadedReceipt();
-    Record client = server;
-    for (const Uuid& id : rowIds(client)) {
-        client.tablePart("lines").removeRow(id);
+        const ChangeSet changes = receipt.collectChanges();
+        EXPECT_EQ(changes.baseVersion, 0);
+        EXPECT_EQ(changes.fields, (std::vector<FieldValue>{{"date", Date{}}}));
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        ASSERT_EQ(changes.tableParts[0].rows.size(), 1U);
+        const RowChange& added = changes.tableParts[0].rows[0];
+        EXPECT_EQ(added.kind, RowChangeKind::Added);
+        EXPECT_EQ(added.fields, (std::vector<FieldValue>{{"quantity", Decimal(5)}}));
+        EXPECT_EQ(changes.tableParts[0].order, rowIds(receipt));
     }
-    const ChangeSet changes = client.collectChanges();
-    ASSERT_EQ(changes.tableParts.size(), 1U);
-    EXPECT_EQ(changes.tableParts[0].order, std::vector<Uuid>{});
-    server.applyChanges(changes);
-    EXPECT_EQ(server.tablePart("lines").size(), 0U);
-}
+    {
+        SCOPED_TRACE("сервер создаёт запись");
+        const auto descriptor = makeTestSchema().get(Receipt::kRecordName);
+        Record client = Record::create(descriptor);
+        client.set(Receipt::kDate, Date{});
+        client.tablePart("lines").addRow().set(Receipt::Line::kQuantity, Decimal(1));
+        client.tablePart("lines").addRow().set(Receipt::Line::kQuantity, Decimal(2));
 
-TEST(ChangeSet, ServerCreatesNewRecord) {
-    const auto descriptor = makeTestSchema().get(Receipt::kRecordName);
-    Record client = Record::create(descriptor);
-    client.set(Receipt::kDate, Date{});
-    client.tablePart("lines").addRow().set(Receipt::Line::kQuantity, Decimal(1));
-    client.tablePart("lines").addRow().set(Receipt::Line::kQuantity, Decimal(2));
-
-    const ChangeSet changes = client.collectChanges();
-    Record server = Record::create(descriptor, changes.id);
-    server.applyChanges(changes);
-    EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
-    EXPECT_EQ(server.collectChanges(), changes);
-}
-
-TEST(ChangeSet, SecondClientGetsVersionConflict) {
-    Record server = loadedProduct();
-    Record first = server;
-    Record second = server;
-    first.set(Product::kTitle, "Гайка");
-    second.set(Product::kPrice, Decimal(1));
-
-    server.applyChanges(first.collectChanges());
-    server.acceptChanges(stamp(2));
-    const RecordSnapshot saved = server.toSnapshot();
-    try {
-        server.applyChanges(second.collectChanges());
-        FAIL() << "нет конфликта версий";
-    } catch (const VersionConflict& conflict) {
-        EXPECT_EQ(conflict.expected(), 1);
-        EXPECT_EQ(conflict.actual(), 2);
+        const ChangeSet changes = client.collectChanges();
+        Record server = Record::create(descriptor, changes.id);
+        server.applyChanges(changes);
+        EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
+        EXPECT_EQ(server.collectChanges(), changes);
     }
-    EXPECT_EQ(server.toSnapshot(), saved);
+    {
+        SCOPED_TRACE("сервер изменяет запись");
+        Record server = loadedReceipt();
+        Record client = server;
+        const std::vector<Uuid> ids = rowIds(client);
+        client.setDeleted(true);
+        client.set(Receipt::kDate, std::nullopt);
+        TablePart& lines = client.tablePart("lines");
+        lines.removeRow(ids[0]);
+        lines.findRow(ids[1])->set(Receipt::Line::kQuantity, Decimal(20));
+        lines.addRow().set(Receipt::Line::kQuantity, Decimal(4));
+        lines.moveRow(ids[2], 0);
+
+        const ChangeSet changes = client.collectChanges();
+        server.applyChanges(changes);
+        EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
+        EXPECT_EQ(server.collectChanges(), changes);
+    }
+    {
+        SCOPED_TRACE("удалены все строки");
+        Record server = loadedReceipt();
+        Record client = server;
+        for (const Uuid& id : rowIds(client)) {
+            client.tablePart("lines").removeRow(id);
+        }
+        const ChangeSet changes = client.collectChanges();
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        EXPECT_EQ(changes.tableParts[0].order, std::vector<Uuid>{});
+        server.applyChanges(changes);
+        EXPECT_EQ(server.tablePart("lines").size(), 0U);
+    }
+}
+
+TEST(ChangeSet, DescribesRowChanges) {
+    {
+        SCOPED_TRACE("строки и порядок");
+        Record receipt = loadedReceipt();
+        TablePart& lines = receipt.tablePart("lines");
+        const std::vector<Uuid> ids = rowIds(receipt);
+        lines.removeRow(ids[0]);
+        lines.findRow(ids[1])->set(Receipt::Line::kQuantity, Decimal(20));
+        lines.moveRow(ids[2], 0);
+        const Uuid added = lines.addRow().id();
+
+        const ChangeSet changes = receipt.collectChanges();
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        const TablePartChange& part = changes.tableParts[0];
+        EXPECT_EQ(part.part, "lines");
+        ASSERT_EQ(part.rows.size(), 3U);
+        EXPECT_EQ(part.rows[0], (RowChange{RowChangeKind::Removed, ids[0]}));
+        EXPECT_EQ(part.rows[1],
+                  (RowChange{RowChangeKind::Modified, ids[1], {{"quantity", Decimal(20)}}}));
+        EXPECT_EQ(part.rows[2], (RowChange{RowChangeKind::Added, added}));
+        EXPECT_EQ(part.order, (std::vector<Uuid>{ids[2], ids[1], added}));
+    }
+    {
+        SCOPED_TRACE("изменено поле строки");
+        Record receipt = loadedReceipt();
+        receipt.tablePart("lines").findRow(rowIds(receipt)[1])->set("quantity", Decimal(20));
+        const ChangeSet changes = receipt.collectChanges();
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        EXPECT_EQ(changes.tableParts[0].rows.size(), 1U);
+        EXPECT_FALSE(changes.tableParts[0].order.has_value());
+    }
+    {
+        SCOPED_TRACE("строка переставлена");
+        Record receipt = loadedReceipt();
+        receipt.tablePart("lines").moveRow(rowIds(receipt)[0], 2);
+        const ChangeSet changes = receipt.collectChanges();
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        EXPECT_TRUE(changes.tableParts[0].rows.empty());
+        EXPECT_EQ(changes.tableParts[0].order, rowIds(receipt));
+    }
+}
+
+TEST(ChangeSet, RejectsChangesForAnotherState) {
+    {
+        SCOPED_TRACE("версия уже другая");
+        Record server = loadedProduct();
+        Record first = server;
+        Record second = server;
+        first.set(Product::kTitle, "Гайка");
+        second.set(Product::kPrice, Decimal(1));
+
+        server.applyChanges(first.collectChanges());
+        server.acceptChanges(stamp(2));
+        const RecordSnapshot saved = server.toSnapshot();
+        try {
+            server.applyChanges(second.collectChanges());
+            FAIL() << "нет конфликта версий";
+        } catch (const VersionConflict& conflict) {
+            EXPECT_EQ(conflict.expected(), 1);
+            EXPECT_EQ(conflict.actual(), 2);
+        }
+        EXPECT_EQ(server.toSnapshot(), saved);
+    }
+    {
+        SCOPED_TRACE("у записи свои изменения");
+        Record server = loadedProduct();
+        Record client = server;
+        client.set(Product::kTitle, "Гайка");
+        server.set(Product::kPrice, Decimal(1));
+        const RecordSnapshot before = server.toSnapshot();
+        EXPECT_THROW(server.applyChanges(client.collectChanges()), KernelError);
+        EXPECT_EQ(server.toSnapshot(), before);
+    }
 }
 
 TEST(ChangeSet, InvalidChangesLeaveRecordIntact) {
@@ -274,16 +296,6 @@ TEST(ChangeSet, InvalidChangesLeaveRecordIntact) {
 
     EXPECT_NO_THROW(server.applyChanges(valid));
     EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
-}
-
-TEST(ChangeSet, RecordWithOwnChangesRejectsOthers) {
-    Record server = loadedProduct();
-    Record client = server;
-    client.set(Product::kTitle, "Гайка");
-    server.set(Product::kPrice, Decimal(1));
-    const RecordSnapshot before = server.toSnapshot();
-    EXPECT_THROW(server.applyChanges(client.collectChanges()), KernelError);
-    EXPECT_EQ(server.toSnapshot(), before);
 }
 
 TEST(ChangeSet, AcceptMakesCurrentStateOriginal) {

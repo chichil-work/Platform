@@ -18,11 +18,6 @@ Date date(const std::string& text) {
 
 } // namespace
 
-TEST(Date, DefaultIsUnixEpoch) {
-    EXPECT_EQ(Date{}.toString(), "1970-01-01");
-    EXPECT_EQ(Date{}.sysDays().time_since_epoch().count(), 0);
-}
-
 TEST(Date, ParsesItsOwnText) {
     const std::vector<std::string> texts = {
         "2026-12-16", "2024-02-29", "1969-12-31", "0001-01-01", "9999-12-31",
@@ -32,6 +27,8 @@ TEST(Date, ParsesItsOwnText) {
         ASSERT_TRUE(value.has_value()) << text;
         EXPECT_EQ(value->toString(), text);
     }
+    EXPECT_EQ(Date{}.toString(), "1970-01-01");
+    EXPECT_EQ(Date{}.sysDays().time_since_epoch().count(), 0);
 }
 
 TEST(Date, RejectsInvalidText) {
@@ -45,17 +42,20 @@ TEST(Date, RejectsInvalidText) {
     }
 }
 
-TEST(Date, Compares) {
-    EXPECT_LT(date("2026-12-16"), date("2026-12-17"));
-    EXPECT_LT(date("2026-11-30"), date("2026-12-01"));
-    EXPECT_LT(date("2025-12-31"), date("2026-01-01"));
-    EXPECT_EQ(date("2026-12-16"), date("2026-12-16"));
-}
-
-TEST(Date, AddsDaysThroughSysDays) {
-    const Date start = date("2024-02-28");
-    EXPECT_EQ(Date(start.sysDays() + std::chrono::days{1}), date("2024-02-29"));
-    EXPECT_EQ(Date(start.sysDays() + std::chrono::days{2}), date("2024-03-01"));
+TEST(Date, ComparesAndAddsDays) {
+    {
+        SCOPED_TRACE("сравнение");
+        EXPECT_LT(date("2026-12-16"), date("2026-12-17"));
+        EXPECT_LT(date("2026-11-30"), date("2026-12-01"));
+        EXPECT_LT(date("2025-12-31"), date("2026-01-01"));
+        EXPECT_EQ(date("2026-12-16"), date("2026-12-16"));
+    }
+    {
+        SCOPED_TRACE("прибавление дней");
+        const Date start = date("2024-02-28");
+        EXPECT_EQ(Date(start.sysDays() + std::chrono::days{1}), date("2024-02-29"));
+        EXPECT_EQ(Date(start.sysDays() + std::chrono::days{2}), date("2024-03-01"));
+    }
 }
 
 TEST(Date, ConstructorChecksValue) {

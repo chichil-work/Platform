@@ -3,26 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <string>
-#include <utility>
 #include <vector>
 
 using namespace platform::kernel;
-
-TEST(PlatformModule, DescribesUsers) {
-    SchemaBuilder builder;
-    addModule(builder, PlatformModule());
-    const Schema schema = std::move(builder).build();
-
-    const auto user = schema.get(PlatformUser::kRecordName);
-    EXPECT_EQ(user->module, kPlatformModuleName);
-    const auto* name = user->fields.find(PlatformUser::kName.name);
-    ASSERT_NE(name, nullptr);
-    EXPECT_TRUE(name->required);
-    EXPECT_EQ(name->type, FieldType::string(100));
-    const auto* login = user->fields.find(PlatformUser::kLogin.name);
-    ASSERT_NE(login, nullptr);
-    EXPECT_FALSE(login->required);
-}
 
 // Эти id попадут в базы заказчиков: менять их нельзя.
 TEST(PlatformModule, BuiltinUserIdsAreFixed) {

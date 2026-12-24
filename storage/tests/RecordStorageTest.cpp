@@ -147,26 +147,54 @@ TEST_F(RecordStorageTest, KeepsValuesOfAllTypes) {
     EXPECT_FALSE(loaded->isModified());
 }
 
-TEST_F(RecordStorageTest, UpdatesOnlyChangesAndAudit) {
-    Record product = savedProduct("Болт");
-    const auto created = product.audit().value();
-    product.set("price", Decimal(1250, 2));
-    product = save(product, kAdministratorUserId);
-    product.set("price", Value{});
-    product.set("note", std::string("Снят с продажи"));
-    product.setDeleted(true);
-    save(product, kAdministratorUserId);
+TEST_F(RecordStorageTest, UpdatesOnlyChangesAndKeepsHistory) {
+    {
+        SCOPED_TRACE("запись и её авторы");
+        Record product = savedProduct("Болт");
+        const auto created = product.audit().value();
+        product.set("price", Decimal(1250, 2));
+        product = save(product, kAdministratorUserId);
+        product.set("price", Value{});
+        product.set("note", std::string("Снят с продажи"));
+        product.setDeleted(true);
+        save(product, kAdministratorUserId);
 
-    const auto loaded = load("trade_product", product.id());
-    ASSERT_TRUE(loaded);
-    EXPECT_EQ(loaded->version(), 3);
-    EXPECT_TRUE(loaded->isDeleted());
-    EXPECT_EQ(loaded->get("title"), Value(std::string("Болт")));
-    EXPECT_EQ(loaded->get("price"), Value{});
-    EXPECT_EQ(loaded->get("note"), Value(std::string("Снят с продажи")));
-    EXPECT_EQ(loaded->audit()->createdBy, kSystemUserId);
-    EXPECT_EQ(loaded->audit()->createdAt, created.createdAt);
-    EXPECT_EQ(loaded->audit()->updatedBy, kAdministratorUserId);
+        const auto loaded = load("trade_product", product.id());
+        ASSERT_TRUE(loaded);
+        EXPECT_EQ(loaded->version(), 3);
+        EXPECT_TRUE(loaded->isDeleted());
+        EXPECT_EQ(loaded->get("title"), Value(std::string("Болт")));
+        EXPECT_EQ(loaded->get("price"), Value{});
+        EXPECT_EQ(loaded->get("note"), Value(std::string("Снят с продажи")));
+        EXPECT_EQ(loaded->audit()->createdBy, kSystemUserId);
+        EXPECT_EQ(loaded->audit()->createdAt, created.createdAt);
+        EXPECT_EQ(loaded->audit()->updatedBy, kAdministratorUserId);
+    }
+    {
+        SCOPED_TRACE("журнал изменений");
+        Record product = savedProduct("Болт");
+        product.set("title", std::string("Болт М6"));
+        product.set("price", Decimal(1250, 2));
+        product = save(product, kAdministratorUserId);
+        product.setDeleted(true);
+        save(product);
+
+        const std::vector<RecordChange> changes = history("trade_product", product.id());
+        ASSERT_EQ(changes.size(), 3U);
+        // Значения новой записи лежат в ней самой.
+        EXPECT_EQ(changes[0].version, 1);
+        EXPECT_TRUE(changes[0].values.empty());
+        EXPECT_EQ(changes[1].user, kAdministratorUserId);
+        EXPECT_EQ(changes[1].values,
+                  (std::vector<ValueChange>{
+                      {"trade_product", std::nullopt, "price", std::nullopt, "12.50"},
+                      {"trade_product", std::nullopt, "title", "Болт", "Болт М6"},
+                  }));
+        EXPECT_EQ(changes[2].values,
+                  (std::vector<ValueChange>{
+                      {"trade_product", std::nullopt, "deleted", "false", "true"},
+                  }));
+    }
 }
 
 TEST_F(RecordStorageTest, SavesTablePartRowsAndOrder) {
@@ -248,52 +276,55 @@ TEST_F(RecordStorageTest, ChecksVersions) {
 }
 
 TEST_F(RecordStorageTest, OnlyOneOfSimultaneousSavesWins) {
-    const Record product = savedProduct("Болт");
-    const auto trySave = [this, product](const std::string& title) {
-        Record changed = product;
-        changed.set("title", title);
-        try {
-            save(changed);
-            return true;
-        } catch (const VersionConflict&) {
-            return false;
-        }
-    };
-    auto first = std::async(std::launch::async, trySave, "Болт М6");
-    auto second = std::async(std::launch::async, trySave, "Болт М8");
-    const bool firstSaved = first.get();
-    const bool secondSaved = second.get();
-    EXPECT_NE(firstSaved, secondSaved);
-    EXPECT_EQ(load("trade_product", product.id())->version(), 2);
-}
-
-// Два одновременных сохранения не заводят двух пользователей с одним логином (D-084).
-TEST_F(RecordStorageTest, OnlyOneOfSimultaneousLoginsWins) {
-    const auto newUser = [this] {
-        Record user = newRecord("platform_user");
-        user.set("name", std::string("Иванов"));
-        user.set("login", std::string("ivan"));
-        return user;
-    };
-    // Объявлен раньше транзакции: при неудаче она откатится до того, как ждать второго.
-    std::future<std::string> second;
-    const auto connection = connect();
-    const auto transaction = connection->begin();
-    RecordStorage(*transaction, connection->dialect(), schema_)
-        .save(Commit{Uuid::generateV7(), {newUser().collectChanges()}}, kSystemUserId);
-    // Путь ошибки или пусто, если сохранился.
-    second = std::async(std::launch::async, [this, user = newUser()] {
-        try {
-            save(user);
-            return std::string();
-        } catch (const ValidationFailed& failure) {
-            return failure.errors().at(0).path;
-        }
-    });
-    // Первый ещё не зафиксирован, и второй его ждёт.
-    EXPECT_EQ(second.wait_for(std::chrono::milliseconds(500)), std::future_status::timeout);
-    transaction->commit();
-    EXPECT_EQ(second.get(), "login");
+    {
+        SCOPED_TRACE("одна запись");
+        const Record product = savedProduct("Болт");
+        const auto trySave = [this, product](const std::string& title) {
+            Record changed = product;
+            changed.set("title", title);
+            try {
+                save(changed);
+                return true;
+            } catch (const VersionConflict&) {
+                return false;
+            }
+        };
+        auto first = std::async(std::launch::async, trySave, "Болт М6");
+        auto second = std::async(std::launch::async, trySave, "Болт М8");
+        const bool firstSaved = first.get();
+        const bool secondSaved = second.get();
+        EXPECT_NE(firstSaved, secondSaved);
+        EXPECT_EQ(load("trade_product", product.id())->version(), 2);
+    }
+    {
+        SCOPED_TRACE("один логин");
+        // Два одновременных сохранения не заводят двух пользователей с одним логином (D-084).
+        const auto newUser = [this] {
+            Record user = newRecord("platform_user");
+            user.set("name", std::string("Иванов"));
+            user.set("login", std::string("ivan"));
+            return user;
+        };
+        // Объявлен раньше транзакции: при неудаче она откатится до того, как ждать второго.
+        std::future<std::string> second;
+        const auto connection = connect();
+        const auto transaction = connection->begin();
+        RecordStorage(*transaction, connection->dialect(), schema_)
+            .save(Commit{Uuid::generateV7(), {newUser().collectChanges()}}, kSystemUserId);
+        // Путь ошибки или пусто, если сохранился.
+        second = std::async(std::launch::async, [this, user = newUser()] {
+            try {
+                save(user);
+                return std::string();
+            } catch (const ValidationFailed& failure) {
+                return failure.errors().at(0).path;
+            }
+        });
+        // Первый ещё не зафиксирован, и второй его ждёт.
+        EXPECT_EQ(second.wait_for(std::chrono::milliseconds(500)), std::future_status::timeout);
+        transaction->commit();
+        EXPECT_EQ(second.get(), "login");
+    }
 }
 
 // Обязательные поля. Обязательное поле могло появиться, когда запись уже была: пометить
@@ -377,67 +408,46 @@ TEST_F(RecordStorageTest, ReferenceDoesNotBlockSavingTarget) {
             .save(Commit{Uuid::generateV7(), {product.collectChanges()}}, kSystemUserId));
 }
 
-TEST_F(RecordStorageTest, RejectsBrokenReferencesAndUnknownUsers) {
-    Record product = newRecord("trade_product");
-    product.set("title", std::string("Болт"));
-    EXPECT_THROW(save(product, Uuid{}), StorageError);
-    EXPECT_THROW(save(product, Uuid::generateV7()), StorageError);
-
-    product.set("unit", Uuid::generateV7());
-    EXPECT_THROW(save(product), StorageError);
-    EXPECT_FALSE(load("trade_product", product.id()));
-}
-
 TEST_F(RecordStorageTest, CommitSavesAllOrNothing) {
-    Record unit = newRecord("trade_unit");
-    unit.set("title", std::string("шт"));
-    Record product = newRecord("trade_product");
-    product.set("title", std::string("Болт"));
-    product.set("unit", unit.id());
-    const Commit commit{Uuid::generateV7(), {unit.collectChanges(), product.collectChanges()}};
-    const std::vector<Record> saved = save(commit);
-    ASSERT_EQ(saved.size(), 2U);
-    EXPECT_EQ(saved[1].id(), product.id());
-    EXPECT_EQ(saved[0].audit()->updatedAt, saved[1].audit()->updatedAt);
-    EXPECT_EQ(history("trade_unit", unit.id()).at(0).commit, commit.id);
-    EXPECT_EQ(history("trade_product", product.id()).at(0).commit, commit.id);
+    {
+        SCOPED_TRACE("пакет");
+        Record unit = newRecord("trade_unit");
+        unit.set("title", std::string("шт"));
+        Record product = newRecord("trade_product");
+        product.set("title", std::string("Болт"));
+        product.set("unit", unit.id());
+        const Commit commit{Uuid::generateV7(), {unit.collectChanges(), product.collectChanges()}};
+        const std::vector<Record> saved = save(commit);
+        ASSERT_EQ(saved.size(), 2U);
+        EXPECT_EQ(saved[1].id(), product.id());
+        EXPECT_EQ(saved[0].audit()->updatedAt, saved[1].audit()->updatedAt);
+        EXPECT_EQ(history("trade_unit", unit.id()).at(0).commit, commit.id);
+        EXPECT_EQ(history("trade_product", product.id()).at(0).commit, commit.id);
 
-    // Товар сохраняется раньше поступления, но поступление не заполнено: не сохраняется ничего.
-    Record changed = saved[1];
-    changed.set("title", std::string("Болт М6"));
-    EXPECT_THROW(
-        save(Commit{Uuid::generateV7(),
-                    {newRecord("trade_receipt").collectChanges(), changed.collectChanges()}}),
-        ValidationFailed);
-    EXPECT_EQ(load("trade_product", product.id())->get("title"), Value(std::string("Болт")));
+        // Товар сохраняется раньше поступления, но поступление не заполнено: не сохраняется ничего.
+        Record changed = saved[1];
+        changed.set("title", std::string("Болт М6"));
+        EXPECT_THROW(
+            save(Commit{Uuid::generateV7(),
+                        {newRecord("trade_receipt").collectChanges(), changed.collectChanges()}}),
+            ValidationFailed);
+        EXPECT_EQ(load("trade_product", product.id())->get("title"), Value(std::string("Болт")));
 
-    EXPECT_THROW(
-        save(Commit{Uuid::generateV7(), {changed.collectChanges(), changed.collectChanges()}}),
-        StorageError);
-}
+        EXPECT_THROW(
+            save(Commit{Uuid::generateV7(), {changed.collectChanges(), changed.collectChanges()}}),
+            StorageError);
+    }
+    {
+        SCOPED_TRACE("неизвестный автор и ссылка в никуда");
+        Record product = newRecord("trade_product");
+        product.set("title", std::string("Болт"));
+        EXPECT_THROW(save(product, Uuid{}), StorageError);
+        EXPECT_THROW(save(product, Uuid::generateV7()), StorageError);
 
-TEST_F(RecordStorageTest, HistoryKeepsEveryChange) {
-    Record product = savedProduct("Болт");
-    product.set("title", std::string("Болт М6"));
-    product.set("price", Decimal(1250, 2));
-    product = save(product, kAdministratorUserId);
-    product.setDeleted(true);
-    save(product);
-
-    const std::vector<RecordChange> changes = history("trade_product", product.id());
-    ASSERT_EQ(changes.size(), 3U);
-    // Значения новой записи лежат в ней самой.
-    EXPECT_EQ(changes[0].version, 1);
-    EXPECT_TRUE(changes[0].values.empty());
-    EXPECT_EQ(changes[1].user, kAdministratorUserId);
-    EXPECT_EQ(changes[1].values,
-              (std::vector<ValueChange>{
-                  {"trade_product", std::nullopt, "price", std::nullopt, "12.50"},
-                  {"trade_product", std::nullopt, "title", "Болт", "Болт М6"},
-              }));
-    EXPECT_EQ(changes[2].values, (std::vector<ValueChange>{
-                                     {"trade_product", std::nullopt, "deleted", "false", "true"},
-                                 }));
+        product.set("unit", Uuid::generateV7());
+        EXPECT_THROW(save(product), StorageError);
+        EXPECT_FALSE(load("trade_product", product.id()));
+    }
 }
 
 TEST_F(RecordStorageTest, LoadsAndRevertsOldVersion) {

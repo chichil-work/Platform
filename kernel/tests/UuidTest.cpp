@@ -22,28 +22,31 @@ std::int64_t millisecondsOf(const Uuid& uuid) {
 
 } // namespace
 
-TEST(Uuid, DefaultIsNil) {
-    const Uuid uuid;
-    EXPECT_TRUE(uuid.isNil());
-    EXPECT_EQ(uuid.toString(), "00000000-0000-0000-0000-000000000000");
-}
-
 TEST(Uuid, ParsesItsOwnText) {
-    const std::string text = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
-    const auto uuid = Uuid::parse(text);
-    ASSERT_TRUE(uuid.has_value());
-    EXPECT_FALSE(uuid->isNil());
-    EXPECT_EQ(uuid->toString(), text);
+    {
+        SCOPED_TRACE("свой текст");
+        const std::string text = "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b";
+        const auto uuid = Uuid::parse(text);
+        ASSERT_TRUE(uuid.has_value());
+        EXPECT_FALSE(uuid->isNil());
+        EXPECT_EQ(uuid->toString(), text);
 
-    const Uuid generated = Uuid::generateV7();
-    EXPECT_EQ(Uuid::parse(generated.toString()), generated);
-}
-
-TEST(Uuid, ParsesUpperCase) {
-    const auto lower = Uuid::parse("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b");
-    const auto upper = Uuid::parse("0190A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B");
-    ASSERT_TRUE(upper.has_value());
-    EXPECT_EQ(upper, lower);
+        const Uuid generated = Uuid::generateV7();
+        EXPECT_EQ(Uuid::parse(generated.toString()), generated);
+    }
+    {
+        SCOPED_TRACE("нулевой");
+        const Uuid uuid;
+        EXPECT_TRUE(uuid.isNil());
+        EXPECT_EQ(uuid.toString(), "00000000-0000-0000-0000-000000000000");
+    }
+    {
+        SCOPED_TRACE("заглавные буквы");
+        const auto lower = Uuid::parse("0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b");
+        const auto upper = Uuid::parse("0190A1B2-C3D4-7E5F-8A9B-0C1D2E3F4A5B");
+        ASSERT_TRUE(upper.has_value());
+        EXPECT_EQ(upper, lower);
+    }
 }
 
 TEST(Uuid, RejectsInvalidText) {
@@ -62,23 +65,26 @@ TEST(Uuid, RejectsInvalidText) {
     }
 }
 
-TEST(Uuid, GeneratedHasVersionVariantAndCurrentTime) {
-    const Uuid uuid = Uuid::generateV7();
-    EXPECT_EQ(uuid.bytes()[6] >> 4, 7);
-    EXPECT_EQ(uuid.bytes()[8] >> 6, 2);
+TEST(Uuid, GeneratesIncreasingVersion7) {
+    {
+        SCOPED_TRACE("версия, вариант и время");
+        const Uuid uuid = Uuid::generateV7();
+        EXPECT_EQ(uuid.bytes()[6] >> 4, 7);
+        EXPECT_EQ(uuid.bytes()[8] >> 6, 2);
 
-    const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
-                                 std::chrono::system_clock::now().time_since_epoch())
-                                 .count();
-    EXPECT_NEAR(static_cast<double>(millisecondsOf(uuid)), static_cast<double>(now), 1000.0);
-}
-
-TEST(Uuid, GeneratedValuesStrictlyIncrease) {
-    Uuid previous = Uuid::generateV7();
-    for (int i = 0; i < 100'000; ++i) {
-        const Uuid next = Uuid::generateV7();
-        ASSERT_LT(previous, next);
-        previous = next;
+        const std::int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count();
+        EXPECT_NEAR(static_cast<double>(millisecondsOf(uuid)), static_cast<double>(now), 1000.0);
+    }
+    {
+        SCOPED_TRACE("каждый следующий больше");
+        Uuid previous = Uuid::generateV7();
+        for (int i = 0; i < 100'000; ++i) {
+            const Uuid next = Uuid::generateV7();
+            ASSERT_LT(previous, next);
+            previous = next;
+        }
     }
 }
 

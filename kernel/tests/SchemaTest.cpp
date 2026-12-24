@@ -66,72 +66,92 @@ void expectError(Action action, const std::string& module, const std::string& na
 } // namespace
 
 TEST(Schema, BuildsBaseModuleAlone) {
-    const Schema schema = tradeOnly().build();
-    ASSERT_EQ(schema.modules().size(), 1U);
-    EXPECT_EQ(schema.modules()[0].name, "trade");
-    EXPECT_EQ(schema.records().size(), 3U);
+    {
+        SCOPED_TRACE("состав схемы");
+        const Schema schema = tradeOnly().build();
+        ASSERT_EQ(schema.modules().size(), 1U);
+        EXPECT_EQ(schema.modules()[0].name, "trade");
+        EXPECT_EQ(schema.records().size(), 3U);
 
-    const auto product = schema.get("trade_product");
-    EXPECT_EQ(product->module, "trade");
-    EXPECT_EQ(fieldNames(product->fields), (std::vector<std::string>{"title", "price", "unit"}));
-    for (const auto& field : product->fields.all()) {
-        EXPECT_EQ(field.module, "trade") << field.name;
+        const auto product = schema.get("trade_product");
+        EXPECT_EQ(product->module, "trade");
+        EXPECT_EQ(fieldNames(product->fields),
+                  (std::vector<std::string>{"title", "price", "unit"}));
+        for (const auto& field : product->fields.all()) {
+            EXPECT_EQ(field.module, "trade") << field.name;
+        }
+
+        const auto receipt = schema.get("trade_receipt");
+        const auto* lines = receipt->findTablePart("lines");
+        ASSERT_NE(lines, nullptr);
+        EXPECT_EQ(lines->module, "trade");
+        EXPECT_EQ(fieldNames(lines->fields), (std::vector<std::string>{"product", "quantity"}));
+        EXPECT_EQ(receipt->findTablePart("services"), nullptr);
     }
-
-    const auto receipt = schema.get("trade_receipt");
-    const auto* lines = receipt->findTablePart("lines");
-    ASSERT_NE(lines, nullptr);
-    EXPECT_EQ(lines->module, "trade");
-    EXPECT_EQ(fieldNames(lines->fields), (std::vector<std::string>{"product", "quantity"}));
+    {
+        SCOPED_TRACE("поиск Record");
+        const Schema schema = tradeOnly().build();
+        EXPECT_NE(schema.find("trade_unit"), nullptr);
+        EXPECT_EQ(schema.find("trade_order"), nullptr);
+        EXPECT_THROW(static_cast<void>(schema.get("trade_order")), KernelError);
+    }
+    {
+        SCOPED_TRACE("описание живёт дольше схемы");
+        std::shared_ptr<const RecordDescriptor> unit;
+        {
+            const Schema schema = tradeOnly().build();
+            unit = schema.get("trade_unit");
+        }
+        EXPECT_EQ(unit->name, "trade_unit");
+        EXPECT_EQ(unit->fields.size(), 1U);
+    }
 }
 
 TEST(Schema, CustomerModuleExtendsBase) {
-    SchemaBuilder builder = tradeAndAcme();
-    builder.extendRecord("acme", "trade_product", {{"acme_discount", FieldType::decimal(5, 2)}});
-    builder.addRecord(
-        "acme", {"acme_loyalty", FieldSet({{"product", FieldType::reference("trade_product")}})});
-    builder.extendTablePart("acme", "trade_receipt", "lines",
-                            {{"acme_batch", FieldType::string(30)}});
-    builder.addTablePart("acme", "trade_receipt",
-                         {"acme_bonuses", FieldSet({{"points", FieldType::integer(), true}})});
-    const Schema schema = std::move(builder).build();
-
-    const auto product = schema.get("trade_product");
-    EXPECT_EQ(product->module, "trade");
-    EXPECT_EQ(fieldNames(product->fields),
-              (std::vector<std::string>{"title", "price", "unit", "acme_discount"}));
-    EXPECT_EQ(product->fields.find("acme_discount")->module, "acme");
-    EXPECT_EQ(schema.get("acme_loyalty")->module, "acme");
-
-    const auto receipt = schema.get("trade_receipt");
-    const auto* lines = receipt->findTablePart("lines");
-    ASSERT_NE(lines, nullptr);
-    EXPECT_EQ(lines->module, "trade");
-    EXPECT_EQ(fieldNames(lines->fields),
-              (std::vector<std::string>{"product", "quantity", "acme_batch"}));
-    EXPECT_EQ(lines->fields.find("acme_batch")->module, "acme");
-
-    const auto* bonuses = receipt->findTablePart("acme_bonuses");
-    ASSERT_NE(bonuses, nullptr);
-    EXPECT_EQ(bonuses->module, "acme");
-    EXPECT_EQ(bonuses->fields.find("points")->module, "acme");
-}
-
-TEST(Schema, FindsRecordsByName) {
-    const Schema schema = tradeOnly().build();
-    EXPECT_NE(schema.find("trade_unit"), nullptr);
-    EXPECT_EQ(schema.find("trade_order"), nullptr);
-    EXPECT_THROW(static_cast<void>(schema.get("trade_order")), KernelError);
-}
-
-TEST(Schema, DescriptorOutlivesSchema) {
-    std::shared_ptr<const RecordDescriptor> unit;
     {
-        const Schema schema = tradeOnly().build();
-        unit = schema.get("trade_unit");
+        SCOPED_TRACE("прямая зависимость");
+        SchemaBuilder builder = tradeAndAcme();
+        builder.extendRecord("acme", "trade_product",
+                             {{"acme_discount", FieldType::decimal(5, 2)}});
+        builder.addRecord("acme", {"acme_loyalty",
+                                   FieldSet({{"product", FieldType::reference("trade_product")}})});
+        builder.extendTablePart("acme", "trade_receipt", "lines",
+                                {{"acme_batch", FieldType::string(30)}});
+        builder.addTablePart("acme", "trade_receipt",
+                             {"acme_bonuses", FieldSet({{"points", FieldType::integer(), true}})});
+        const Schema schema = std::move(builder).build();
+
+        const auto product = schema.get("trade_product");
+        EXPECT_EQ(product->module, "trade");
+        EXPECT_EQ(fieldNames(product->fields),
+                  (std::vector<std::string>{"title", "price", "unit", "acme_discount"}));
+        EXPECT_EQ(product->fields.find("acme_discount")->module, "acme");
+        EXPECT_EQ(schema.get("acme_loyalty")->module, "acme");
+
+        const auto receipt = schema.get("trade_receipt");
+        const auto* lines = receipt->findTablePart("lines");
+        ASSERT_NE(lines, nullptr);
+        EXPECT_EQ(lines->module, "trade");
+        EXPECT_EQ(fieldNames(lines->fields),
+                  (std::vector<std::string>{"product", "quantity", "acme_batch"}));
+        EXPECT_EQ(lines->fields.find("acme_batch")->module, "acme");
+
+        const auto* bonuses = receipt->findTablePart("acme_bonuses");
+        ASSERT_NE(bonuses, nullptr);
+        EXPECT_EQ(bonuses->module, "acme");
+        EXPECT_EQ(bonuses->fields.find("points")->module, "acme");
     }
-    EXPECT_EQ(unit->name, "trade_unit");
-    EXPECT_EQ(unit->fields.size(), 1U);
+    {
+        SCOPED_TRACE("зависимость через другой модуль");
+        SchemaBuilder builder = tradeOnly();
+        builder.addModule({"retail", {"trade"}});
+        builder.addModule({"acme", {"retail"}});
+        builder.extendRecord("acme", "trade_product",
+                             {{"acme_unit", FieldType::reference("trade_unit")}});
+        const Schema schema = std::move(builder).build();
+        const auto product = schema.get("trade_product");
+        EXPECT_NE(product->fields.find("acme_unit"), nullptr);
+    }
 }
 
 TEST(SchemaBuilder, ChecksModules) {
@@ -146,16 +166,40 @@ TEST(SchemaBuilder, ChecksModules) {
     EXPECT_NO_THROW(builder.addModule({std::string(16, 'a'), {}}));
 }
 
-TEST(SchemaBuilder, RejectsUnknownModule) {
-    SchemaBuilder builder = tradeOnly();
-    const std::vector<platform::kernel::FieldDescriptor> fields = {
-        {"acme_note", FieldType::text()}};
-    expectError([&] { builder.addRecord("acme", {"acme_loyalty", FieldSet()}); }, "acme", "acme");
-    expectError([&] { builder.extendRecord("acme", "trade_unit", fields); }, "acme", "acme");
-    expectError([&] { builder.addTablePart("acme", "trade_unit", {"acme_list", FieldSet()}); },
-                "acme", "acme");
-    expectError([&] { builder.extendTablePart("acme", "trade_receipt", "lines", fields); }, "acme",
-                "acme");
+TEST(SchemaBuilder, RejectsUnknownTargetsAndDuplicates) {
+    {
+        SCOPED_TRACE("неизвестный Record или часть, повтор");
+        SchemaBuilder builder = tradeAndAcme();
+        expectError(
+            [&] {
+                builder.extendRecord("acme", "trade_order", {{"acme_note", FieldType::text()}});
+            },
+            "acme", "trade_order");
+        expectError(
+            [&] {
+                builder.extendTablePart("acme", "trade_receipt", "services",
+                                        {{"acme_note", FieldType::text()}});
+            },
+            "acme", "services");
+        expectError([&] { builder.addTablePart("trade", "trade_receipt", {"lines", FieldSet()}); },
+                    "trade", "lines");
+        expectError(
+            [&] { builder.extendRecord("trade", "trade_unit", {{"title", FieldType::text()}}); },
+            "trade", "title");
+    }
+    {
+        SCOPED_TRACE("неизвестный модуль");
+        SchemaBuilder builder = tradeOnly();
+        const std::vector<platform::kernel::FieldDescriptor> fields = {
+            {"acme_note", FieldType::text()}};
+        expectError([&] { builder.addRecord("acme", {"acme_loyalty", FieldSet()}); }, "acme",
+                    "acme");
+        expectError([&] { builder.extendRecord("acme", "trade_unit", fields); }, "acme", "acme");
+        expectError([&] { builder.addTablePart("acme", "trade_unit", {"acme_list", FieldSet()}); },
+                    "acme", "acme");
+        expectError([&] { builder.extendTablePart("acme", "trade_receipt", "lines", fields); },
+                    "acme", "acme");
+    }
 }
 
 TEST(SchemaBuilder, ChecksRecordName) {
@@ -179,77 +223,62 @@ TEST(SchemaBuilder, OwnRecordAllowsFreeNamesAndRequiredFields) {
     EXPECT_NE(schema.get("trade_unit")->fields.find("code"), nullptr);
 }
 
-TEST(SchemaBuilder, ForeignRecordRequiresPrefix) {
-    SchemaBuilder builder = tradeAndAcme();
-    expectError(
-        [&] {
-            builder.extendRecord("acme", "trade_product", {{"discount", FieldType::integer()}});
-        },
-        "acme", "discount");
-    expectError([&] { builder.addTablePart("acme", "trade_product", {"bonuses", FieldSet()}); },
-                "acme", "bonuses");
-    expectError(
-        [&] {
-            builder.extendTablePart("acme", "trade_receipt", "lines",
-                                    {{"batch", FieldType::integer()}});
-        },
-        "acme", "batch");
-}
-
-TEST(SchemaBuilder, ForeignRecordRequiresDependency) {
-    SchemaBuilder builder = tradeOnly();
-    builder.addModule({"acme", {}});
-    expectError(
-        [&] { builder.extendRecord("acme", "trade_unit", {{"acme_note", FieldType::text()}}); },
-        "acme", "trade_unit");
-    expectError([&] { builder.addTablePart("acme", "trade_unit", {"acme_list", FieldSet()}); },
-                "acme", "trade_unit");
-}
-
-TEST(SchemaBuilder, ForeignTablePartRequiresDependencyOnItsOwner) {
-    SchemaBuilder builder = tradeAndAcme();
-    builder.addTablePart("acme", "trade_receipt", {"acme_bonuses", FieldSet()});
-    builder.addModule({"retail", {"trade"}});
-    expectError(
-        [&] {
-            builder.extendTablePart("retail", "trade_receipt", "acme_bonuses",
-                                    {{"retail_note", FieldType::text()}});
-        },
-        "retail", "acme_bonuses");
-}
-
-TEST(SchemaBuilder, ForeignFieldsCannotBeRequired) {
-    SchemaBuilder builder = tradeAndAcme();
-    expectError(
-        [&] {
-            builder.extendRecord("acme", "trade_product",
-                                 {{"acme_discount", FieldType::integer(), true}});
-        },
-        "acme", "acme_discount");
-    expectError(
-        [&] {
-            builder.extendTablePart("acme", "trade_receipt", "lines",
-                                    {{"acme_batch", FieldType::integer(), true}});
-        },
-        "acme", "acme_batch");
-}
-
-TEST(SchemaBuilder, RejectsUnknownTargetsAndDuplicates) {
-    SchemaBuilder builder = tradeAndAcme();
-    expectError(
-        [&] { builder.extendRecord("acme", "trade_order", {{"acme_note", FieldType::text()}}); },
-        "acme", "trade_order");
-    expectError(
-        [&] {
-            builder.extendTablePart("acme", "trade_receipt", "services",
-                                    {{"acme_note", FieldType::text()}});
-        },
-        "acme", "services");
-    expectError([&] { builder.addTablePart("trade", "trade_receipt", {"lines", FieldSet()}); },
-                "trade", "lines");
-    expectError(
-        [&] { builder.extendRecord("trade", "trade_unit", {{"title", FieldType::text()}}); },
-        "trade", "title");
+TEST(SchemaBuilder, LimitsForeignRecords) {
+    {
+        SCOPED_TRACE("нужен префикс");
+        SchemaBuilder builder = tradeAndAcme();
+        expectError(
+            [&] {
+                builder.extendRecord("acme", "trade_product", {{"discount", FieldType::integer()}});
+            },
+            "acme", "discount");
+        expectError([&] { builder.addTablePart("acme", "trade_product", {"bonuses", FieldSet()}); },
+                    "acme", "bonuses");
+        expectError(
+            [&] {
+                builder.extendTablePart("acme", "trade_receipt", "lines",
+                                        {{"batch", FieldType::integer()}});
+            },
+            "acme", "batch");
+    }
+    {
+        SCOPED_TRACE("нужна зависимость от владельца Record");
+        SchemaBuilder builder = tradeOnly();
+        builder.addModule({"acme", {}});
+        expectError(
+            [&] { builder.extendRecord("acme", "trade_unit", {{"acme_note", FieldType::text()}}); },
+            "acme", "trade_unit");
+        expectError([&] { builder.addTablePart("acme", "trade_unit", {"acme_list", FieldSet()}); },
+                    "acme", "trade_unit");
+    }
+    {
+        SCOPED_TRACE("нужна зависимость от владельца табличной части");
+        SchemaBuilder builder = tradeAndAcme();
+        builder.addTablePart("acme", "trade_receipt", {"acme_bonuses", FieldSet()});
+        builder.addModule({"retail", {"trade"}});
+        expectError(
+            [&] {
+                builder.extendTablePart("retail", "trade_receipt", "acme_bonuses",
+                                        {{"retail_note", FieldType::text()}});
+            },
+            "retail", "acme_bonuses");
+    }
+    {
+        SCOPED_TRACE("обязательных полей нет");
+        SchemaBuilder builder = tradeAndAcme();
+        expectError(
+            [&] {
+                builder.extendRecord("acme", "trade_product",
+                                     {{"acme_discount", FieldType::integer(), true}});
+            },
+            "acme", "acme_discount");
+        expectError(
+            [&] {
+                builder.extendTablePart("acme", "trade_receipt", "lines",
+                                        {{"acme_batch", FieldType::integer(), true}});
+            },
+            "acme", "acme_batch");
+    }
 }
 
 TEST(SchemaBuilder, ChecksReferences) {
@@ -269,17 +298,6 @@ TEST(SchemaBuilder, ChecksReferences) {
         expectError([&] { static_cast<void>(std::move(builder).build()); }, "trade",
                     "acme_loyalty");
     }
-}
-
-TEST(SchemaBuilder, ExtendsThroughIntermediateDependency) {
-    SchemaBuilder builder = tradeOnly();
-    builder.addModule({"retail", {"trade"}});
-    builder.addModule({"acme", {"retail"}});
-    builder.extendRecord("acme", "trade_product",
-                         {{"acme_unit", FieldType::reference("trade_unit")}});
-    const Schema schema = std::move(builder).build();
-    const auto product = schema.get("trade_product");
-    EXPECT_NE(product->fields.find("acme_unit"), nullptr);
 }
 
 TEST(SchemaBuilder, FailedCallChangesNothing) {

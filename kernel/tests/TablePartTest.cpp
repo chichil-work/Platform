@@ -78,60 +78,66 @@ TEST(TablePart, RejectsInvalidOperations) {
     EXPECT_FALSE(receipt.isModified());
 }
 
-TEST(TablePart, MovesRows) {
-    Record receipt = loadedReceipt();
-    TablePart& lines = receipt.tablePart("lines");
-    const Uuid first = lines.rows()[0].id();
+TEST(TablePart, MovesAndRemovesRows) {
+    {
+        SCOPED_TRACE("перестановка");
+        Record receipt = loadedReceipt();
+        TablePart& lines = receipt.tablePart("lines");
+        const Uuid first = lines.rows()[0].id();
 
-    lines.moveRow(first, 2);
-    EXPECT_EQ(quantities(lines), (Texts{"2", "3", "1"}));
-    EXPECT_TRUE(receipt.isModified());
-    lines.moveRow(first, 1);
-    EXPECT_EQ(quantities(lines), (Texts{"2", "1", "3"}));
-    lines.moveRow(first, 1);
-    EXPECT_EQ(quantities(lines), (Texts{"2", "1", "3"}));
-    lines.moveRow(first, 0);
-    EXPECT_EQ(quantities(lines), (Texts{"1", "2", "3"}));
-    EXPECT_FALSE(receipt.isModified());
+        lines.moveRow(first, 2);
+        EXPECT_EQ(quantities(lines), (Texts{"2", "3", "1"}));
+        EXPECT_TRUE(receipt.isModified());
+        lines.moveRow(first, 1);
+        EXPECT_EQ(quantities(lines), (Texts{"2", "1", "3"}));
+        lines.moveRow(first, 1);
+        EXPECT_EQ(quantities(lines), (Texts{"2", "1", "3"}));
+        lines.moveRow(first, 0);
+        EXPECT_EQ(quantities(lines), (Texts{"1", "2", "3"}));
+        EXPECT_FALSE(receipt.isModified());
+    }
+    {
+        SCOPED_TRACE("удаление");
+        Record receipt = loadedReceipt();
+        TablePart& lines = receipt.tablePart("lines");
+        // id лежит внутри удаляемой строки: ссылка не должна мешать удалению.
+        lines.removeRow(lines.rows()[1].id());
+        EXPECT_EQ(quantities(lines), (Texts{"1", "3"}));
+        EXPECT_TRUE(receipt.isModified());
+    }
 }
 
-TEST(TablePart, RemovesRows) {
-    Record receipt = loadedReceipt();
-    TablePart& lines = receipt.tablePart("lines");
-    // id лежит внутри удаляемой строки: ссылка не должна мешать удалению.
-    lines.removeRow(lines.rows()[1].id());
-    EXPECT_EQ(quantities(lines), (Texts{"1", "3"}));
-    EXPECT_TRUE(receipt.isModified());
-}
+TEST(TablePart, RevertedRowChangesAreNotAModification) {
+    {
+        SCOPED_TRACE("строка добавлена и удалена");
+        Record receipt = loadedReceipt();
+        TablePart& lines = receipt.tablePart("lines");
+        const Uuid added = lines.addRow().id();
+        EXPECT_TRUE(receipt.isModified());
+        lines.removeRow(added);
+        EXPECT_FALSE(receipt.isModified());
+    }
+    {
+        SCOPED_TRACE("строка удалена и возвращена");
+        Record receipt = loadedReceipt();
+        TablePart& lines = receipt.tablePart("lines");
+        const Uuid last = lines.rows()[2].id();
+        lines.removeRow(last);
 
-TEST(TablePart, AddedAndRemovedRowIsNotAModification) {
-    Record receipt = loadedReceipt();
-    TablePart& lines = receipt.tablePart("lines");
-    const Uuid added = lines.addRow().id();
-    EXPECT_TRUE(receipt.isModified());
-    lines.removeRow(added);
-    EXPECT_FALSE(receipt.isModified());
-}
-
-TEST(TablePart, RowReturnedWithSameIdKeepsOriginalValues) {
-    Record receipt = loadedReceipt();
-    TablePart& lines = receipt.tablePart("lines");
-    const Uuid last = lines.rows()[2].id();
-    lines.removeRow(last);
-
-    Row& returned = lines.addRow(last);
-    EXPECT_TRUE(isNull(returned.get("quantity")));
-    EXPECT_TRUE(receipt.isModified());
-    returned.set(Receipt::Line::kQuantity, Decimal(3));
-    EXPECT_FALSE(receipt.isModified());
-}
-
-TEST(TablePart, RowFieldChangeModifiesRecord) {
-    Record receipt = loadedReceipt();
-    Row* row = receipt.tablePart("lines").findRow(receipt.tablePart("lines").rows()[1].id());
-    ASSERT_NE(row, nullptr);
-    row->set(Receipt::Line::kQuantity, Decimal(20));
-    EXPECT_TRUE(receipt.isModified());
-    row->set(Receipt::Line::kQuantity, Decimal(2));
-    EXPECT_FALSE(receipt.isModified());
+        Row& returned = lines.addRow(last);
+        EXPECT_TRUE(isNull(returned.get("quantity")));
+        EXPECT_TRUE(receipt.isModified());
+        returned.set(Receipt::Line::kQuantity, Decimal(3));
+        EXPECT_FALSE(receipt.isModified());
+    }
+    {
+        SCOPED_TRACE("поле строки");
+        Record receipt = loadedReceipt();
+        Row* row = receipt.tablePart("lines").findRow(receipt.tablePart("lines").rows()[1].id());
+        ASSERT_NE(row, nullptr);
+        row->set(Receipt::Line::kQuantity, Decimal(20));
+        EXPECT_TRUE(receipt.isModified());
+        row->set(Receipt::Line::kQuantity, Decimal(2));
+        EXPECT_FALSE(receipt.isModified());
+    }
 }

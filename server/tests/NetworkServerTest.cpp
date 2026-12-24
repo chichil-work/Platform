@@ -258,6 +258,7 @@ TEST_F(InfobaseTest, ClientCommits) {
 }
 
 // Права - объединение прав ролей пользователя, роли выдают обычным Commit (D-066, D-080).
+// Уведомления приходят только тем, кто вправе читать запись, и по правам на сейчас (D-085).
 TEST_F(InfobaseTest, ClientRespectsRights) {
     const Schema schema = firstVersion();
     InfobaseManager databases = manager(schema);
@@ -274,6 +275,7 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     };
     const auto admin = connect("admin", "секрет");
     const auto user = connect("user", "пароль");
+    user->subscribe({"trade_product"});
     const auto save = [](ServerConnection& connection, Record& record) {
         const std::vector<SavedRecord> saved =
             connection.commit({Uuid::generateV7(), {record.collectChanges()}});
@@ -292,6 +294,7 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     Record product = Record::create(schema.get("trade_product"));
     product.set("title", std::string("Болт"));
     save(*admin, product);
+    EXPECT_TRUE(user->waitForChanges(200ms).empty());
     const FetchItem item{"trade_product", product.id()};
     // Без ролей запись не отличить от той, которой нет.
     EXPECT_EQ(user->fetch({item}).at(0).status, FetchStatus::Missing);
@@ -306,12 +309,21 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     products.set(PlatformRole::kRead, true);
     save(*admin, role);
     Record regular = load(*admin, PlatformUser::kRecordName, kRegularUserId);
-    regular.tablePart(PlatformUser::kRoles).addRow().set(PlatformUser::kRole, role.id());
+    Row& grant = regular.tablePart(PlatformUser::kRoles).addRow();
+    const Uuid grantedRole = grant.id();
+    grant.set(PlatformUser::kRole, role.id());
     save(*admin, regular);
 
     // Только чтение.
     EXPECT_EQ(user->fetch({item}).at(0).status, FetchStatus::Changed);
     EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
+    Record heardProduct = Record::create(schema.get("trade_product"));
+    heardProduct.set("title", std::string("Шайба"));
+    save(*admin, heardProduct);
+    const std::vector<ChangedRecord> heard = user->waitForChanges(10s);
+    ASSERT_EQ(heard.size(), 1U);
+    EXPECT_EQ(heard[0].id, heardProduct.id());
+    EXPECT_EQ(heard[0].version, 1);
 
     // Изменение товаров, а роли - только у администратора, даже с правом в роли.
     role.tablePart(PlatformRole::kRights).findRow(productRights)->set(PlatformRole::kChange, true);
@@ -342,6 +354,13 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     Record administrators = load(*admin, PlatformRole::kRecordName, kInfobaseAdministratorRoleId);
     administrators.setDeleted(true);
     EXPECT_EQ(invalidPath(*admin, administrators), "deleted");
+
+    // Роль забрали - уведомлений больше нет.
+    regular.tablePart(PlatformUser::kRoles).removeRow(grantedRole);
+    save(*admin, regular);
+    heardProduct.set("title", std::string("Винт"));
+    save(*admin, heardProduct);
+    EXPECT_TRUE(user->waitForChanges(200ms).empty());
 }
 
 // Об изменении узнают другие подписанные соединения, а не автор (D-085).
@@ -395,63 +414,6 @@ TEST_F(InfobaseTest, ClientsHearAboutChanges) {
     ASSERT_TRUE(save());
     EXPECT_TRUE(listener.waitForChanges(200ms).empty());
     EXPECT_NO_THROW(listener.ping());
-}
-
-// Уведомления приходят только тем, кто вправе читать запись, и по правам на сейчас (D-085).
-TEST_F(InfobaseTest, NotifyRespectsRights) {
-    const Schema schema = firstVersion();
-    InfobaseManager databases = manager(schema);
-    databases.create(name_);
-    databases.setPassword(name_, "admin", "секрет");
-    databases.setPassword(name_, "user", "пароль");
-    OpenedInfobases opened = databases.openAll(1);
-    const RunningServer server(manager(schema), std::move(opened));
-
-    ServerConnection admin(server.address());
-    admin.openInfobase(name_, schema);
-    admin.login("admin", "секрет");
-    ServerConnection user(server.address());
-    user.openInfobase(name_, schema);
-    user.login("user", "пароль");
-    user.subscribe({"trade_product"});
-    const auto save = [&admin](Record& record) {
-        const std::vector<SavedRecord> saved =
-            admin.commit({Uuid::generateV7(), {record.collectChanges()}});
-        record.acceptChanges(saved.at(0).stamp.value());
-    };
-
-    Record product = Record::create(schema.get("trade_product"));
-    product.set("title", std::string("Болт"));
-    save(product);
-    EXPECT_TRUE(user.waitForChanges(200ms).empty());
-
-    Record role = Record::create(schema.get(PlatformRole::kRecordName));
-    role.set(PlatformRole::kName, std::string("Кладовщик"));
-    Row& rights = role.tablePart(PlatformRole::kRights).addRow();
-    rights.set(PlatformRole::kRecord, std::string("trade_product"));
-    rights.set(PlatformRole::kRead, true);
-    save(role);
-    const std::vector<FetchResult> fetched =
-        admin.fetch({{std::string(PlatformUser::kRecordName), kRegularUserId}});
-    Record regular =
-        Record::fromSnapshot(schema.get(PlatformUser::kRecordName), fetched.at(0).snapshot.value());
-    Row& grant = regular.tablePart(PlatformUser::kRoles).addRow();
-    const Uuid granted = grant.id();
-    grant.set(PlatformUser::kRole, role.id());
-    save(regular);
-
-    product.set("title", std::string("Гайка"));
-    save(product);
-    const std::vector<ChangedRecord> heard = user.waitForChanges(10s);
-    ASSERT_EQ(heard.size(), 1U);
-    EXPECT_EQ(heard[0].id, product.id());
-    EXPECT_EQ(heard[0].version, 2);
-
-    regular.tablePart(PlatformUser::kRoles).removeRow(granted);
-    save(regular);
-    product.set("title", std::string("Шайба"));
-    save(product);
-    EXPECT_TRUE(user.waitForChanges(200ms).empty());
 }
 
 // У каждой базы свои рабочие потоки: запросы, которые ждут одну, не задерживают другую (D-083).

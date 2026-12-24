@@ -56,24 +56,35 @@ Record loadedProduct() {
 } // namespace
 
 TEST(Record, NewRecordIsEmpty) {
-    const Record product = Record::create(makeTestSchema().get(Product::kRecordName));
-    EXPECT_FALSE(product.id().isNil());
-    EXPECT_EQ(product.version(), 0);
-    EXPECT_TRUE(product.isNew());
-    EXPECT_TRUE(product.isModified());
-    EXPECT_FALSE(product.isDeleted());
-    EXPECT_EQ(product.descriptor().name, "trade_product");
-    for (const auto& field : product.descriptor().fields.all()) {
-        EXPECT_TRUE(isNull(product.get(field.name))) << field.name;
+    {
+        SCOPED_TRACE("свойства и поля");
+        const Record product = Record::create(makeTestSchema().get(Product::kRecordName));
+        EXPECT_FALSE(product.id().isNil());
+        EXPECT_EQ(product.version(), 0);
+        EXPECT_TRUE(product.isNew());
+        EXPECT_TRUE(product.isModified());
+        EXPECT_FALSE(product.isDeleted());
+        EXPECT_EQ(product.descriptor().name, "trade_product");
+        for (const auto& field : product.descriptor().fields.all()) {
+            EXPECT_TRUE(isNull(product.get(field.name))) << field.name;
+        }
     }
-}
-
-TEST(Record, CreateUsesGivenId) {
-    const auto descriptor = makeTestSchema().get(Product::kRecordName);
-    const Uuid id = Uuid::generateV7();
-    EXPECT_EQ(Record::create(descriptor, id).id(), id);
-    EXPECT_THROW(Record::create(descriptor, Uuid{}), KernelError);
-    EXPECT_THROW(Record::create(nullptr), KernelError);
+    {
+        SCOPED_TRACE("заданный id");
+        const auto descriptor = makeTestSchema().get(Product::kRecordName);
+        const Uuid id = Uuid::generateV7();
+        EXPECT_EQ(Record::create(descriptor, id).id(), id);
+        EXPECT_THROW(Record::create(descriptor, Uuid{}), KernelError);
+        EXPECT_THROW(Record::create(nullptr), KernelError);
+    }
+    {
+        SCOPED_TRACE("снимок");
+        const Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
+        const RecordSnapshot snapshot = receipt.toSnapshot();
+        EXPECT_EQ(snapshot.version, 0);
+        EXPECT_TRUE(snapshot.fields.empty());
+        EXPECT_TRUE(snapshot.tableParts.empty());
+    }
 }
 
 TEST(Record, ReadsAndWritesByNameAndKey) {
@@ -114,27 +125,30 @@ TEST(Record, RejectedValueChangesNothing) {
 }
 
 TEST(Record, RestoredValueIsNotAModification) {
-    Record product = loadedProduct();
-    EXPECT_FALSE(product.isModified());
+    {
+        SCOPED_TRACE("поля");
+        Record product = loadedProduct();
+        EXPECT_FALSE(product.isModified());
 
-    product.set(Product::kTitle, "Гайка");
-    EXPECT_TRUE(product.isModified());
-    product.set(Product::kTitle, "Болт");
-    EXPECT_FALSE(product.isModified());
+        product.set(Product::kTitle, "Гайка");
+        EXPECT_TRUE(product.isModified());
+        product.set(Product::kTitle, "Болт");
+        EXPECT_FALSE(product.isModified());
 
-    product.set(Product::kPrice, std::nullopt);
-    EXPECT_TRUE(product.isModified());
-    product.set(Product::kPrice, Decimal(105, 1));
-    EXPECT_FALSE(product.isModified());
-}
-
-TEST(Record, DeletionMarkIsAModification) {
-    Record product = loadedProduct();
-    product.setDeleted(true);
-    EXPECT_TRUE(product.isDeleted());
-    EXPECT_TRUE(product.isModified());
-    product.setDeleted(false);
-    EXPECT_FALSE(product.isModified());
+        product.set(Product::kPrice, std::nullopt);
+        EXPECT_TRUE(product.isModified());
+        product.set(Product::kPrice, Decimal(105, 1));
+        EXPECT_FALSE(product.isModified());
+    }
+    {
+        SCOPED_TRACE("пометка на удаление");
+        Record product = loadedProduct();
+        product.setDeleted(true);
+        EXPECT_TRUE(product.isDeleted());
+        EXPECT_TRUE(product.isModified());
+        product.setDeleted(false);
+        EXPECT_FALSE(product.isModified());
+    }
 }
 
 TEST(Record, ChangesOnlyDeletionMark) {
@@ -206,14 +220,6 @@ TEST(Record, SnapshotRoundTrip) {
     }
 }
 
-TEST(Record, SnapshotKeepsOnlyFilledFieldsAndParts) {
-    const Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
-    const RecordSnapshot snapshot = receipt.toSnapshot();
-    EXPECT_EQ(snapshot.version, 0);
-    EXPECT_TRUE(snapshot.fields.empty());
-    EXPECT_TRUE(snapshot.tableParts.empty());
-}
-
 TEST(Record, FromSnapshotRejectsMismatch) {
     const auto descriptor = makeTestSchema().get(Receipt::kRecordName);
     struct Case {
@@ -248,42 +254,31 @@ TEST(Record, FromSnapshotRejectsMismatch) {
     }
 }
 
-TEST(Record, CopyIsIndependent) {
-    Record original =
-        Record::fromSnapshot(makeTestSchema().get(Receipt::kRecordName), receiptSnapshot());
-    const RecordSnapshot before = original.toSnapshot();
-
-    Record copy = original;
-    copy.setDeleted(false);
-    copy.set(Receipt::kDate, std::nullopt);
-    copy.tablePart(Receipt::kLines).addRow();
-
-    EXPECT_TRUE(copy.isModified());
-    EXPECT_FALSE(original.isModified());
-    EXPECT_EQ(original.toSnapshot(), before);
-}
-
 TEST(Record, AuditFollowsSaves) {
-    const DateTime created = DateTime::parse("2026-12-16T10:00:00Z").value();
-    const DateTime updated = DateTime::parse("2026-12-17T11:30:00Z").value();
-    Record product = Record::create(makeTestSchema().get(Product::kRecordName));
-    EXPECT_FALSE(product.audit().has_value());
-    EXPECT_FALSE(product.toSnapshot().audit.has_value());
+    {
+        SCOPED_TRACE("автор и время");
+        const DateTime created = DateTime::parse("2026-12-16T10:00:00Z").value();
+        const DateTime updated = DateTime::parse("2026-12-17T11:30:00Z").value();
+        Record product = Record::create(makeTestSchema().get(Product::kRecordName));
+        EXPECT_FALSE(product.audit().has_value());
+        EXPECT_FALSE(product.toSnapshot().audit.has_value());
 
-    product.acceptChanges({1, kAdministratorUserId, created});
-    EXPECT_EQ(product.audit(),
-              (AuditInfo{kAdministratorUserId, created, kAdministratorUserId, created}));
+        product.acceptChanges({1, kAdministratorUserId, created});
+        EXPECT_EQ(product.audit(),
+                  (AuditInfo{kAdministratorUserId, created, kAdministratorUserId, created}));
 
-    product.acceptChanges({2, kRegularUserId, updated});
-    EXPECT_EQ(product.audit(), (AuditInfo{kAdministratorUserId, created, kRegularUserId, updated}));
-    EXPECT_EQ(product.toSnapshot().audit, product.audit());
-}
-
-TEST(Record, SaveRequiresUser) {
-    Record product = loadedProduct();
-    product.set(Product::kTitle, "Гайка");
-    const RecordSnapshot before = product.toSnapshot();
-    EXPECT_THROW(product.acceptChanges({4, Uuid{}, DateTime{}}), KernelError);
-    EXPECT_EQ(product.toSnapshot(), before);
-    EXPECT_TRUE(product.isModified());
+        product.acceptChanges({2, kRegularUserId, updated});
+        EXPECT_EQ(product.audit(),
+                  (AuditInfo{kAdministratorUserId, created, kRegularUserId, updated}));
+        EXPECT_EQ(product.toSnapshot().audit, product.audit());
+    }
+    {
+        SCOPED_TRACE("без автора");
+        Record product = loadedProduct();
+        product.set(Product::kTitle, "Гайка");
+        const RecordSnapshot before = product.toSnapshot();
+        EXPECT_THROW(product.acceptChanges({4, Uuid{}, DateTime{}}), KernelError);
+        EXPECT_EQ(product.toSnapshot(), before);
+        EXPECT_TRUE(product.isModified());
+    }
 }

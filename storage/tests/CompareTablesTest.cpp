@@ -45,21 +45,24 @@ void removeColumn(Tables& tables, const std::string& table, const std::string& n
 } // namespace
 
 TEST(CompareTables, FindsNothingInSameTables) {
-    const auto schema = makeTestSchema();
-    Tables tables = describeTables(schema);
-    // Чужая таблица и служебные таблицы реорганизации не мешают.
-    tables.push_back({"audit_log"});
-    tables.push_back({"platform__module"});
-    tables.push_back({"platform__rename"});
-    EXPECT_TRUE(compareTables(schema, tables).empty());
-}
-
-TEST(CompareTables, IgnoresColumnOrder) {
-    const auto schema = makeTestSchema();
-    Tables tables = describeTables(schema);
-    auto& columns = tableNamed(tables, "trade_product").columns;
-    std::reverse(columns.begin(), columns.end());
-    EXPECT_TRUE(compareTables(schema, tables).empty());
+    {
+        SCOPED_TRACE("чужие и служебные таблицы");
+        const auto schema = makeTestSchema();
+        Tables tables = describeTables(schema);
+        // Чужая таблица и служебные таблицы реорганизации не мешают.
+        tables.push_back({"audit_log"});
+        tables.push_back({"platform__module"});
+        tables.push_back({"platform__rename"});
+        EXPECT_TRUE(compareTables(schema, tables).empty());
+    }
+    {
+        SCOPED_TRACE("порядок колонок");
+        const auto schema = makeTestSchema();
+        Tables tables = describeTables(schema);
+        auto& columns = tableNamed(tables, "trade_product").columns;
+        std::reverse(columns.begin(), columns.end());
+        EXPECT_TRUE(compareTables(schema, tables).empty());
+    }
 }
 
 TEST(CompareTables, DescribesDifferences) {

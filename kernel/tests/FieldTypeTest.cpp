@@ -44,32 +44,64 @@ std::vector<std::pair<FieldType, Value>> typesWithValues() {
 
 } // namespace
 
-TEST(Value, DefaultIsNull) {
-    EXPECT_TRUE(isNull(Value{}));
-    EXPECT_FALSE(isNull(Value{false}));
-    EXPECT_FALSE(isNull(Value{std::string{}}));
+TEST(FieldType, AcceptsOnlyItsOwnValueType) {
+    {
+        SCOPED_TRACE("свой и чужие типы");
+        const auto samples = typesWithValues();
+        for (const auto& [type, ownValue] : samples) {
+            for (const auto& [otherType, value] : samples) {
+                const bool sameAlternative = ownValue.index() == value.index();
+                EXPECT_EQ(accepts(type, value), sameAlternative)
+                    << "тип " << static_cast<int>(type.kind()) << ", значение типа "
+                    << static_cast<int>(otherType.kind());
+            }
+        }
+    }
+    {
+        SCOPED_TRACE("пустое значение");
+        EXPECT_TRUE(isNull(Value{}));
+        EXPECT_FALSE(isNull(Value{false}));
+        EXPECT_FALSE(isNull(Value{std::string{}}));
+    }
+    {
+        SCOPED_TRACE("пустое подходит любому типу");
+        for (const auto& [type, value] : typesWithValues()) {
+            EXPECT_FALSE(isNull(value));
+            EXPECT_TRUE(accepts(type, Value{}));
+        }
+    }
+    EXPECT_FALSE(accepts(FieldType::reference("trade_unit"), Uuid{}));
 }
 
 TEST(FieldType, FactoriesSetProperties) {
-    EXPECT_EQ(FieldType::boolean().kind(), FieldKind::Boolean);
-    EXPECT_EQ(FieldType::integer().kind(), FieldKind::Integer);
-    EXPECT_EQ(FieldType::text().kind(), FieldKind::Text);
-    EXPECT_EQ(FieldType::date().kind(), FieldKind::Date);
-    EXPECT_EQ(FieldType::dateTime().kind(), FieldKind::DateTime);
+    {
+        SCOPED_TRACE("свойства");
+        EXPECT_EQ(FieldType::boolean().kind(), FieldKind::Boolean);
+        EXPECT_EQ(FieldType::integer().kind(), FieldKind::Integer);
+        EXPECT_EQ(FieldType::text().kind(), FieldKind::Text);
+        EXPECT_EQ(FieldType::date().kind(), FieldKind::Date);
+        EXPECT_EQ(FieldType::dateTime().kind(), FieldKind::DateTime);
 
-    const FieldType number = FieldType::decimal(10, 2);
-    EXPECT_EQ(number.kind(), FieldKind::Decimal);
-    EXPECT_EQ(number.precision(), 10);
-    EXPECT_EQ(number.scale(), 2);
-    EXPECT_EQ(number.maxLength(), 0U);
+        const FieldType number = FieldType::decimal(10, 2);
+        EXPECT_EQ(number.kind(), FieldKind::Decimal);
+        EXPECT_EQ(number.precision(), 10);
+        EXPECT_EQ(number.scale(), 2);
+        EXPECT_EQ(number.maxLength(), 0U);
 
-    const FieldType string = FieldType::string(50);
-    EXPECT_EQ(string.kind(), FieldKind::String);
-    EXPECT_EQ(string.maxLength(), 50U);
+        const FieldType string = FieldType::string(50);
+        EXPECT_EQ(string.kind(), FieldKind::String);
+        EXPECT_EQ(string.maxLength(), 50U);
 
-    const FieldType reference = FieldType::reference("trade_unit");
-    EXPECT_EQ(reference.kind(), FieldKind::Reference);
-    EXPECT_EQ(reference.targetRecord(), "trade_unit");
+        const FieldType reference = FieldType::reference("trade_unit");
+        EXPECT_EQ(reference.kind(), FieldKind::Reference);
+        EXPECT_EQ(reference.targetRecord(), "trade_unit");
+    }
+    {
+        SCOPED_TRACE("сравнение с параметрами");
+        EXPECT_EQ(FieldType::string(50), FieldType::string(50));
+        EXPECT_NE(FieldType::string(50), FieldType::string(51));
+        EXPECT_NE(FieldType::date(), FieldType::dateTime());
+    }
 }
 
 TEST(FieldType, FactoriesRejectInvalidParameters) {
@@ -81,31 +113,6 @@ TEST(FieldType, FactoriesRejectInvalidParameters) {
     EXPECT_THROW(FieldType::string(10'001), KernelError);
     EXPECT_THROW(FieldType::reference(""), KernelError);
     EXPECT_THROW(FieldType::reference("Trade Unit"), KernelError);
-}
-
-TEST(FieldType, ComparesWithParameters) {
-    EXPECT_EQ(FieldType::string(50), FieldType::string(50));
-    EXPECT_NE(FieldType::string(50), FieldType::string(51));
-    EXPECT_NE(FieldType::date(), FieldType::dateTime());
-}
-
-TEST(FieldType, AcceptsOnlyItsOwnValueType) {
-    const auto samples = typesWithValues();
-    for (const auto& [type, ownValue] : samples) {
-        for (const auto& [otherType, value] : samples) {
-            const bool sameAlternative = ownValue.index() == value.index();
-            EXPECT_EQ(accepts(type, value), sameAlternative)
-                << "тип " << static_cast<int>(type.kind()) << ", значение типа "
-                << static_cast<int>(otherType.kind());
-        }
-    }
-}
-
-TEST(FieldType, NullFitsAnyType) {
-    for (const auto& [type, value] : typesWithValues()) {
-        EXPECT_FALSE(isNull(value));
-        EXPECT_TRUE(accepts(type, Value{}));
-    }
 }
 
 TEST(FieldType, ChecksDecimalPrecisionAndScale) {
@@ -122,35 +129,34 @@ TEST(FieldType, ChecksDecimalPrecisionAndScale) {
     EXPECT_FALSE(accepts(fractionOnly, decimal("1")));
 }
 
-TEST(FieldType, CountsStringLengthInCharacters) {
-    const FieldType type = FieldType::string(3);
-    EXPECT_TRUE(accepts(type, std::string{}));
-    EXPECT_TRUE(accepts(type, std::string("абв")));
-    EXPECT_FALSE(accepts(type, std::string("абвг")));
-    // Символ вне базовой плоскости: 4 байта, один символ.
-    EXPECT_TRUE(accepts(type, std::string("\xF0\x9F\x98\x80"
-                                          "ab")));
-    EXPECT_TRUE(accepts(FieldType::text(), std::string(20'000, 'a')));
-}
-
-TEST(FieldType, RejectsInvalidUtf8AndZeroByte) {
-    const std::vector<std::string> invalid = {
-        std::string("a\0b", 3),
-        "\x80",             // продолжение без начала
-        "\xD0",             // обрезанный символ
-        "\xD0\x41",         // неверное продолжение
-        "\xC0\xAF",         // слишком длинная запись
-        "\xE0\x80\xAF",     // слишком длинная запись
-        "\xED\xA0\x80",     // суррогат
-        "\xF4\x90\x80\x80", // больше U+10FFFF
-        "\xFF",
-    };
-    for (const std::string& text : invalid) {
-        EXPECT_FALSE(accepts(FieldType::string(50), text));
-        EXPECT_FALSE(accepts(FieldType::text(), text));
+TEST(FieldType, ChecksStrings) {
+    {
+        SCOPED_TRACE("длина в символах");
+        const FieldType type = FieldType::string(3);
+        EXPECT_TRUE(accepts(type, std::string{}));
+        EXPECT_TRUE(accepts(type, std::string("абв")));
+        EXPECT_FALSE(accepts(type, std::string("абвг")));
+        // Символ вне базовой плоскости: 4 байта, один символ.
+        EXPECT_TRUE(accepts(type, std::string("\xF0\x9F\x98\x80"
+                                              "ab")));
+        EXPECT_TRUE(accepts(FieldType::text(), std::string(20'000, 'a')));
     }
-}
-
-TEST(FieldType, RejectsNilReference) {
-    EXPECT_FALSE(accepts(FieldType::reference("trade_unit"), Uuid{}));
+    {
+        SCOPED_TRACE("неверный UTF-8 и нулевой байт");
+        const std::vector<std::string> invalid = {
+            std::string("a\0b", 3),
+            "\x80",             // продолжение без начала
+            "\xD0",             // обрезанный символ
+            "\xD0\x41",         // неверное продолжение
+            "\xC0\xAF",         // слишком длинная запись
+            "\xE0\x80\xAF",     // слишком длинная запись
+            "\xED\xA0\x80",     // суррогат
+            "\xF4\x90\x80\x80", // больше U+10FFFF
+            "\xFF",
+        };
+        for (const std::string& text : invalid) {
+            EXPECT_FALSE(accepts(FieldType::string(50), text));
+            EXPECT_FALSE(accepts(FieldType::text(), text));
+        }
+    }
 }

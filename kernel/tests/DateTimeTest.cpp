@@ -18,35 +18,36 @@ DateTime dateTime(const std::string& text) {
 
 } // namespace
 
-TEST(DateTime, DefaultIsUnixEpoch) {
-    EXPECT_EQ(DateTime{}.toString(), "1970-01-01T00:00:00.000000Z");
-}
-
 TEST(DateTime, ParsesItsOwnText) {
-    const std::vector<std::string> texts = {
-        "2026-12-16T10:20:30.123456Z", "2024-02-29T23:59:59.000001Z", "1969-12-31T23:59:59.500000Z",
-        "0001-01-01T00:00:00.000000Z", "9999-12-31T23:59:59.999999Z",
-    };
-    for (const std::string& text : texts) {
-        const auto value = DateTime::parse(text);
-        ASSERT_TRUE(value.has_value()) << text;
-        EXPECT_EQ(value->toString(), text);
+    {
+        SCOPED_TRACE("свой текст");
+        const std::vector<std::string> texts = {
+            "2026-12-16T10:20:30.123456Z", "2024-02-29T23:59:59.000001Z",
+            "1969-12-31T23:59:59.500000Z", "0001-01-01T00:00:00.000000Z",
+            "9999-12-31T23:59:59.999999Z",
+        };
+        for (const std::string& text : texts) {
+            const auto value = DateTime::parse(text);
+            ASSERT_TRUE(value.has_value()) << text;
+            EXPECT_EQ(value->toString(), text);
+        }
+
+        const DateTime now = DateTime::now();
+        EXPECT_EQ(DateTime::parse(now.toString()), now);
     }
-
-    const DateTime now = DateTime::now();
-    EXPECT_EQ(DateTime::parse(now.toString()), now);
-}
-
-TEST(DateTime, ParsesFractionOfAnyLength) {
-    EXPECT_EQ(dateTime("1970-01-01T00:00:00Z").timePoint().time_since_epoch().count(), 0);
-    EXPECT_EQ(dateTime("1970-01-01T00:00:00.5Z").timePoint().time_since_epoch().count(), 500'000);
-    EXPECT_EQ(dateTime("1970-01-01T00:00:00.05Z").timePoint().time_since_epoch().count(), 50'000);
-    EXPECT_EQ(dateTime("1970-01-01T00:00:00.123Z").timePoint().time_since_epoch().count(), 123'000);
-    EXPECT_EQ(dateTime("1970-01-01T00:00:01.000001Z").timePoint().time_since_epoch().count(),
-              1'000'001);
-}
-
-TEST(DateTime, TimeBeforeEpochIsNegative) {
+    EXPECT_EQ(DateTime{}.toString(), "1970-01-01T00:00:00.000000Z");
+    {
+        SCOPED_TRACE("доли секунды");
+        EXPECT_EQ(dateTime("1970-01-01T00:00:00Z").timePoint().time_since_epoch().count(), 0);
+        EXPECT_EQ(dateTime("1970-01-01T00:00:00.5Z").timePoint().time_since_epoch().count(),
+                  500'000);
+        EXPECT_EQ(dateTime("1970-01-01T00:00:00.05Z").timePoint().time_since_epoch().count(),
+                  50'000);
+        EXPECT_EQ(dateTime("1970-01-01T00:00:00.123Z").timePoint().time_since_epoch().count(),
+                  123'000);
+        EXPECT_EQ(dateTime("1970-01-01T00:00:01.000001Z").timePoint().time_since_epoch().count(),
+                  1'000'001);
+    }
     EXPECT_EQ(dateTime("1969-12-31T23:59:59.5Z").timePoint().time_since_epoch().count(), -500'000);
 }
 

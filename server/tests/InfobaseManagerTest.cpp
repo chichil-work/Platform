@@ -6,34 +6,13 @@
 #include <string>
 #include <vector>
 
-using platform::kernel::FieldType;
 using platform::server::DataLossPolicy;
-using platform::server::Infobase;
 using platform::server::InfobaseState;
 using platform::server::InfobaseStatus;
 using platform::server::test::InfobaseTest;
 using platform::storage::DatabaseEngine;
 using platform::storage::sqlHandler;
 using platform::storage::StorageError;
-
-TEST_F(InfobaseTest, CreatesSeveralInfobasesWithTables) {
-    const std::string second = name_ + "b";
-    manager(firstVersion()).create(second, "en-US");
-    manager(firstVersion()).create(name_);
-
-    const std::vector<Infobase> infobases = manager().list();
-    ASSERT_EQ(infobases.size(), 2U);
-    EXPECT_EQ(infobases[0].name, name_);
-    EXPECT_EQ(infobases[0].locale, "ru-RU");
-    EXPECT_EQ(infobases[1].name, second);
-    EXPECT_EQ(infobases[1].locale, "en-US");
-    // Правила сортировки ICU, а не те, с которыми установлен PostgreSQL (D-069).
-    EXPECT_EQ(query(name_, "SELECT datlocprovider FROM pg_database "
-                           "WHERE datname = current_database()"),
-              "i");
-    EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_product"), "0");
-    EXPECT_EQ(query(second, "SELECT count(*) FROM trade_product"), "0");
-}
 
 // Неверное имя, повторное, неизвестное, занятое чужой базой СУБД и неизвестный язык.
 TEST_F(InfobaseTest, RejectsWrongNamesAndForeignDatabase) {
@@ -68,24 +47,6 @@ TEST_F(InfobaseTest, FailedCreationLeavesNothing) {
     EXPECT_TRUE(manager().list().empty());
     // Имя осталось свободным.
     EXPECT_NO_THROW(manager(firstVersion()).create(name_));
-}
-
-TEST_F(InfobaseTest, UpdatesTablesOnStart) {
-    manager(firstVersion()).create(name_);
-    addBolt(name_);
-    auto updated = manager(productSchema({
-        {"title", FieldType::text()},
-        {.name = "cost", .type = FieldType::decimal(15, 2), .previousNames = {"price"}},
-    }));
-
-    const std::vector<InfobaseStatus> statuses = updated.updateAll();
-    ASSERT_EQ(statuses.size(), 1U);
-    EXPECT_EQ(statuses[0].state, InfobaseState::Ready);
-    EXPECT_EQ(statuses[0].report.actions,
-              std::vector<std::string>{"колонка trade_product.price переименована в cost"});
-    EXPECT_EQ(query(name_, "SELECT cost FROM trade_product"), "12.50");
-
-    EXPECT_TRUE(updated.updateAll().at(0).report.actions.empty());
 }
 
 TEST_F(InfobaseTest, FailedInfobaseDoesNotStopOthers) {

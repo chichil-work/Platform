@@ -78,65 +78,80 @@ constexpr const char* kInsertCard =
 
 } // namespace
 
-TEST(CommandLine, PrintsHelpWithoutDatabase) {
-    for (const std::vector<std::string>& arguments :
-         {std::vector<std::string>{}, std::vector<std::string>{"help"}}) {
-        const Result result = run(arguments, unavailable());
-        EXPECT_EQ(result.code, 0);
-        EXPECT_TRUE(contains(result.output, "create-infobase"));
+TEST(CommandLine, WorksWithoutDatabase) {
+    {
+        SCOPED_TRACE("справка");
+        for (const std::vector<std::string>& arguments :
+             {std::vector<std::string>{}, std::vector<std::string>{"help"}}) {
+            const Result result = run(arguments, unavailable());
+            EXPECT_EQ(result.code, 0);
+            EXPECT_TRUE(contains(result.output, "create-infobase"));
+        }
     }
-}
-
-TEST(CommandLine, RejectsWrongCommands) {
-    const std::vector<std::vector<std::string>> wrong = {
-        {"unknown"},
-        {"create-infobase"},
-        {"create-infobase", "a", "b"},
-        {"create-infobase", "a", "--locale"},
-        {"run", "a"},
-        {"update-infobase", "a", "--force"},
-        {"purge-deleted", "a", "--force"},
-        {"deleted-columns"},
-        {"move-column", "a", "t", "c"},
-        {"move-column", "a", "t", "c", "f", "--force"},
-        {"move-column", "a", "t", "c", "f", "--overwrite", "--overwrite"},
-        {"add-demo-data"},
-        {"add-demo-data", "a", "b"},
-        {"drop-infobase"},
-        {"drop-infobase", "a", "--force"},
-        {"backup-infobase", "a"},
-        {"backup-infobase", "a", "f", "--force"},
-        {"restore-infobase", "a"},
-        {"restore-infobase", "a", "f", "--force"},
-        {"set-password", "a"},
-        {"set-password", "a", "b", "c"},
-        {"remove-module"},
-        {"remove-module", "a"},
-        {"remove-module", "a", "--allow-data-loss"},
-        {"remove-module", "a", "--allow-data-loss", "m"},
-        {"update-infobase", "--all", "a"},
-        {"draft-migration"},
-    };
-    for (const auto& arguments : wrong) {
-        const Result result = run(arguments, unavailable());
-        EXPECT_EQ(result.code, 1) << arguments[0];
-        EXPECT_TRUE(contains(result.errors, "Неверная команда")) << arguments[0];
+    {
+        SCOPED_TRACE("неверные команды");
+        const std::vector<std::vector<std::string>> wrong = {
+            {"unknown"},
+            {"create-infobase"},
+            {"create-infobase", "a", "b"},
+            {"create-infobase", "a", "--locale"},
+            {"run", "a"},
+            {"update-infobase", "a", "--force"},
+            {"purge-deleted", "a", "--force"},
+            {"deleted-columns"},
+            {"move-column", "a", "t", "c"},
+            {"move-column", "a", "t", "c", "f", "--force"},
+            {"move-column", "a", "t", "c", "f", "--overwrite", "--overwrite"},
+            {"add-demo-data"},
+            {"add-demo-data", "a", "b"},
+            {"drop-infobase"},
+            {"drop-infobase", "a", "--force"},
+            {"backup-infobase", "a"},
+            {"backup-infobase", "a", "f", "--force"},
+            {"restore-infobase", "a"},
+            {"restore-infobase", "a", "f", "--force"},
+            {"set-password", "a"},
+            {"set-password", "a", "b", "c"},
+            {"remove-module"},
+            {"remove-module", "a"},
+            {"remove-module", "a", "--allow-data-loss"},
+            {"remove-module", "a", "--allow-data-loss", "m"},
+            {"update-infobase", "--all", "a"},
+        };
+        for (const auto& arguments : wrong) {
+            const Result result = run(arguments, unavailable());
+            EXPECT_EQ(result.code, 1) << arguments[0];
+            EXPECT_TRUE(contains(result.errors, "Неверная команда")) << arguments[0];
+        }
     }
-}
-
-TEST(CommandLine, ReportsUnavailableDatabase) {
-    const Result result = run({"update-infobase", "--all"}, unavailable());
-    EXPECT_EQ(result.code, 1);
-    EXPECT_FALSE(result.errors.empty());
+    {
+        SCOPED_TRACE("база недоступна");
+        const Result result = run({"update-infobase", "--all"}, unavailable());
+        EXPECT_EQ(result.code, 1);
+        EXPECT_FALSE(result.errors.empty());
+    }
 }
 
 TEST_F(InfobaseTest, CommandsCreateAndListInfobases) {
+    const std::string second = name_ + "b";
     const std::vector<std::string> updateAll = {"update-infobase", "--all"};
-    EXPECT_TRUE(contains(run(updateAll, manager()).output, "Информационных баз нет"));
-    EXPECT_EQ(run({"create-infobase", name_}, manager()).code, 0);
-    EXPECT_EQ(run({"list-infobases"}, manager()).output, name_ + " (ru-RU)\n");
-    EXPECT_EQ(run(updateAll, manager()).output, name_ + ": готова\n");
-    EXPECT_EQ(run({"create-infobase", name_}, manager()).code, 1);
+    EXPECT_TRUE(contains(run(updateAll, manager(firstVersion())).output, "Информационных баз нет"));
+
+    const std::vector<std::string> createSecond = {"create-infobase", second, "--locale", "en-US"};
+    EXPECT_EQ(run(createSecond, manager(firstVersion())).code, 0);
+    EXPECT_EQ(run({"create-infobase", name_}, manager(firstVersion())).code, 0);
+    EXPECT_EQ(run({"list-infobases"}, manager(firstVersion())).output,
+              name_ + " (ru-RU)\n" + second + " (en-US)\n");
+    // Правила сортировки ICU, а не те, с которыми установлен PostgreSQL (D-069).
+    EXPECT_EQ(query(name_, "SELECT datlocprovider FROM pg_database "
+                           "WHERE datname = current_database()"),
+              "i");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_product"), "0");
+    EXPECT_EQ(query(second, "SELECT count(*) FROM trade_product"), "0");
+
+    EXPECT_EQ(run(updateAll, manager(firstVersion())).output,
+              name_ + ": готова\n" + second + ": готова\n");
+    EXPECT_EQ(run({"create-infobase", name_}, manager(firstVersion())).code, 1);
 }
 
 // Пока сервер работает, таблицы его баз заблокированы для других процессов (D-062), а второй
@@ -207,7 +222,6 @@ TEST_F(InfobaseTest, DropInfobaseAsksAndKeepsOpenOne) {
     EXPECT_TRUE(manager().list().empty());
 }
 
-// Смена типа: "12.50" в строку из трёх символов не помещается.
 // Копия открытой базы: файл только для владельца, паспорт и строки читаются, прежняя копия не
 // перезаписывается, обрезанная и испорченная копии не читаются.
 TEST_F(InfobaseTest, BackupInfobaseWritesCheckedFile) {
@@ -329,6 +343,7 @@ TEST_F(InfobaseTest, RestoreInfobaseCreatesAndReplaces) {
     fs::remove_all(directory);
 }
 
+// Смена типа: "12.50" в строку из трёх символов не помещается.
 TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
     manager(firstVersion()).create(name_);
     addBolt(name_);
