@@ -6,7 +6,7 @@
 
 ## Требования
 
-- Linux
+- Linux: и для сервера, и для клиента. Клиент под Windows запланирован этапом 5
 - CMake ≥ 3.22
 - C++20: GCC 13 (так собирает CI на Ubuntu 24.04); другие компиляторы не проверяются
 - Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)

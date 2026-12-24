@@ -160,6 +160,14 @@ Record applyEdits(const std::shared_ptr<const RecordDescriptor>& descriptor,
 
 В `kernel/CMakeLists.txt` добавить `include/platform/kernel/RecordEdits.hpp` после `RecordDescriptor.hpp` и `src/RecordEdits.cpp` после `src/RecordDescriptor.cpp`. В `kernel/tests/CMakeLists.txt` — `RecordEditsTest.cpp` после `RecordDescriptorTest.cpp`.
 
+### Шаг 4. Номер этапа в комментариях
+
+Этап модулей стал шестым. В трёх комментариях заменить «этапе 5» и «этапа 5» на «этапе 6» и «этапа 6», больше в этих файлах ничего не менять:
+
+- `protocol/proto/platform/protocol/server_info.proto`, строка «клиента не раздаёт (до этапа 5)». Сам формат сообщений не меняется никогда;
+- `server/src/network/Session.cpp`, строка «Файлы клиента сервер начнёт раздавать на этапе 5»;
+- `storage/include/platform/storage/ServerModule.hpp`, строка «На этапе 5 сюда добавятся события».
+
 ## Тесты
 
 Новый файл `kernel/tests/RecordEditsTest.cpp`, схема — `makeTestSchema()` из `TestSchema.hpp`. Снимки строить по образцу `loadedProduct` и `loadedReceipt` из `ChangeSetTest.cpp`: версия 1, `testAudit()`. Новую версию получать так: скопировать исходную запись, изменить, `acceptChanges(stamp(2))`, `toSnapshot()`.
@@ -190,7 +198,7 @@ Record applyEdits(const std::shared_ptr<const RecordDescriptor>& descriptor,
 
 ## Не трогать
 
-`CLAUDE.md`, `docs/`, `prompts/`, `.vscode/`, `protocol/`, `storage/`, `modules/`, `server/`, `client/`, `cmake/`.
+`CLAUDE.md`, `docs/`, `prompts/`, `.vscode/`, `protocol/`, `storage/`, `modules/`, `server/`, `client/`, `cmake/`. Исключение — три комментария из шага 4.
 
 ## Критерии приёмки
 
@@ -201,7 +209,7 @@ cmake --preset release && cmake --build --preset release && ctest --preset relea
 ```
 
 - Сборка без предупреждений, все тесты проходят, формат без замечаний. Новые тесты PostgreSQL не требуют.
-- Изменены только файлы: `kernel/CMakeLists.txt`, `kernel/tests/CMakeLists.txt`. Созданы: `kernel/include/platform/kernel/RecordEdits.hpp`, `kernel/src/RecordEdits.cpp`, `kernel/tests/RecordEditsTest.cpp` и отчёт.
+- Изменены только файлы: `kernel/CMakeLists.txt`, `kernel/tests/CMakeLists.txt` и три файла с комментариями из шага 4. Созданы: `kernel/include/platform/kernel/RecordEdits.hpp`, `kernel/src/RecordEdits.cpp`, `kernel/tests/RecordEditsTest.cpp` и отчёт.
 
 ## Отчёт
 
