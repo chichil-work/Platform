@@ -40,6 +40,8 @@ TEST(Protocol, FingerprintDependsOnlyOnRecordDescriptions) {
         {{"date", FieldType::date()}, {"note", FieldType::string(50)}},
         {{"date", FieldType::date(), true}, {"note", FieldType::string(51)}},
         {{"date", FieldType::date(), true}, {"text", FieldType::string(50)}},
+        {{.name = "date", .type = FieldType::date(), .required = true, .sortable = true},
+         {"note", FieldType::string(50)}},
     };
     for (const std::vector<FieldDescriptor>& changed : changedFields) {
         EXPECT_NE(fingerprint(changed, lines), expected);

@@ -73,7 +73,7 @@ TEST(FieldType, AcceptsOnlyItsOwnValueType) {
     EXPECT_FALSE(accepts(FieldType::reference("trade_unit"), Uuid{}));
 }
 
-TEST(FieldType, FactoriesSetProperties) {
+TEST(FieldType, FactoriesCheckAndSetProperties) {
     {
         SCOPED_TRACE("свойства");
         EXPECT_EQ(FieldType::boolean().kind(), FieldKind::Boolean);
@@ -102,17 +102,17 @@ TEST(FieldType, FactoriesSetProperties) {
         EXPECT_NE(FieldType::string(50), FieldType::string(51));
         EXPECT_NE(FieldType::date(), FieldType::dateTime());
     }
-}
-
-TEST(FieldType, FactoriesRejectInvalidParameters) {
-    EXPECT_THROW(FieldType::decimal(0, 0), KernelError);
-    EXPECT_THROW(FieldType::decimal(19, 2), KernelError);
-    EXPECT_THROW(FieldType::decimal(5, -1), KernelError);
-    EXPECT_THROW(FieldType::decimal(5, 6), KernelError);
-    EXPECT_THROW(FieldType::string(0), KernelError);
-    EXPECT_THROW(FieldType::string(10'001), KernelError);
-    EXPECT_THROW(FieldType::reference(""), KernelError);
-    EXPECT_THROW(FieldType::reference("Trade Unit"), KernelError);
+    {
+        SCOPED_TRACE("неверные параметры");
+        EXPECT_THROW(FieldType::decimal(0, 0), KernelError);
+        EXPECT_THROW(FieldType::decimal(19, 2), KernelError);
+        EXPECT_THROW(FieldType::decimal(5, -1), KernelError);
+        EXPECT_THROW(FieldType::decimal(5, 6), KernelError);
+        EXPECT_THROW(FieldType::string(0), KernelError);
+        EXPECT_THROW(FieldType::string(10'001), KernelError);
+        EXPECT_THROW(FieldType::reference(""), KernelError);
+        EXPECT_THROW(FieldType::reference("Trade Unit"), KernelError);
+    }
 }
 
 TEST(FieldType, ChecksDecimalPrecisionAndScale) {

@@ -39,6 +39,9 @@ std::string describeColumn(const ColumnDefinition& column) {
     if (column.indexed) {
         text += ", с индексом";
     }
+    if (column.sorted) {
+        text += ", с индексом для списка";
+    }
     if (column.reference && column.reference->cascade) {
         text += ", удаляется вместе с записью";
     }

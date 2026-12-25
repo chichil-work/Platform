@@ -27,7 +27,7 @@ public:
     void extendTablePart(std::string_view module, std::string_view record, std::string_view part,
                          std::vector<FieldDescriptor> fields);
 
-    // Проверяет ссылки между Record и отдаёт готовую схему.
+    // Проверяет ссылки между Record и то, что объявлено для списков, и отдаёт готовую схему.
     Schema build() &&;
 
 private:
@@ -43,6 +43,7 @@ private:
     bool canUse(std::string_view module, std::string_view owner) const noexcept;
     RecordDescriptor& requireRecord(std::string_view module, std::string_view name);
     void checkReferences(const RecordDescriptor& record, const FieldSet& fields) const;
+    static void checkList(const RecordDescriptor& record);
 
     std::vector<ModuleEntry> modules_;
     std::vector<RecordDescriptor> records_;

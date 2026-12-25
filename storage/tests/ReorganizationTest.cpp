@@ -129,7 +129,8 @@ TEST_F(ReorganizationTest, RenamesByHintsBothWays) {
             .fields = FieldSet({
                 {.name = renamed ? "cost" : "price",
                  .type = FieldType::decimal(15, 2),
-                 .previousNames = renamed ? Lines{"price"} : Lines{}},
+                 .previousNames = renamed ? Lines{"price"} : Lines{},
+                 .sortable = true},
                 {"unit", FieldType::reference("trade_unit")},
             }),
             .tableParts = {{"lines", FieldSet({{"quantity", FieldType::integer()}})}},
@@ -194,9 +195,13 @@ TEST_F(ReorganizationTest, AmbiguousRenameChangesNothing) {
 
 // Поместится ли значение, решает таблица преобразований D-052. Что изменится, остаётся в копии.
 TEST_F(ReorganizationTest, ChangingTypeKeepsPreviousValues) {
+    // Название шире 5 символов - ещё и сортируемое: индекс появляется, переживает смену типа
+    // и исчезает.
     const auto goods = [](std::size_t titleLength, FieldType price, FieldType code) {
         return targetOf(schemaOf({{"trade_goods", FieldSet({
-                                                      {"title", FieldType::string(titleLength)},
+                                                      {.name = "title",
+                                                       .type = FieldType::string(titleLength),
+                                                       .sortable = titleLength > 5},
                                                       {"price", price},
                                                       {"code", code},
                                                   })}}),
@@ -211,8 +216,9 @@ TEST_F(ReorganizationTest, ChangingTypeKeepsPreviousValues) {
         reorganizeTo(goods(50, FieldType::integer(), FieldType::text()));
     EXPECT_TRUE(widened.differences.empty());
     EXPECT_TRUE(widened.losses.empty());
-    EXPECT_TRUE(
-        contains(widened.actions, "изменена колонка trade_goods.title: string(10) → string(50)"));
+    EXPECT_TRUE(contains(widened.actions,
+                         "изменена колонка trade_goods.title: string(10), с индексом для "
+                         "списка → string(50), с индексом для списка"));
     EXPECT_EQ(value("SELECT string_agg(title || ' ' || price, ', ' ORDER BY price) "
                     "FROM trade_goods"),
               "Гайка 3, Болт М8х40 12");

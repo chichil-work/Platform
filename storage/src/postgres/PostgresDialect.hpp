@@ -51,6 +51,7 @@ public:
                              RowLock lock) const override;
     std::string selectPartRows(const std::string& table,
                                const std::vector<std::string>& columns) const override;
+    std::string selectList(const ListSelect& list) const override;
     std::string selectChanges() const override;
     std::string selectChangeValues() const override;
     std::string selectCommit() const override;

@@ -12,6 +12,8 @@ namespace platform::kernel {
 
 // Предел длины имени в PostgreSQL, в байтах.
 inline constexpr std::size_t kMaxNameLength = 63;
+// Самая длинная строка, по которой можно сортировать, в символах: длиннее не поместится в индекс.
+inline constexpr std::size_t kMaxSortableLength = 500;
 
 // Имя Record, поля или табличной части: ^[a-z][a-z0-9_]{0,62}$ без двух подчёркиваний подряд.
 // Двойное подчёркивание отделяет части составных имён, см. tablePartTableName.
@@ -35,6 +37,9 @@ struct FieldDescriptor {
     std::string module = {};
     // Прежние имена, от старых к новым (D-051). Не удаляются, пока есть базы со старым именем.
     std::vector<std::string> previousNames = {};
+    // По полю можно сортировать список (D-097): реорганизация создаёт для этого индекс. Только у
+    // полей самого Record, кроме ссылок, текста и строк длиннее kMaxSortableLength.
+    bool sortable = false;
 
     friend bool operator==(const FieldDescriptor&, const FieldDescriptor&) = default;
 };
@@ -76,6 +81,11 @@ struct RecordDescriptor {
     std::vector<TablePartDescriptor> tableParts = {};
     std::string module = {};
     std::vector<std::string> previousNames = {};
+    // Поля, которые список показывает, если не выбраны другие (D-102).
+    std::vector<std::string> listFields = {};
+    // Поле, по которому запись узнают: его показывают вместо id в ссылках на неё (D-102). Не ссылка
+    // и не текст. Пусто - записи показываются по id.
+    std::string presentation = {};
 
     // nullptr, если табличной части нет.
     const TablePartDescriptor* findTablePart(std::string_view partName) const noexcept;

@@ -1,5 +1,6 @@
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/storage/StorageError.hpp>
 #include <platform/storage/TableDefinition.hpp>
 
@@ -62,13 +63,16 @@ TableDefinition withFields(std::string name, std::vector<ColumnDefinition> colum
 }
 
 TableDefinition recordTable(const kernel::RecordDescriptor& record) {
+    // Список по умолчанию начинается с созданных последними (D-102).
+    ColumnDefinition createdAt = serviceColumn(kernel::kCreatedAt, ColumnKind::DateTime);
+    createdAt.sorted = true;
     return withFields(record.name,
                       {
                           idColumn(),
                           serviceColumn("version", ColumnKind::Integer),
                           serviceColumn("deleted", ColumnKind::Boolean),
                           userColumn("created_by"),
-                          serviceColumn("created_at", ColumnKind::DateTime),
+                          std::move(createdAt),
                           userColumn("updated_by"),
                           serviceColumn("updated_at", ColumnKind::DateTime),
                       },
@@ -94,6 +98,7 @@ ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field) {
         column.reference = ColumnReference{field.type.targetRecord()};
         column.indexed = true;
     }
+    column.sorted = field.sortable;
     return column;
 }
 

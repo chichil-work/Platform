@@ -152,31 +152,14 @@ TEST_F(InfobaseTest, CommandsCreateAndListInfobases) {
     EXPECT_EQ(run(updateAll, manager(firstVersion())).output,
               name_ + ": готова\n" + second + ": готова\n");
     EXPECT_EQ(run({"create-infobase", name_}, manager(firstVersion())).code, 1);
-}
 
-// Пока сервер работает, таблицы его баз заблокированы для других процессов (D-062), а второй
-// сервер на том же списке баз не запускается (D-072).
-TEST_F(InfobaseTest, RunHoldsInfobasesUntilStopped) {
-    manager().create(name_);
-    Result busy;
-    Result second;
-    const auto checkRunning = [&] {
-        busy = run({"update-infobase", name_}, manager());
-        second = run({"run"}, manager(), {{}, [] {}});
-    };
-
-    const Result started = run({"run"}, manager(), {{}, checkRunning});
-    EXPECT_EQ(started.code, 0) << started.errors;
-    EXPECT_TRUE(contains(started.output, name_ + ": готова\nСервер работает, открыто баз: 1"))
-        << started.output;
-    EXPECT_TRUE(contains(started.output, "Сеть выключена")) << started.output;
-    EXPECT_TRUE(contains(started.output, "Сервер остановлен")) << started.output;
-    EXPECT_EQ(busy.code, 1);
-    EXPECT_TRUE(contains(busy.output, name_ + ": занята работающим сервером")) << busy.output;
-    EXPECT_EQ(second.code, 1);
-    EXPECT_TRUE(contains(second.errors, "Сервер уже запущен")) << second.errors;
-
-    EXPECT_EQ(run({"update-infobase", name_}, manager()).code, 0);
+    // Первая база пропала из СУБД: остальные обновляются.
+    server()->dropDatabase("infobase_" + name_);
+    const Result partial = run(updateAll, manager(firstVersion()));
+    EXPECT_EQ(partial.code, 1);
+    EXPECT_TRUE(contains(partial.output, name_ + ": закрыта, реорганизация не удалась"))
+        << partial.output;
+    EXPECT_TRUE(contains(partial.output, second + ": готова\n")) << partial.output;
 }
 
 // Удаление в два шага, либо всё, либо ничего; открытую базу не удаляет (D-074).
@@ -307,6 +290,8 @@ TEST_F(InfobaseTest, RestoreInfobaseCreatesAndReplaces) {
     EXPECT_EQ(created.code, 0) << created.errors;
     EXPECT_TRUE(contains(created.output, "восстановлена из")) << created.output;
     EXPECT_TRUE(contains(created.output, restored + ": готова")) << created.output;
+    // Таблицы и индексы восстановлены такими, какими были: перестраивать нечего.
+    EXPECT_FALSE(contains(created.output, "изменена колонка")) << created.output;
     EXPECT_EQ(title(restored), "Болт");
     EXPECT_EQ(manager().list().size(), 2U);
 
@@ -343,8 +328,8 @@ TEST_F(InfobaseTest, RestoreInfobaseCreatesAndReplaces) {
     fs::remove_all(directory);
 }
 
-// Смена типа: "12.50" в строку из трёх символов не помещается.
-TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
+// "12.50" в строку из трёх символов не помещается.
+TEST_F(InfobaseTest, TypeChangeWaitsForConfirmation) {
     manager(firstVersion()).create(name_);
     addBolt(name_);
     const auto shortPrice =
@@ -373,35 +358,14 @@ TEST_F(InfobaseTest, StartWarnsAboutDataLossAndWaits) {
         contains(run({"update-infobase", name_}, manager(shortPrice)).output, name_ + ": готова"));
 }
 
-TEST_F(InfobaseTest, PurgeDeletedAsksThenDeletes) {
-    manager(firstVersion()).create(name_);
-    addBolt(name_);
-    const auto noPrice = productSchema({{"title", FieldType::text()}});
-    EXPECT_EQ(run({"purge-deleted", name_}, manager(noPrice)).output,
-              name_ + ": удалённых данных нет\n");
-    EXPECT_EQ(run({"update-infobase", name_}, manager(noPrice)).code, 0);
-
-    const Result asked = run({"purge-deleted", name_}, manager(noPrice));
-    EXPECT_EQ(asked.code, 0);
-    EXPECT_TRUE(contains(asked.output, "колонка trade_product.price__deleted (было price)"))
-        << asked.output;
-    EXPECT_TRUE(contains(asked.output, "purge-deleted " + name_ + " --allow-data-loss"))
-        << asked.output;
-    EXPECT_EQ(query(name_, "SELECT price__deleted FROM trade_product"), "12.50");
-
-    const Result purged = run({"purge-deleted", name_, "--allow-data-loss"}, manager(noPrice));
-    EXPECT_EQ(purged.code, 0);
-    EXPECT_TRUE(contains(purged.output, "удалено окончательно")) << purged.output;
-    EXPECT_EQ(query(name_, "SELECT count(*) FROM information_schema.columns "
-                           "WHERE table_name = 'trade_product' AND column_name LIKE 'price%'"),
-              "0");
-}
-
-TEST_F(InfobaseTest, MoveColumnAsksSavesAndOverwrites) {
+// Значения удалённой колонки: посмотреть, перенести в новое поле, удалить окончательно.
+TEST_F(InfobaseTest, DeletedColumnMovesThenPurges) {
     manager(firstVersion()).create(name_);
     addBolt(name_);
     const auto cost =
         productSchema({{"title", FieldType::text()}, {"cost", FieldType::decimal(15, 2)}});
+    EXPECT_EQ(run({"purge-deleted", name_}, manager(cost)).output,
+              name_ + ": удалённых данных нет\n");
     // Таблицы меняет только update-infobase (D-084).
     const Result early = run({"deleted-columns", name_}, manager(cost));
     EXPECT_EQ(early.code, 1);
@@ -449,10 +413,24 @@ TEST_F(InfobaseTest, MoveColumnAsksSavesAndOverwrites) {
     overwrite.emplace_back("--allow-data-loss");
     EXPECT_EQ(run(overwrite, manager(cost)).code, 0);
     EXPECT_EQ(query(name_, "SELECT cost || ' ' || version FROM trade_product"), "12.50 3");
+
+    const Result purgeAsked = run({"purge-deleted", name_}, manager(cost));
+    EXPECT_EQ(purgeAsked.code, 0);
+    EXPECT_TRUE(contains(purgeAsked.output, "колонка trade_product.price__deleted (было price)"))
+        << purgeAsked.output;
+    EXPECT_TRUE(contains(purgeAsked.output, "purge-deleted " + name_ + " --allow-data-loss"))
+        << purgeAsked.output;
+    EXPECT_EQ(query(name_, "SELECT price__deleted FROM trade_product"), "12.50");
+    const Result purged = run({"purge-deleted", name_, "--allow-data-loss"}, manager(cost));
+    EXPECT_EQ(purged.code, 0);
+    EXPECT_TRUE(contains(purged.output, "удалено окончательно")) << purged.output;
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM information_schema.columns "
+                           "WHERE table_name = 'trade_product' AND column_name LIKE 'price%'"),
+              "0");
 }
 
 // run таблицы не меняет: показывает, что сделает обновление, и базу не открывает (D-072).
-TEST_F(InfobaseTest, RunWaitsForExplicitUpdate) {
+TEST_F(InfobaseTest, RunWaitsForUpdateThenHoldsInfobase) {
     manager(firstVersion()).create(name_);
     const auto second = productSchema({{"title", FieldType::text()},
                                        {"price", FieldType::decimal(15, 2)},
@@ -474,7 +452,27 @@ TEST_F(InfobaseTest, RunWaitsForExplicitUpdate) {
     EXPECT_EQ(updated.code, 0);
     EXPECT_EQ(updated.output, name_ + ": готова\n    добавлена колонка trade_product.note\n");
     EXPECT_EQ(run({"update-infobase", name_}, manager(second)).output, name_ + ": готова\n");
-    EXPECT_TRUE(contains(run({"run"}, manager(second), stopAtOnce).output, "открыто баз: 1"));
+
+    // Открытую базу держит сервер.
+    Result busy;
+    Result other;
+    const auto checkRunning = [&] {
+        busy = run({"update-infobase", name_}, manager(second));
+        other = run({"run"}, manager(second), {{}, [] {}});
+    };
+
+    const Result running = run({"run"}, manager(second), {{}, checkRunning});
+    EXPECT_EQ(running.code, 0) << running.errors;
+    EXPECT_TRUE(contains(running.output, name_ + ": готова\nСервер работает, открыто баз: 1"))
+        << running.output;
+    EXPECT_TRUE(contains(running.output, "Сеть выключена")) << running.output;
+    EXPECT_TRUE(contains(running.output, "Сервер остановлен")) << running.output;
+    EXPECT_EQ(busy.code, 1);
+    EXPECT_TRUE(contains(busy.output, name_ + ": занята работающим сервером")) << busy.output;
+    EXPECT_EQ(other.code, 1);
+    EXPECT_TRUE(contains(other.errors, "Сервер уже запущен")) << other.errors;
+
+    EXPECT_EQ(run({"update-infobase", name_}, manager(second)).code, 0);
 }
 
 // База без своего модуля не открывается и не перестраивается, остальные работают (D-089).
@@ -504,19 +502,12 @@ TEST_F(InfobaseTest, MissingModuleClosesInfobase) {
 
     EXPECT_EQ(query(name_, "SELECT acme_discount FROM trade_product"), "10.00");
     EXPECT_EQ(query(name_, "SELECT count(*) FROM acme_card"), "1");
-    const Result returned = run({"update-infobase", name_}, manager(withAcme()));
-    EXPECT_EQ(returned.code, 0) << returned.errors;
-    EXPECT_EQ(returned.output, name_ + ": готова\n");
-}
+    const Result untouched = run({"update-infobase", name_}, manager(withAcme()));
+    EXPECT_EQ(untouched.code, 0) << untouched.errors;
+    EXPECT_EQ(untouched.output, name_ + ": готова\n");
 
-// Модуль убирается только явной командой, его данные становятся удалёнными и возвращаются вместе
-// с ним (D-089, D-050).
-TEST_F(InfobaseTest, RemoveModuleAsksThenKeepsDataAsDeleted) {
-    manager(withAcme()).create(name_);
-    addBolt(name_);
-    execute(name_, "UPDATE trade_product SET acme_discount = 10");
-    execute(name_, kInsertCard);
-
+    // Модуль убирается только явной командой, его данные становятся удалёнными и возвращаются
+    // вместе с ним (D-050).
     const Result present = run({"remove-module", name_, "trade"}, manager(firstVersion()));
     EXPECT_EQ(present.code, 1);
     EXPECT_TRUE(contains(present.errors, "есть на сервере")) << present.errors;
@@ -543,8 +534,8 @@ TEST_F(InfobaseTest, RemoveModuleAsksThenKeepsDataAsDeleted) {
     EXPECT_TRUE(contains(removed.output, name_ + ": готова")) << removed.output;
     EXPECT_EQ(query(name_, "SELECT acme_discount__deleted FROM trade_product"), "10.00");
     EXPECT_EQ(query(name_, "SELECT count(*) FROM acme_card__deleted"), "1");
-    const Result started = run({"run"}, manager(firstVersion()), {{}, [] {}});
-    EXPECT_TRUE(contains(started.output, "открыто баз: 1")) << started.output;
+    EXPECT_TRUE(
+        contains(run({"run"}, manager(firstVersion()), {{}, [] {}}).output, "открыто баз: 2"));
 
     const Result returned = run({"update-infobase", name_}, manager(withAcme()));
     EXPECT_EQ(returned.code, 0) << returned.output << returned.errors;

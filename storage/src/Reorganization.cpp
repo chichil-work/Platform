@@ -604,9 +604,7 @@ private:
                 table, actual.name, expected.type,
                 conversion ? std::optional<std::string>(conversion->value) : std::nullopt));
         }
-        if (expected.indexed) {
-            execute(dialect_.createIndex(table, expected));
-        }
+        execute(dialect_.createIndex(table, expected));
         if (expected.reference) {
             execute(dialect_.addReference(table, expected));
         }
@@ -688,11 +686,12 @@ private:
             if (column.reference) {
                 execute(dialect_.dropReference(table.name, column.name));
             }
-            if (column.indexed) {
+            if (column.indexed || column.sorted) {
                 execute(dialect_.dropIndex(table.name, column.name));
             }
             column.reference.reset();
             column.indexed = false;
+            column.sorted = false;
         }
         const std::string name = deletedName(table.name, [this, &actual](const std::string& item) {
             return findByName(actual, item) != nullptr ||

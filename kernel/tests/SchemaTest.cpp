@@ -202,15 +202,34 @@ TEST(SchemaBuilder, RejectsUnknownTargetsAndDuplicates) {
     }
 }
 
-TEST(SchemaBuilder, ChecksRecordName) {
-    SchemaBuilder builder = tradeAndAcme();
-    for (const std::string& name :
-         {std::string("loyalty"), std::string("trade_loyalty"), std::string("acme"),
-          std::string("acme_"), std::string("acmeloyalty"), std::string("acme_Loyalty")}) {
-        expectError([&] { builder.addRecord("acme", {name, FieldSet()}); }, "acme", name);
+TEST(SchemaBuilder, ChecksTableNames) {
+    {
+        SCOPED_TRACE("Record");
+        SchemaBuilder builder = tradeAndAcme();
+        for (const std::string& name :
+             {std::string("loyalty"), std::string("trade_loyalty"), std::string("acme"),
+              std::string("acme_"), std::string("acmeloyalty"), std::string("acme_Loyalty")}) {
+            expectError([&] { builder.addRecord("acme", {name, FieldSet()}); }, "acme", name);
+        }
+        expectError([&] { builder.addRecord("trade", {"trade_unit", FieldSet()}); }, "trade",
+                    "trade_unit");
     }
-    expectError([&] { builder.addRecord("trade", {"trade_unit", FieldSet()}); }, "trade",
-                "trade_unit");
+    {
+        SCOPED_TRACE("табличная часть");
+        SchemaBuilder builder = tradeOnly();
+        const std::string prefix = "trade_unit__";
+        const std::string longest(63 - prefix.size(), 'a');
+        EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {longest, FieldSet()}));
+        expectError(
+            [&] { builder.addTablePart("trade", "trade_unit", {longest + "a", FieldSet()}); },
+            "trade", longest + "a");
+        // Так называются удалённые таблицы (D-050).
+        for (const char* name : {"deleted", "deleted_2"}) {
+            expectError([&] { builder.addTablePart("trade", "trade_unit", {name, FieldSet()}); },
+                        "trade", name);
+        }
+        EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {"deleted_rows", FieldSet()}));
+    }
 }
 
 TEST(SchemaBuilder, OwnRecordAllowsFreeNamesAndRequiredFields) {
@@ -300,6 +319,47 @@ TEST(SchemaBuilder, ChecksReferences) {
     }
 }
 
+// Что объявлено для списков (D-097, D-102).
+TEST(SchemaBuilder, ChecksLists) {
+    using platform::kernel::FieldDescriptor;
+    using platform::kernel::TablePartDescriptor;
+    const auto build = [](RecordDescriptor record) {
+        SchemaBuilder builder = tradeOnly();
+        builder.addRecord("trade", std::move(record));
+        static_cast<void>(std::move(builder).build());
+    };
+    const auto sortable = [](FieldType type) {
+        return FieldDescriptor{.name = "value", .type = std::move(type), .sortable = true};
+    };
+    const FieldSet fields({{"title", FieldType::string(500)},
+                           {"note", FieldType::text()},
+                           {"unit", FieldType::reference("trade_unit")}});
+
+    EXPECT_NO_THROW(build({.name = "trade_order",
+                           .fields = fields,
+                           .listFields = {"note", "unit", "title"},
+                           .presentation = "title"}));
+    EXPECT_NO_THROW(
+        build({.name = "trade_order", .fields = FieldSet({sortable(FieldType::string(500))})}));
+    for (const FieldType& type :
+         {FieldType::string(501), FieldType::text(), FieldType::reference("trade_unit")}) {
+        expectError([&] { build({.name = "trade_order", .fields = FieldSet({sortable(type)})}); },
+                    "trade", "value");
+    }
+    const TablePartDescriptor lines{"lines", FieldSet({sortable(FieldType::integer())})};
+    expectError([&] { build({.name = "trade_order", .fields = fields, .tableParts = {lines}}); },
+                "trade", "value");
+    for (const std::vector<std::string>& list :
+         {std::vector<std::string>{"price"}, std::vector<std::string>{"title", "title"}}) {
+        expectError([&] { build({.name = "trade_order", .fields = fields, .listFields = list}); },
+                    "trade", list.back());
+    }
+    for (const char* name : {"price", "note", "unit"}) {
+        expectError([&] { build({.name = "trade_order", .fields = fields, .presentation = name}); },
+                    "trade", name);
+    }
+}
+
 TEST(SchemaBuilder, FailedCallChangesNothing) {
     SchemaBuilder builder = tradeAndAcme();
     EXPECT_THROW(builder.extendRecord("acme", "trade_product",
@@ -309,21 +369,6 @@ TEST(SchemaBuilder, FailedCallChangesNothing) {
     const Schema schema = std::move(builder).build();
     const auto product = schema.get("trade_product");
     EXPECT_EQ(fieldNames(product->fields), (std::vector<std::string>{"title", "price", "unit"}));
-}
-
-TEST(SchemaBuilder, LimitsTablePartTableName) {
-    SchemaBuilder builder = tradeOnly();
-    const std::string prefix = "trade_unit__";
-    const std::string longest(63 - prefix.size(), 'a');
-    EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {longest, FieldSet()}));
-    expectError([&] { builder.addTablePart("trade", "trade_unit", {longest + "a", FieldSet()}); },
-                "trade", longest + "a");
-    // Так называются удалённые таблицы (D-050).
-    for (const char* name : {"deleted", "deleted_2"}) {
-        expectError([&] { builder.addTablePart("trade", "trade_unit", {name, FieldSet()}); },
-                    "trade", name);
-    }
-    EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {"deleted_rows", FieldSet()}));
 }
 
 // Прежние имена (D-051) подчиняются тем же правилам, что и текущие.

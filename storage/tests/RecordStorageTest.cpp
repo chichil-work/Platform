@@ -275,7 +275,8 @@ TEST_F(RecordStorageTest, ChecksVersions) {
     }
 }
 
-TEST_F(RecordStorageTest, OnlyOneOfSimultaneousSavesWins) {
+// Мешают друг другу только сохранения одного и того же.
+TEST_F(RecordStorageTest, SimultaneousSavesDoNotMix) {
     {
         SCOPED_TRACE("одна запись");
         const Record product = savedProduct("Болт");
@@ -324,6 +325,29 @@ TEST_F(RecordStorageTest, OnlyOneOfSimultaneousSavesWins) {
         EXPECT_EQ(second.wait_for(std::chrono::milliseconds(500)), std::future_status::timeout);
         transaction->commit();
         EXPECT_EQ(second.get(), "login");
+    }
+    {
+        SCOPED_TRACE("документ и товар, на который он ссылается");
+        // Пока документ не сохранён до конца, сам товар можно менять.
+        Record product = savedProduct("Болт");
+        Record receipt = newRecord("trade_receipt");
+        receipt.set("date", Date::parse("2026-12-17").value());
+        receipt.tablePart("lines").addRow().set("product", product.id());
+
+        const auto receiptConnection = connect();
+        const auto receiptTransaction = receiptConnection->begin();
+        RecordStorage(*receiptTransaction, receiptConnection->dialect(), schema_)
+            .save(Commit{Uuid::generateV7(), {receipt.collectChanges()}}, kSystemUserId);
+        // Проверка ссылки блокирует строку товара от удаления до конца транзакции.
+        receiptTransaction->checkReferences();
+
+        const auto productConnection = connect();
+        const auto productTransaction = productConnection->begin();
+        productTransaction->execute("SET LOCAL lock_timeout = '100ms'");
+        product.set("title", std::string("Болт М6"));
+        EXPECT_NO_THROW(
+            RecordStorage(*productTransaction, productConnection->dialect(), schema_)
+                .save(Commit{Uuid::generateV7(), {product.collectChanges()}}, kSystemUserId));
     }
 }
 
@@ -383,29 +407,6 @@ TEST_F(RecordStorageTest, ProtectsUsers) {
     administrator = load("platform_user", kAdministratorUserId).value();
     administrator.set("name", std::string("Главный"));
     EXPECT_NO_THROW(save(administrator));
-}
-
-// Пока документ со ссылкой на товар не сохранён до конца, сам товар можно менять.
-TEST_F(RecordStorageTest, ReferenceDoesNotBlockSavingTarget) {
-    Record product = savedProduct("Болт");
-    Record receipt = newRecord("trade_receipt");
-    receipt.set("date", Date::parse("2026-12-17").value());
-    receipt.tablePart("lines").addRow().set("product", product.id());
-
-    const auto receiptConnection = connect();
-    const auto receiptTransaction = receiptConnection->begin();
-    RecordStorage(*receiptTransaction, receiptConnection->dialect(), schema_)
-        .save(Commit{Uuid::generateV7(), {receipt.collectChanges()}}, kSystemUserId);
-    // Проверка ссылки блокирует строку товара от удаления до конца транзакции.
-    receiptTransaction->checkReferences();
-
-    const auto productConnection = connect();
-    const auto productTransaction = productConnection->begin();
-    productTransaction->execute("SET LOCAL lock_timeout = '100ms'");
-    product.set("title", std::string("Болт М6"));
-    EXPECT_NO_THROW(
-        RecordStorage(*productTransaction, productConnection->dialect(), schema_)
-            .save(Commit{Uuid::generateV7(), {product.collectChanges()}}, kSystemUserId));
 }
 
 TEST_F(RecordStorageTest, CommitSavesAllOrNothing) {

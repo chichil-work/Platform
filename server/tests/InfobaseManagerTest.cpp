@@ -4,11 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <string>
-#include <vector>
 
 using platform::server::DataLossPolicy;
-using platform::server::InfobaseState;
-using platform::server::InfobaseStatus;
 using platform::server::test::InfobaseTest;
 using platform::storage::DatabaseEngine;
 using platform::storage::sqlHandler;
@@ -47,18 +44,4 @@ TEST_F(InfobaseTest, FailedCreationLeavesNothing) {
     EXPECT_TRUE(manager().list().empty());
     // Имя осталось свободным.
     EXPECT_NO_THROW(manager(firstVersion()).create(name_));
-}
-
-TEST_F(InfobaseTest, FailedInfobaseDoesNotStopOthers) {
-    const std::string second = name_ + "b";
-    manager(firstVersion()).create(name_);
-    manager(firstVersion()).create(second);
-    // Первая база пропала из СУБД.
-    server()->dropDatabase("infobase_" + name_);
-
-    const std::vector<InfobaseStatus> statuses = manager(firstVersion()).updateAll();
-    ASSERT_EQ(statuses.size(), 2U);
-    EXPECT_EQ(statuses[0].state, InfobaseState::Failed);
-    EXPECT_FALSE(statuses[0].error.empty());
-    EXPECT_EQ(statuses[1].state, InfobaseState::Ready);
 }

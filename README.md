@@ -76,7 +76,7 @@ cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 
 ```bash
 cmake --preset tsan && cmake --build --preset tsan
-setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|ConnectionPool|NetworkServer|LoginAttempts'
+setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|AsyncConnection|ConnectionPool|NetworkServer|LoginAttempts'
 ```
 
 Форматирование и проверка стиля (нужны `clang-format` и `clang-tidy`):
@@ -92,7 +92,7 @@ find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.
 find kernel protocol storage modules server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
-При каждом push GitHub Actions собирает пресеты `debug`, `release`, `asan` и `tsan`, запускает тесты (под `tsan` — только тесты сервера и пула) и проверяет формат (`.github/workflows/ci.yml`).
+При каждом push GitHub Actions собирает пресеты `debug`, `release`, `asan` и `tsan`, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`).
 
 ## Опции CMake
 

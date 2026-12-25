@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Value.hpp>
 #include <platform/storage/DatabaseEngine.hpp>
 #include <platform/storage/TableDefinition.hpp>
@@ -38,6 +39,35 @@ struct MoveQuery {
     Conversion value;
 };
 
+// Часть списка записей. Порядок - по колонке sort, затем по id, в обе стороны его даёт индекс
+// ColumnDefinition::sorted.
+struct ListSelect {
+    struct Column {
+        std::string name;
+        // Представление: колонка presentation в строке таблицы target, на которую ведёт ссылка.
+        // Пусто - не нужно.
+        std::string target = {};
+        std::string presentation = {};
+    };
+    struct Condition {
+        std::string column;
+        kernel::Comparison comparison = kernel::Comparison::Equal;
+    };
+
+    std::string table;
+    std::vector<Column> columns;
+    std::vector<Condition> conditions = {};
+    std::string sort;
+    bool descending = false;
+    // Только строки, где sort пуст, иначе - только остальные. Пустые идут в конце списка, поэтому
+    // их читает отдельный запрос: одним индексом такой порядок по убыванию не получить.
+    bool emptySort = false;
+    // Продолжить после строки, заданной параметрами.
+    bool after = false;
+    bool withDeleted = false;
+    std::size_t limit = 0;
+};
+
 // Строит SQL для конкретной СУБД. Команды выполняются по порядку в одной транзакции.
 class SqlDialect {
 public:
@@ -70,7 +100,8 @@ public:
                                                  const std::string& column) const = 0;
     virtual std::vector<std::string> dropColumn(const std::string& table,
                                                 const std::string& column) const = 0;
-    // Индекс и внешний ключ одной колонки. Снятие того, чего нет, ничего не делает.
+    // Индексы (indexed и sorted) и внешний ключ одной колонки. Снятие того, чего нет, ничего не
+    // делает.
     virtual std::vector<std::string> createIndex(const std::string& table,
                                                  const ColumnDefinition& column) const = 0;
     virtual std::vector<std::string> dropIndex(const std::string& table,
@@ -107,6 +138,9 @@ public:
     virtual std::string selectPartRows(const std::string& table,
                                        const std::vector<std::string>& columns) const = 0;
 
+    // Параметры: значения conditions, кроме Empty и NotEmpty; с after - значение sort, если это не
+    // id и не emptySort, и id. Колонки: columns по порядку, за каждой с представлением - оно.
+    virtual std::string selectList(const ListSelect& list) const = 0;
     // Журнал изменений. Параметры обоих запросов: имя Record, id записи, наименьшая версия.
     // Сохранения по возрастанию версии. Колонки: version, commit_id, changed_by, changed_at.
     virtual std::string selectChanges() const = 0;

@@ -180,6 +180,8 @@ void SchemaBuilder::addRecord(std::string_view module, RecordDescriptor record) 
         {},
         std::string(module),
         record.previousNames,
+        record.listFields,
+        record.presentation,
     };
     for (const TablePartDescriptor& part : record.tableParts) {
         appendTablePart(owned, part, module);
@@ -222,6 +224,7 @@ Schema SchemaBuilder::build() && {
         for (const TablePartDescriptor& part : record.tableParts) {
             checkReferences(record, part.fields);
         }
+        checkList(record);
     }
 
     Schema schema;
@@ -274,6 +277,45 @@ RecordDescriptor& SchemaBuilder::requireRecord(std::string_view module, std::str
                          ", которому принадлежит " + inQuotes(name));
     }
     return *record;
+}
+
+// Что объявлено для списков (D-097, D-102).
+void SchemaBuilder::checkList(const RecordDescriptor& record) {
+    for (const FieldDescriptor& field : record.fields.all()) {
+        const FieldKind kind = field.type.kind();
+        if (field.sortable && (kind == FieldKind::Reference || kind == FieldKind::Text ||
+                               field.type.maxLength() > kMaxSortableLength)) {
+            fail(field.module, "по полю " + inQuotes(field.name) + " в " + inQuotes(record.name) +
+                                   " нельзя сортировать: это ссылка, текст или строка длиннее " +
+                                   std::to_string(kMaxSortableLength));
+        }
+    }
+    for (const TablePartDescriptor& part : record.tableParts) {
+        for (const FieldDescriptor& field : part.fields.all()) {
+            if (field.sortable) {
+                fail(field.module, "поле " + inQuotes(field.name) + " табличной части " +
+                                       inQuotes(record.name + "." + part.name) +
+                                       " не может быть сортируемым: списков строк нет");
+            }
+        }
+    }
+    for (const std::string& name : record.listFields) {
+        if (record.fields.find(name) == nullptr ||
+            std::count(record.listFields.begin(), record.listFields.end(), name) > 1) {
+            fail(record.module, "поле списка " + inQuotes(name) + " у " + inQuotes(record.name) +
+                                    " не найдено или повторяется");
+        }
+    }
+    if (record.presentation.empty()) {
+        return;
+    }
+    const FieldDescriptor* field = record.fields.find(record.presentation);
+    if (field == nullptr || field->type.kind() == FieldKind::Reference ||
+        field->type.kind() == FieldKind::Text) {
+        fail(record.module, "представление " + inQuotes(record.presentation) + " у " +
+                                inQuotes(record.name) +
+                                " должно быть полем этого Record, не ссылкой и не текстом");
+    }
 }
 
 void SchemaBuilder::checkReferences(const RecordDescriptor& record, const FieldSet& fields) const {

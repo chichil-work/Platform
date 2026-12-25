@@ -48,29 +48,42 @@ TEST(Decimal, ParsesItsOwnText) {
     }
 }
 
-TEST(Decimal, RejectsInvalidText) {
-    const std::vector<std::string> invalid = {
-        "",
-        "-",
-        ".",
-        "+1",
-        " 1",
-        "1 ",
-        "1,5",
-        "1e3",
-        ".5",
-        "-.5",
-        "5.",
-        "1.2.3",
-        "--1",
-        "1.-5",
-        "abc",
-        "1234567890123456789",
-        "123456789.0123456789",
-        "0.0000000000000000001",
-    };
-    for (const std::string& text : invalid) {
-        EXPECT_FALSE(Decimal::parse(text).has_value()) << text;
+TEST(Decimal, RejectsInvalidValues) {
+    {
+        SCOPED_TRACE("текст");
+        const std::vector<std::string> invalid = {
+            "",
+            "-",
+            ".",
+            "+1",
+            " 1",
+            "1 ",
+            "1,5",
+            "1e3",
+            ".5",
+            "-.5",
+            "5.",
+            "1.2.3",
+            "--1",
+            "1.-5",
+            "abc",
+            "1234567890123456789",
+            "123456789.0123456789",
+            "0.0000000000000000001",
+        };
+        for (const std::string& text : invalid) {
+            EXPECT_FALSE(Decimal::parse(text).has_value()) << text;
+        }
+    }
+    {
+        SCOPED_TRACE("конструктор");
+        EXPECT_NO_THROW(static_cast<void>(Decimal(kLargest, 18)));
+        EXPECT_THROW(static_cast<void>(Decimal(kLargest + 1)), KernelError);
+        EXPECT_THROW(static_cast<void>(Decimal(-kLargest - 1)), KernelError);
+        EXPECT_THROW(static_cast<void>(Decimal(std::numeric_limits<std::int64_t>::min())),
+                     KernelError);
+        EXPECT_THROW(static_cast<void>(Decimal(1, -1)), KernelError);
+        EXPECT_THROW(static_cast<void>(Decimal(1, 19)), KernelError);
     }
 }
 
@@ -120,13 +133,4 @@ TEST(Decimal, Rounds) {
         EXPECT_THROW(static_cast<void>(Decimal(1).rounded(-1)), KernelError);
         EXPECT_THROW(static_cast<void>(Decimal(1).rounded(19)), KernelError);
     }
-}
-
-TEST(Decimal, ConstructorChecksLimits) {
-    EXPECT_NO_THROW(static_cast<void>(Decimal(kLargest, 18)));
-    EXPECT_THROW(static_cast<void>(Decimal(kLargest + 1)), KernelError);
-    EXPECT_THROW(static_cast<void>(Decimal(-kLargest - 1)), KernelError);
-    EXPECT_THROW(static_cast<void>(Decimal(std::numeric_limits<std::int64_t>::min())), KernelError);
-    EXPECT_THROW(static_cast<void>(Decimal(1, -1)), KernelError);
-    EXPECT_THROW(static_cast<void>(Decimal(1, 19)), KernelError);
 }

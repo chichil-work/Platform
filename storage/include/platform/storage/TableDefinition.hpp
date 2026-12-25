@@ -51,7 +51,10 @@ struct ColumnDefinition {
     // иначе нельзя было бы добавить обязательное поле в таблицу, где уже есть записи.
     bool notNull = false;
     bool primaryKey = false;
+    // Индекс из одной этой колонки.
     bool indexed = false;
+    // Индекс из этой колонки и id: по нему список читается частями (D-097).
+    bool sorted = false;
     std::optional<ColumnReference> reference = {};
 
     friend bool operator==(const ColumnDefinition&, const ColumnDefinition&) = default;
@@ -64,7 +67,7 @@ struct TableDefinition {
     friend bool operator==(const TableDefinition&, const TableDefinition&) = default;
 };
 
-// Колонка поля Record: тип, у ссылки - внешний ключ и индекс.
+// Колонка поля Record: тип, у ссылки - внешний ключ и индекс, у сортируемого поля - индекс списка.
 ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
 
 // Журнал изменений (D-045): строка на каждое сохранение записи и строки изменённых значений.

@@ -16,17 +16,21 @@ inline kernel::Schema makeTestSchema() {
     kernel::addModule(builder, kernel::PlatformModule());
     builder.addModule({"trade", {"platform"}});
     // Ссылается на Record, который добавлен позже: порядок таблиц не должен иметь значения.
-    builder.addRecord("trade", {"trade_product", FieldSet({
-                                                     {"title", FieldType::string(100), true},
-                                                     {"note", FieldType::text()},
-                                                     {"price", FieldType::decimal(15, 2)},
-                                                     {"stock", FieldType::integer()},
-                                                     {"active", FieldType::boolean()},
-                                                     {"expires", FieldType::date()},
-                                                     {"checked", FieldType::dateTime()},
-                                                     {"unit", FieldType::reference("trade_unit")},
-                                                 })});
-    builder.addRecord("trade", {"trade_unit", FieldSet({{"title", FieldType::string(50), true}})});
+    builder.addRecord("trade",
+                      {"trade_product",
+                       FieldSet({
+                           {"title", FieldType::string(100), true},
+                           {"note", FieldType::text()},
+                           {.name = "price", .type = FieldType::decimal(15, 2), .sortable = true},
+                           {"stock", FieldType::integer()},
+                           {"active", FieldType::boolean()},
+                           {"expires", FieldType::date()},
+                           {"checked", FieldType::dateTime()},
+                           {"unit", FieldType::reference("trade_unit")},
+                       })});
+    builder.addRecord("trade", {.name = "trade_unit",
+                                .fields = FieldSet({{"title", FieldType::string(50), true}}),
+                                .presentation = "title"});
     builder.addRecord(
         "trade",
         {"trade_receipt",

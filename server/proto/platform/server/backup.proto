@@ -43,6 +43,7 @@ message Column {
   // Пусто - колонка не ссылается на другую таблицу.
   string reference_table = 9;
   bool reference_cascade = 10;
+  bool sorted = 11;
 }
 
 message TableStart {

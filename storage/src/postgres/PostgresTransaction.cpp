@@ -30,7 +30,8 @@ template <typename Action> void checkingReferences(Action action) {
     }
 }
 
-// Одна строка на колонку. Индекс и внешний ключ учитываются, только если они из одной колонки.
+// Одна строка на колонку. Индекс и внешний ключ учитываются, только если они из одной колонки,
+// последним - индекс из колонки и id.
 constexpr const char* kReadColumns = R"(
 SELECT c.relname, a.attname, t.typname, a.atttypmod, a.attnotnull,
     EXISTS (SELECT 1 FROM pg_index i
@@ -39,7 +40,11 @@ SELECT c.relname, a.attname, t.typname, a.atttypmod, a.attnotnull,
     EXISTS (SELECT 1 FROM pg_index i
             WHERE i.indrelid = c.oid AND NOT i.indisprimary AND i.indnatts = 1
                 AND i.indkey[0] = a.attnum AND i.indpred IS NULL),
-    fk.target, fk.cascades
+    fk.target, fk.cascades,
+    EXISTS (SELECT 1 FROM pg_index i
+            JOIN pg_attribute k ON k.attrelid = c.oid AND k.attname = 'id'
+            WHERE i.indrelid = c.oid AND NOT i.indisprimary AND i.indnatts = 2
+                AND i.indkey[0] = a.attnum AND i.indkey[1] = k.attnum AND i.indpred IS NULL)
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_attribute a ON a.attrelid = c.oid
@@ -119,6 +124,7 @@ ColumnDefinition parseColumn(const Transaction::Row& row) {
     if (row.at(7)) {
         column.reference = ColumnReference{*row.at(7), isTrue(row.at(8))};
     }
+    column.sorted = isTrue(row.at(9));
     return column;
 }
 

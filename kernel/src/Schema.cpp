@@ -46,7 +46,8 @@ std::string describeFields(const FieldSet& fields) {
     std::vector<std::string> lines;
     for (const FieldDescriptor& field : fields.all()) {
         lines.push_back("field " + field.name + " " + describeType(field.type) +
-                        (field.required ? " required\n" : "\n"));
+                        (field.required ? " required" : "") +
+                        (field.sortable ? " sortable\n" : "\n"));
     }
     return joinSorted(std::move(lines));
 }

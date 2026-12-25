@@ -4,6 +4,7 @@ platform_add_test(
         CompareTablesTest.cpp
         DatabaseServerTest.cpp
         PostgresDialectTest.cpp
+        RecordListTest.cpp
         RecordStorageTest.cpp
         ReorganizationTest.cpp
         TableDefinitionTest.cpp

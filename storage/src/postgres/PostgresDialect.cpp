@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <variant>
 
 namespace platform::storage::postgres {
@@ -84,9 +85,19 @@ std::string createTable(const TableDefinition& table) {
     return sql + "\n)";
 }
 
-std::string indexStatement(const std::string& table, const ColumnDefinition& column) {
-    return "CREATE INDEX " + quotedName(objectName("ix", table, column.name)) + " ON " +
-           quotedName(table) + " (" + quotedName(column.name) + ")";
+std::vector<std::string> indexStatements(const std::string& table, const ColumnDefinition& column) {
+    const auto create = [&](std::string_view prefix, const std::string& columns) {
+        return "CREATE INDEX " + quotedName(objectName(prefix, table, column.name)) + " ON " +
+               quotedName(table) + " (" + columns + ")";
+    };
+    std::vector<std::string> statements;
+    if (column.indexed) {
+        statements.push_back(create("ix", quotedName(column.name)));
+    }
+    if (column.sorted) {
+        statements.push_back(create("sx", quotedName(column.name) + ", \"id\""));
+    }
+    return statements;
 }
 
 // Проверка откладывается до конца транзакции: связанные записи можно сохранять в любом порядке.
@@ -116,17 +127,20 @@ struct ColumnPlace {
     std::string column;
 };
 
-// Переименовывает индекс и внешний ключ колонки, если они есть. table - имя таблицы сейчас.
+// Переименовывает индексы и внешний ключ колонки, если они есть. table - имя таблицы сейчас.
 // Со старыми именами нельзя было бы снова завести колонку или таблицу с прежним названием.
-// Есть ли у колонки индекс и внешний ключ, отсюда не всегда видно, поэтому проверяет сама СУБД.
+// Есть ли у колонки индексы и внешний ключ, отсюда не всегда видно, поэтому проверяет сама СУБД.
 std::string renameColumnObjects(const std::string& table, const ColumnPlace& from,
                                 const ColumnPlace& to) {
-    const std::string index = objectName("ix", from.table, from.column);
+    std::string sql = "DO $$ BEGIN\n";
+    for (const std::string_view prefix : {"ix", "sx"}) {
+        const std::string index = objectName(prefix, from.table, from.column);
+        sql += "IF to_regclass(" + quoteText(quotedName(index)) +
+               ") IS NOT NULL THEN\n    ALTER INDEX " + quotedName(index) + " RENAME TO " +
+               quotedName(objectName(prefix, to.table, to.column)) + ";\nEND IF;\n";
+    }
     const std::string key = objectName("fk", from.table, from.column);
-    return "DO $$ BEGIN\nIF to_regclass(" + quoteText(quotedName(index)) +
-           ") IS NOT NULL THEN\n    ALTER INDEX " + quotedName(index) + " RENAME TO " +
-           quotedName(objectName("ix", to.table, to.column)) +
-           ";\nEND IF;\nIF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass(" +
+    return sql + "IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass(" +
            quoteText(quotedName(table)) + ") AND conname = " + quoteText(key) +
            ") THEN\n    ALTER TABLE " + quotedName(table) + " RENAME CONSTRAINT " +
            quotedName(key) + " TO " + quotedName(objectName("fk", to.table, to.column)) +
@@ -264,8 +278,8 @@ PostgresDialect::createTables(const std::vector<TableDefinition>& tables) const 
     for (const TableDefinition& table : tables) {
         statements.push_back(createTable(table));
         for (const ColumnDefinition& column : table.columns) {
-            if (column.indexed) {
-                statements.push_back(indexStatement(table.name, column));
+            for (std::string& statement : indexStatements(table.name, column)) {
+                statements.push_back(std::move(statement));
             }
         }
     }
@@ -296,7 +310,7 @@ std::vector<std::string> PostgresDialect::renameTable(const TableDefinition& act
                 "    EXECUTE format('ALTER TABLE %I RENAME CONSTRAINT %I TO %I', " +
                 quoteText(newName) + ", old_key, " + quoteText(key) + ");\nEND IF;\nEND $$");
         }
-        if (column.indexed || column.reference) {
+        if (column.indexed || column.sorted || column.reference) {
             statements.push_back(
                 renameColumnObjects(newName, {actual.name, column.name}, {newName, column.name}));
         }
@@ -315,8 +329,8 @@ std::vector<std::string> PostgresDialect::addColumn(const std::string& table,
                                                     const ColumnDefinition& column) const {
     std::vector<std::string> statements = {"ALTER TABLE " + quotedName(table) + " ADD COLUMN " +
                                            columnSql(column)};
-    if (column.indexed) {
-        statements.push_back(indexStatement(table, column));
+    for (std::string& statement : indexStatements(table, column)) {
+        statements.push_back(std::move(statement));
     }
     if (column.reference) {
         statements.push_back(foreignKeyStatement(table, column));
@@ -351,12 +365,13 @@ std::vector<std::string> PostgresDialect::dropNotNull(const std::string& table,
 
 std::vector<std::string> PostgresDialect::createIndex(const std::string& table,
                                                       const ColumnDefinition& column) const {
-    return {indexStatement(table, column)};
+    return indexStatements(table, column);
 }
 
 std::vector<std::string> PostgresDialect::dropIndex(const std::string& table,
                                                     const std::string& column) const {
-    return {"DROP INDEX IF EXISTS " + quotedName(objectName("ix", table, column))};
+    return {"DROP INDEX IF EXISTS " + quotedName(objectName("ix", table, column)) + ", " +
+            quotedName(objectName("sx", table, column))};
 }
 
 std::vector<std::string> PostgresDialect::addReference(const std::string& table,
@@ -458,7 +473,7 @@ std::optional<Conversion> PostgresDialect::conversion(const std::string& column,
     return std::nullopt;
 }
 
-// Индекс и внешний ключ колонки PostgreSQL удаляет сам.
+// Индексы и внешний ключ колонки PostgreSQL удаляет сам.
 std::vector<std::string> PostgresDialect::dropColumn(const std::string& table,
                                                      const std::string& column) const {
     return {"ALTER TABLE " + quotedName(table) + " DROP COLUMN " + quotedName(column)};
@@ -518,6 +533,76 @@ std::string PostgresDialect::selectPartRows(const std::string& table,
                                             const std::vector<std::string>& columns) const {
     return "SELECT " + nameList(columns) + " FROM " + quotedName(table) +
            " WHERE \"record_id\" = $1 ORDER BY \"line_number\", \"id\"";
+}
+
+// Представление - вложенным запросом: он выполняется только для строк, которые попали в часть, и
+// всегда по первичному ключу. Соединение планировщик мог бы начать с чтения всей таблицы.
+std::string PostgresDialect::selectList(const ListSelect& list) const {
+    const auto column = [](const std::string& name) { return "t." + quotedName(name); };
+    std::string columns;
+    for (const ListSelect::Column& item : list.columns) {
+        columns += (columns.empty() ? "" : ", ") + column(item.name);
+        if (!item.presentation.empty()) {
+            columns += ", (SELECT p." + quotedName(item.presentation) + " FROM " +
+                       quotedName(item.target) + " p WHERE p.\"id\" = " + column(item.name) + ")";
+        }
+    }
+
+    std::size_t parameters = 0;
+    const auto next = [&parameters] { return parameter(++parameters); };
+    std::vector<std::string> conditions;
+    for (const ListSelect::Condition& condition : list.conditions) {
+        const std::string name = column(condition.column);
+        switch (condition.comparison) {
+        case kernel::Comparison::Equal:
+            conditions.push_back(name + " = " + next());
+            break;
+        case kernel::Comparison::NotEqual:
+            conditions.push_back(name + " IS DISTINCT FROM " + next());
+            break;
+        case kernel::Comparison::Greater:
+            conditions.push_back(name + " > " + next());
+            break;
+        case kernel::Comparison::Less:
+            conditions.push_back(name + " < " + next());
+            break;
+        case kernel::Comparison::Empty:
+            conditions.push_back(name + " IS NULL");
+            break;
+        case kernel::Comparison::NotEmpty:
+            conditions.push_back(name + " IS NOT NULL");
+            break;
+        case kernel::Comparison::Contains:
+            conditions.push_back("strpos(lower(" + name + "), lower(" + next() + ")) > 0");
+            break;
+        }
+    }
+    if (!list.withDeleted) {
+        conditions.push_back("NOT t.\"deleted\"");
+    }
+    const bool byId = list.sort == kernel::kRecordId;
+    const std::string sort = column(list.sort);
+    if (!byId) {
+        conditions.push_back(sort + (list.emptySort ? " IS NULL" : " IS NOT NULL"));
+    }
+    if (list.after) {
+        const std::string direction = list.descending ? " < " : " > ";
+        if (byId || list.emptySort) {
+            conditions.push_back("t.\"id\"" + direction + next());
+        } else {
+            const std::string value = next();
+            conditions.push_back("(" + sort + ", t.\"id\")" + direction + "(" + value + ", " +
+                                 next() + ")");
+        }
+    }
+    std::string condition;
+    for (const std::string& item : conditions) {
+        condition += (condition.empty() ? "" : " AND ") + item;
+    }
+    const std::string direction = list.descending ? " DESC" : "";
+    return "SELECT " + columns + " FROM " + quotedName(list.table) + " t" + where(condition) +
+           " ORDER BY " + (byId ? std::string() : sort + direction + ", ") + "t.\"id\"" +
+           direction + " LIMIT " + std::to_string(list.limit);
 }
 
 std::string PostgresDialect::selectChanges() const {

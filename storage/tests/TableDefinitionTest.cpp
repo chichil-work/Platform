@@ -64,6 +64,9 @@ TEST(TableDefinition, DescribesRecordsAndTableParts) {
         EXPECT_TRUE(columnNamed(unit, "id").primaryKey);
         EXPECT_TRUE(columnNamed(unit, "created_by").notNull);
         EXPECT_EQ(columnNamed(unit, "created_by").reference, ColumnReference{"platform_user"});
+        // Индекс списка по умолчанию - у каждого Record (D-102).
+        EXPECT_TRUE(columnNamed(unit, "created_at").sorted);
+        EXPECT_FALSE(columnNamed(unit, "updated_at").sorted);
         // Обязательное поле Record в БД может быть пустым: его проверяет validate().
         EXPECT_FALSE(columnNamed(unit, "title").notNull);
     }
@@ -93,6 +96,8 @@ TEST(TableDefinition, MapsFieldTypes) {
     EXPECT_EQ(unit.type, ColumnType{ColumnKind::Uuid});
     EXPECT_EQ(unit.reference, ColumnReference{"trade_unit"});
     EXPECT_TRUE(unit.indexed);
+    EXPECT_TRUE(columnNamed(product, "price").sorted);
+    EXPECT_FALSE(columnNamed(product, "title").sorted);
 }
 
 TEST(TableDefinition, RequiresPlatformModule) {

@@ -126,7 +126,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-24</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-25</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -354,6 +354,7 @@ $S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код
   <p><b>Переименовать</b> поле, табличную часть или Record — поменяйте имя и перечислите прежние в <code>previousNames</code>. Прежние имена не удаляйте: по ним базы, которые ещё не обновлены, найдут колонку с данными, а прежняя сборка сервера вернёт имя обратно.</p>
   <pre>{.name = "base_price", .type = FieldType::decimal(15, 2), .previousNames = {"price"}},</pre>
   <p>Без подсказки переименование — это старое поле, отложенное в <code>__deleted</code> с данными, и новое пустое поле.</p>
+  <p><b>Список записей.</b> У поля, по которому сортируют, поставьте <code>.sortable = true</code>: при обновлении базы сервер построит индекс. В описании Record <code>listFields</code> — поля списка, <code>presentation</code> — поле, которым запись показывают в ссылках. Пример — <code>Product.cpp</code>, правила — в <a href="architecture.html#record-list">архитектуре</a>.</p>
   <p><b>Код обновления</b> — для того, что не сводится к одному полю (например, разбить ФИО на фамилию и имя), и для начальных данных. Увеличьте версию модуля в <code>modules/trade/server/src/TradeUpdates.cpp</code> и добавьте обработчик этой версии. Он выполняется, когда версия модуля в базе растёт, и может выполниться ещё раз после возврата на прежнюю сборку, поэтому повторный запуск не должен ничего ломать.</p>
   <pre>return {"trade", 3, {storage::sqlHandler(3, "fill_codes", {{storage::DatabaseEngine::PostgreSql,
     "UPDATE trade_product SET code = 'P-' || left(id::text, 8) WHERE code IS NULL"}})}};</pre>

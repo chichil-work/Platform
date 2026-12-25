@@ -51,34 +51,47 @@ TEST(DateTime, ParsesItsOwnText) {
     EXPECT_EQ(dateTime("1969-12-31T23:59:59.5Z").timePoint().time_since_epoch().count(), -500'000);
 }
 
-TEST(DateTime, RejectsInvalidText) {
-    const std::vector<std::string> invalid = {
-        "",
-        "Z",
-        "2026-12-16",
-        "2026-12-16T10:20:30",
-        "2026-12-16T10:20:30z",
-        "2026-12-16 10:20:30Z",
-        "2026-12-16T10:20:30+03:00",
-        "2026-12-16T10:20Z",
-        "2026-12-16T10:20:30.Z",
-        "2026-12-16T10:20:30.1234567Z",
-        "2026-12-16T10:20:30.12a456Z",
-        "2026-12-16T10:20:30,5Z",
-        "2026-02-30T10:20:30Z",
-        "2025-02-29T10:20:30Z",
-        "2026-13-01T10:20:30Z",
-        "2026-00-01T10:20:30Z",
-        "2026-12-00T10:20:30Z",
-        "2026-12-16T24:00:00Z",
-        "2026-12-16T10:60:30Z",
-        "2026-12-16T10:20:60Z",
-        "0000-01-01T00:00:00Z",
-        "-026-12-16T10:20:30Z",
-        "2026-12-16T10:20:30ZZ",
-    };
-    for (const std::string& text : invalid) {
-        EXPECT_FALSE(DateTime::parse(text).has_value()) << text;
+TEST(DateTime, RejectsInvalidValues) {
+    {
+        SCOPED_TRACE("текст");
+        const std::vector<std::string> invalid = {
+            "",
+            "Z",
+            "2026-12-16",
+            "2026-12-16T10:20:30",
+            "2026-12-16T10:20:30z",
+            "2026-12-16 10:20:30Z",
+            "2026-12-16T10:20:30+03:00",
+            "2026-12-16T10:20Z",
+            "2026-12-16T10:20:30.Z",
+            "2026-12-16T10:20:30.1234567Z",
+            "2026-12-16T10:20:30.12a456Z",
+            "2026-12-16T10:20:30,5Z",
+            "2026-02-30T10:20:30Z",
+            "2025-02-29T10:20:30Z",
+            "2026-13-01T10:20:30Z",
+            "2026-00-01T10:20:30Z",
+            "2026-12-00T10:20:30Z",
+            "2026-12-16T24:00:00Z",
+            "2026-12-16T10:60:30Z",
+            "2026-12-16T10:20:60Z",
+            "0000-01-01T00:00:00Z",
+            "-026-12-16T10:20:30Z",
+            "2026-12-16T10:20:30ZZ",
+        };
+        for (const std::string& text : invalid) {
+            EXPECT_FALSE(DateTime::parse(text).has_value()) << text;
+        }
+    }
+    {
+        SCOPED_TRACE("конструктор");
+        const DateTime::TimePoint first = dateTime("0001-01-01T00:00:00Z").timePoint();
+        const DateTime::TimePoint last = dateTime("9999-12-31T23:59:59.999999Z").timePoint();
+        const std::chrono::microseconds step{1};
+        EXPECT_NO_THROW(static_cast<void>(DateTime(first)));
+        EXPECT_NO_THROW(static_cast<void>(DateTime(last)));
+        EXPECT_THROW(static_cast<void>(DateTime(first - step)), KernelError);
+        EXPECT_THROW(static_cast<void>(DateTime(last + step)), KernelError);
     }
 }
 
@@ -88,14 +101,4 @@ TEST(DateTime, Compares) {
     EXPECT_LT(earlier, later);
     EXPECT_NE(earlier, later);
     EXPECT_EQ(earlier, dateTime("2026-12-16T10:20:30.000000Z"));
-}
-
-TEST(DateTime, ConstructorChecksYear) {
-    const DateTime::TimePoint first = dateTime("0001-01-01T00:00:00Z").timePoint();
-    const DateTime::TimePoint last = dateTime("9999-12-31T23:59:59.999999Z").timePoint();
-    const std::chrono::microseconds step{1};
-    EXPECT_NO_THROW(static_cast<void>(DateTime(first)));
-    EXPECT_NO_THROW(static_cast<void>(DateTime(last)));
-    EXPECT_THROW(static_cast<void>(DateTime(first - step)), KernelError);
-    EXPECT_THROW(static_cast<void>(DateTime(last + step)), KernelError);
 }

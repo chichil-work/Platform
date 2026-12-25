@@ -103,6 +103,7 @@ void toProto(const storage::TableDefinition& table, pb::TableStart& start) {
         target.set_not_null(column.notNull);
         target.set_primary_key(column.primaryKey);
         target.set_indexed(column.indexed);
+        target.set_sorted(column.sorted);
         if (column.reference) {
             target.set_reference_table(column.reference->table);
             target.set_reference_cascade(column.reference->cascade);
@@ -373,6 +374,7 @@ storage::TableDefinition fromProto(const pb::TableStart& start, const FrameReade
         added.notNull = column.not_null();
         added.primaryKey = column.primary_key();
         added.indexed = column.indexed();
+        added.sorted = column.sorted();
         if (!column.reference_table().empty()) {
             added.reference =
                 storage::ColumnReference{column.reference_table(), column.reference_cascade()};
