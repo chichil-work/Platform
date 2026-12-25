@@ -82,7 +82,7 @@ target_link_libraries(platform_server_core
     PUBLIC platform::kernel platform::protocol platform::storage Threads::Threads
     PRIVATE platform::transport platform_server_backup_proto OpenSSL::Crypto
 )
-# Все модули, которые добавил platform_add_module (D-058).
+# Серверные части всех модулей (D-058).
 platform_link_modules(platform_server_core)
 platform_set_warnings(platform_server_core)
 platform_asio_sources(src/NetworkServer.cpp src/network/Notifications.cpp

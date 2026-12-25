@@ -99,6 +99,7 @@ find kernel protocol storage modules server client -name '*.cpp' -print0 | xargs
 | Опция | По умолчанию | Что делает |
 |---|---|---|
 | `PLATFORM_BUILD_TESTS` | `ON` | Собирать тесты |
+| `PLATFORM_BUILD_SERVER` | `ON` на Linux | Собирать сервер. `OFF` — только клиент, без PostgreSQL и libpqxx; на Windows пока только `OFF` |
 | `PLATFORM_FETCH_DEPENDENCIES` | `ON` | Скачивать GoogleTest, если его нет в системе |
 | `PLATFORM_WARNINGS_AS_ERRORS` | `OFF` | Считать предупреждения ошибками |
 | `PLATFORM_ENABLE_SANITIZERS` | `OFF` | Включить ASan и UBSan (GCC и Clang) |

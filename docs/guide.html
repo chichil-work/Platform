@@ -109,6 +109,7 @@
   <div class="sub">Инструкции</div>
   <a href="#setup">Подготовка машины</a>
   <a href="#stand">Стенд архитектора</a>
+  <a href="#windows-setup">Машина с Windows</a>
   <a href="#build">Сборка и тесты</a>
   <a href="#run">Запуск сервера</a>
   <a href="#infobases">Информационные базы</a>
@@ -191,6 +192,35 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <pre>sudo rm /home/cl/.ssh/authorized_keys</pre>
 </section>
 <!-- END:stand -->
+
+<!-- BEGIN:windows-setup -->
+<section id="windows-setup">
+  <h2>Машина с Windows</h2>
+  <p>Один раз на машине, где собирается клиент под Windows (D-105, D-109). Команды — в PowerShell.</p>
+  <h3>1. Что нужно</h3>
+  <ul>
+    <li>Windows 11 x64, лучше с последними обновлениями: Visual Studio 2026 рассчитана на версии, которые Microsoft ещё поддерживает. Версию покажет команда <code>winver</code>.</li>
+    <li>Около 15 ГБ на диске <code>C:</code> и права администратора на время установки.</li>
+    <li>Git: vcpkg скачивает им описания библиотек.</li>
+  </ul>
+  <h3>2. Visual Studio 2026 Build Tools</h3>
+  <p>Компиляторы MSVC и Clang, Windows SDK, CMake с Ninja и vcpkg. Сама среда Visual Studio не ставится. Скачать установщик с сайта Microsoft:</p>
+  <pre>Invoke-WebRequest https://aka.ms/vs/stable/vs_buildtools.exe -OutFile "$env:USERPROFILE\Downloads\vs_buildtools.exe"</pre>
+  <p>Запустить его. Windows спросит разрешение администратора, дальше окно показывает ход установки и ни о чём не спрашивает:</p>
+  <pre>&amp; "$env:USERPROFILE\Downloads\vs_buildtools.exe" --passive --norestart `
+  --add Microsoft.VisualStudio.Workload.VCTools `
+  --add Microsoft.VisualStudio.Component.VC.Tools.x86.x64 `
+  --add Microsoft.VisualStudio.Component.VC.Llvm.Clang `
+  --add Microsoft.VisualStudio.Component.VC.CMake.Project `
+  --add Microsoft.VisualStudio.Component.Vcpkg `
+  --add Microsoft.VisualStudio.Component.Windows11SDK.26100</pre>
+  <h3>3. Проверка</h3>
+  <p>Когда окно установщика закроется. Команда печатает каталог установки, только если стоят и MSVC, и Clang, и vcpkg:</p>
+  <pre>&amp; "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Llvm.Clang Microsoft.VisualStudio.Component.Vcpkg -property installationPath</pre>
+  <p>Ничего не напечаталось — установка не закончена или чего-то не хватает. Недостающее добавляется к готовой установке, например Clang:</p>
+  <pre>Start-Process -Verb RunAs "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" -ArgumentList 'modify --installPath "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools" --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --passive --norestart'</pre>
+</section>
+<!-- END:windows-setup -->
 
 <!-- BEGIN:build -->
 <section id="build">
@@ -489,12 +519,17 @@ kernel::RecordDescriptor Supplier::describe() {
   <pre>#include &lt;platform/storage/ModuleEntry.hpp&gt;
 ...
 PLATFORM_SERVER_MODULE(acme, platform::acme::AcmeServerModule)</pre>
-  <p><b>3. CMakeLists.txt модуля</b> — как <code>modules/trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>, последней строкой:</p>
+  <p><b>3. CMakeLists.txt модуля</b> — как <code>modules/trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>. Модуль регистрируют два вызова:</p>
   <pre>platform_add_module(acme
-    SERVER_TARGET platform_acme_server
     SHARED_TARGET platform_acme
     SHARED_CLASS platform::acme::AcmeModule
-    SHARED_HEADER platform/acme/AcmeModule.hpp)</pre>
+    SHARED_HEADER platform/acme/AcmeModule.hpp)
+
+if(PLATFORM_BUILD_SERVER)
+    # цель platform_acme_server
+    platform_add_server_module(acme platform_acme_server)
+endif()</pre>
+  <p>Серверная часть — внутри <code>if</code>: клиент собирается и без сервера, тогда <code>platform::storage</code> нет (D-108).</p>
   <p><code>SHARED_*</code> — общая часть модуля: её цель, класс и заголовок. Только она попадает в <code>platform_client</code> (D-086), поэтому зависит лишь от <code>platform::kernel</code>.</p>
   <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиента собирают с теми же модулями, что и сервер, иначе он получит «Модули клиента не такие, как на сервере».</p>
   <p><b>4. Собрать платформу с модулем.</b> Путь — абсолютный, несколько каталогов — через <code>;</code>:</p>

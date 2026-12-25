@@ -18,8 +18,9 @@ struct ModuleEntry {
 
 } // namespace platform::storage
 
-// Точка входа серверной части модуля (D-058): один раз в .cpp цели SERVER_TARGET, вне
-// пространств имён. name - имя из platform_add_module, type - класс ServerModule модуля:
+// Точка входа серверной части модуля (D-058): один раз в .cpp цели, которую получил
+// platform_add_server_module, вне пространств имён. name - имя из platform_add_module,
+// type - класс ServerModule модуля:
 //   PLATFORM_SERVER_MODULE(trade, platform::trade::TradeServerModule)
 // Пока модули собираются вместе с сервером, у каждой точки входа своё имя. Когда модули станут
 // загружаемыми библиотеками, поменяется только этот макрос.
