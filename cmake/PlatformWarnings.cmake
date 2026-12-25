@@ -4,27 +4,32 @@
 option(PLATFORM_WARNINGS_AS_ERRORS "Считать предупреждения компилятора ошибками" OFF)
 
 function(platform_set_warnings target)
-    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-        target_compile_options(${target} PRIVATE
-            -Wall
-            -Wextra
-            -Wpedantic
-            -Wshadow
-            -Wconversion
-            -Wsign-conversion
-            -Wnon-virtual-dtor
-            -Wold-style-cast
-            -Woverloaded-virtual
-            -Wcast-align
-            -Wnull-dereference
-        )
-        if(PLATFORM_WARNINGS_AS_ERRORS)
-            target_compile_options(${target} PRIVATE -Werror)
-        endif()
-    elseif(MSVC)
+    # Эти понимают и GCC, и Clang на любой ОС.
+    set(strict
+        -Wpedantic
+        -Wshadow
+        -Wconversion
+        -Wsign-conversion
+        -Wnon-virtual-dtor
+        -Wold-style-cast
+        -Woverloaded-virtual
+        -Wcast-align
+        -Wnull-dereference
+    )
+    # MSVC верно и для clang-cl. Для него -Wall - все предупреждения, какие есть, а /W4 - то же, что
+    # -Wall и -Wextra у обычного Clang.
+    if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive-)
+        if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+            target_compile_options(${target} PRIVATE ${strict})
+        endif()
         if(PLATFORM_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE /WX)
+        endif()
+    elseif(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(${target} PRIVATE -Wall -Wextra ${strict})
+        if(PLATFORM_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE -Werror)
         endif()
     endif()
 endfunction()

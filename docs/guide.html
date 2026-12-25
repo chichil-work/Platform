@@ -224,7 +224,7 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <p>В меню «Пуск» откройте <code>x64 Native Tools Command Prompt for VS</code>: в этом окне уже настроены компилятор, CMake, Ninja и vcpkg. В обычном PowerShell пресеты не работают. Перейдите в каталог проекта и соберите:</p>
   <pre>cd /d Z:\путь\к\Platform
 cmake --preset windows-debug &amp;&amp; cmake --build --preset windows-debug &amp;&amp; ctest --preset windows-debug</pre>
-  <p>Оптимизированная сборка — то же с <code>windows-release</code>.</p>
+  <p>Оптимизированная сборка — то же с <code>windows-release</code>, компилятором Clang — с <code>windows-clang</code>.</p>
   <ul>
     <li>Первый запуск идёт долго, 35–40 минут: vcpkg скачивает и собирает OpenSSL, Protobuf, Boost.Asio и GoogleTest. Дальше они берутся готовыми.</li>
     <li>Всё лежит в <code>C:\platform-build</code>: сборки, а в <code>vcpkg_installed</code> — библиотеки. Каталог можно удалить целиком.</li>
@@ -564,7 +564,7 @@ git status --short</pre>
   <pre>git add -A
 git commit -m "Что сделано"
 git push origin dev</pre>
-  <p>После push проверьте на GitHub, во вкладке Actions, что CI зелёный.</p>
+  <p>После push проверьте на GitHub, во вкладке Actions, что CI зелёный. Задание <code>windows-2025</code> обычно идёт несколько минут. Когда готовых библиотек в кэше GitHub нет — в первый раз, после смены их версий или после обновления образа, — около часа.</p>
 </section>
 <!-- END:commit -->
 

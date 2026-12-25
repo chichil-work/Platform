@@ -59,6 +59,62 @@ jobs:
           PLATFORM_TEST_POSTGRES: host=/var/run/postgresql
         run: ctest --preset ${{ matrix.preset }} ${{ matrix.tests }} --no-tests=error
 
+  windows:
+    name: Build and test (windows-2025)
+    runs-on: windows-2025
+    # Обычно несколько минут. Без готовых библиотек в кэше vcpkg собирает их около 40 минут.
+    timeout-minutes: 90
+    env:
+      # Готовые библиотеки хранит кэш GitHub, второй кэш vcpkg не нужен.
+      VCPKG_BINARY_SOURCES: clear
+    steps:
+      - uses: actions/checkout@v5
+
+      # Дальше все шаги работают как в окне x64 Native Tools.
+      - name: Set up Visual Studio environment
+        id: vs
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Llvm.Clang Microsoft.VisualStudio.Component.Vcpkg -property installationPath
+          if (-not $vs) { throw 'Visual Studio with Clang and vcpkg not found' }
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            $name, $value = $_ -split '=', 2
+            if ([Environment]::GetEnvironmentVariable($name) -cne $value) { "$name=$value" >> $env:GITHUB_ENV }
+          }
+          "image=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+      # Нет точного ключа - берётся последний кэш, и vcpkg пересобирает только то, что устарело.
+      - name: Restore libraries
+        id: libraries
+        uses: actions/cache/restore@v5
+        with:
+          path: C:/platform-build/vcpkg_installed
+          key: vcpkg-${{ steps.vs.outputs.image }}-${{ hashFiles('vcpkg.json', 'CMakePresets.json') }}
+          restore-keys: vcpkg-
+
+      - name: Install libraries and configure
+        id: configure
+        run: cmake --preset windows-debug
+
+      # До сборки: упавший тест не должен стоить повторной сборки библиотек.
+      - name: Save libraries
+        if: steps.libraries.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: C:/platform-build/vcpkg_installed
+          key: ${{ steps.libraries.outputs.cache-primary-key }}
+
+      # Каждый пресет - даже если упал предыдущий: ошибки всех видны за один push.
+      - name: Build and test windows-debug
+        run: cmake --build --preset windows-debug && ctest --preset windows-debug --no-tests=error
+
+      - name: Build and test windows-release
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --preset windows-release && cmake --build --preset windows-release && ctest --preset windows-release --no-tests=error
+
+      - name: Build and test windows-clang
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --preset windows-clang && cmake --build --preset windows-clang && ctest --preset windows-clang --no-tests=error
+
   format:
     name: Check format
     runs-on: ubuntu-24.04

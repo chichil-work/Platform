@@ -8,7 +8,7 @@
 
 - Linux: и для сервера, и для клиента. Под Windows пока собираются только ядро, протокол и описания модулей; клиент — этап 5, подготовка машины — `docs/guide.html`, «Машина с Windows»
 - CMake ≥ 3.22
-- C++20: GCC 13 (Ubuntu 24.04) или GCC 15 (Ubuntu 26.04), CI собирает на обеих; другие компиляторы не проверяются
+- C++20: GCC 13 (Ubuntu 24.04) или GCC 15 (Ubuntu 26.04), под Windows — MSVC и Clang из Visual Studio 2026. CI собирает всеми четырьмя, другие компиляторы не проверяются
 - Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)
 - Boost ≥ 1.81 (Asio) и OpenSSL 3: пакеты `libboost-dev libssl-dev` (Debian/Ubuntu)
 - PostgreSQL 16 или 18: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)

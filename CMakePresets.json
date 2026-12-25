@@ -88,6 +88,18 @@
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_COMPILER": "cl"
       }
+    },
+    {
+      "name": "windows-clang",
+      "displayName": "Windows: Clang, Release, /WX",
+      "inherits": "windows-base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": {
+          "type": "FILEPATH",
+          "value": "$env{VCINSTALLDIR}Tools/Llvm/x64/bin/clang-cl.exe"
+        }
+      }
     }
   ],
   "buildPresets": [
@@ -120,6 +132,16 @@
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
+      "targets": [
+        "platform_transport",
+        "platform_kernel_tests",
+        "platform_protocol_tests",
+        "platform_trade_tests"
+      ]
+    },
+    {
+      "name": "windows-clang",
+      "configurePreset": "windows-clang",
       "targets": [
         "platform_transport",
         "platform_kernel_tests",
@@ -182,6 +204,16 @@
     {
       "name": "windows-release",
       "configurePreset": "windows-release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "jobs": 4
+      }
+    },
+    {
+      "name": "windows-clang",
+      "configurePreset": "windows-clang",
       "output": {
         "outputOnFailure": true
       },

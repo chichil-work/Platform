@@ -27,6 +27,10 @@ add_custom_command(
 add_library(platform_protocol_proto STATIC ${generatedFiles})
 target_include_directories(platform_protocol_proto SYSTEM PUBLIC "${generatedRoot}")
 target_link_libraries(platform_protocol_proto PUBLIC protobuf::libprotobuf)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    # Protobuf сам берёт смещения полей в таких классах, а Clang предупреждает об этом и без флагов.
+    target_compile_options(platform_protocol_proto PRIVATE -Wno-invalid-offsetof)
+endif()
 
 add_library(platform_protocol STATIC
     include/platform/protocol/Protocol.hpp
