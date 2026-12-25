@@ -2,6 +2,7 @@
 #include <platform/storage/RecordList.hpp>
 #include <platform/storage/TableDefinition.hpp>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -55,6 +56,8 @@ void checkCondition(const kernel::RecordDescriptor& record,
             text->empty()) {
             fail(record.name, name + " - искать текст можно только в строке, и он не пуст");
         }
+        // Не тип поля: искать можно и текст длиннее, чем помещается в нём.
+        requireType(record, name, FieldType::text(), condition.value);
         return;
     }
     case Comparison::Greater:
@@ -108,6 +111,9 @@ kernel::ListPage readList(Transaction& transaction, const SqlDialect& dialect,
         fail(record->name, "в части может быть от 1 до " + std::to_string(kernel::kMaxListRows) +
                                " строк, а не " + std::to_string(query.limit));
     }
+    if (query.conditions.size() > kernel::kMaxListConditions) {
+        fail(record->name, "условий больше " + std::to_string(kernel::kMaxListConditions));
+    }
 
     ListSelect select{.table = record->name,
                       .columns = {{"id"}, {"version"}, {"deleted"}, {kernel::kCreatedAt}},
@@ -123,7 +129,13 @@ kernel::ListPage readList(Transaction& transaction, const SqlDialect& dialect,
     std::vector<std::pair<ColumnKind, std::optional<ColumnKind>>> kinds;
     for (const std::string& name : query.fields) {
         const kernel::FieldDescriptor& field = requireField(*record, name);
+        if (std::count(query.fields.begin(), query.fields.end(), name) > 1) {
+            fail(record->name, "поле " + name + " повторяется");
+        }
         ListSelect::Column column{name};
+        if (field.type.kind() == FieldKind::Text) {
+            column.maxLength = kernel::kMaxListText;
+        }
         std::optional<ColumnKind> presentation;
         if (field.type.kind() == FieldKind::Reference) {
             const auto target = schema.get(field.type.targetRecord());

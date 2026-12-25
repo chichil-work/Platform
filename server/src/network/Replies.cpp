@@ -162,6 +162,17 @@ kernel::Uuid readFetchPostponed(const v1::FetchPostponed& request) {
     return readId(request.id());
 }
 
+kernel::ListQuery readListQuery(const v1::List& request, const kernel::Schema& schema) {
+    if (!schema.find(request.record())) {
+        throw InvalidRequest("Неизвестный Record «" + request.record() + "»");
+    }
+    try {
+        return protocol::fromMessage(request);
+    } catch (const protocol::ProtocolError& error) {
+        throw InvalidRequest(error.what());
+    }
+}
+
 v1::Envelope takeNotify(ChangeQueue& queue) {
     v1::Envelope message;
     v1::Notify& notify = *message.mutable_notify();
@@ -233,6 +244,15 @@ void setPostponedDraft(v1::Envelope& reply, const std::optional<protocol::Draft>
     v1::PostponedDraft& message = *reply.mutable_postponed_draft();
     if (draft) {
         protocol::toMessage(*draft, *message.mutable_draft());
+    }
+}
+
+void setListed(v1::Envelope& reply, const kernel::ListPage& page) {
+    protocol::toMessage(page, *reply.mutable_listed());
+    if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
+        reply.clear_listed();
+        setError(reply, ErrorCode::ResponseTooLarge,
+                 "Строки списка не помещаются в один ответ, запросите меньше строк");
     }
 }
 

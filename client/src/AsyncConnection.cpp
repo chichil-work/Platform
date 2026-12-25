@@ -426,6 +426,14 @@ void AsyncConnection::fetchPostponed(const kernel::Uuid& id,
                                                 &readPostponedDraft, std::move(done)));
 }
 
+void AsyncConnection::list(const kernel::ListQuery& query, Callback<kernel::ListPage> done) {
+    state_->send(listRequest(query),
+                 state_->finishWith<kernel::ListPage>(
+                     [fields = query.fields.size(), limit = query.limit](
+                         const v1::Envelope& reply) { return readListed(reply, fields, limit); },
+                     std::move(done)));
+}
+
 Traffic AsyncConnection::traffic() const noexcept {
     return {state_->sent, state_->received};
 }

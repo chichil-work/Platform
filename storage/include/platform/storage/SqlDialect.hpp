@@ -48,6 +48,8 @@ struct ListSelect {
         // Пусто - не нужно.
         std::string target = {};
         std::string presentation = {};
+        // Строка длиннее стольких символов обрезается, в конце - многоточие. 0 - не обрезать.
+        std::size_t maxLength = 0;
     };
     struct Condition {
         std::string column;

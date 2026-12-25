@@ -170,6 +170,7 @@ TEST_F(InfobaseTest, ClientFetches) {
     connection.openInfobase(name_, firstVersion());
     const FetchItem admin{std::string(PlatformUser::kRecordName), kAdministratorUserId};
     EXPECT_EQ(refusal([&] { connection.fetch({admin}); }), ErrorCode::BadRequest);
+    EXPECT_EQ(refusal([&] { connection.list({.record = admin.record}); }), ErrorCode::BadRequest);
     connection.login("admin", "секрет");
 
     const std::vector<FetchResult> first =
@@ -501,6 +502,35 @@ TEST_F(InfobaseTest, ServerSurvivesLostConnections) {
     client.openInfobase(name_, schema);
     client.login("admin", "секрет");
     EXPECT_EQ(client.fetch({bolt}).at(0).status, FetchStatus::Changed);
+
+    {
+        SCOPED_TRACE("оборвалось только подключение, на котором сохраняется пакет");
+        Record product = Record::fromSnapshot(schema.get("trade_product"),
+                                              client.fetch({bolt}).at(0).snapshot.value());
+        product.set("title", std::string("Гайка"));
+        std::future<std::vector<SavedRecord>> saving;
+        // Объявлены после saving: при неудаче блокировка снимается раньше, чем ждут ответа.
+        const auto blocker = server()->connect("infobase_" + name_);
+        auto lock = blocker->begin();
+        lock->execute("LOCK TABLE trade_product IN ACCESS EXCLUSIVE MODE");
+        saving = std::async(std::launch::async, [&client, &product] {
+            return client.commit({Uuid::generateV7(), {product.collectChanges()}});
+        });
+        const auto terminated = [this] {
+            return query(name_, "SELECT count(pg_terminate_backend(pid, 10000)) FROM "
+                                "pg_stat_activity WHERE datname = current_database() AND "
+                                "wait_event_type = 'Lock'") != "0";
+        };
+        const auto deadline = std::chrono::steady_clock::now() + 10s;
+        bool done = terminated();
+        while (!done && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+            done = terminated();
+        }
+        EXPECT_TRUE(done);
+        lock.reset();
+        EXPECT_EQ(saving.get().at(0).version, 2);
+    }
 
     // Обрывает и блокировку таблиц, и подключения пула, как перезапуск PostgreSQL. Ждёт, пока они
     // закроются.

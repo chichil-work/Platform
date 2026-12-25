@@ -10,7 +10,7 @@ namespace platform::storage {
 
 // Часть списка (D-097, D-102). Без права читать Record - пустая, как у пустой таблицы.
 // kernel::KernelError - запрос не подходит к описанию Record: нет поля, по нему нельзя сортировать,
-// значение не того типа, неверный размер части.
+// значение не того типа, неверный размер части, поле повторяется или условий слишком много.
 // Запросов к базе может быть два, поэтому transaction - от Connection::beginSnapshot().
 kernel::ListPage readList(Transaction& transaction, const SqlDialect& dialect,
                           const kernel::Schema& schema, const AccessRights& rights,

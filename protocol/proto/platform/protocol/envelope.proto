@@ -253,6 +253,29 @@ message PostponedDraft {
   Draft draft = 1;
 }
 
+// Часть списка записей (D-097, D-102), после входа.
+message List {
+  string record = 1;
+  repeated string fields = 2;
+  repeated ListCondition conditions = 3;
+  // Поле, "created_at" или "id".
+  string sort = 4;
+  bool descending = 5;
+  // Нет у первой части.
+  ListPosition after = 6;
+  // От 1 до 500.
+  uint32 limit = 7;
+  // И помеченные на удаление.
+  bool with_deleted = 8;
+}
+
+// Без права читать Record - пустой, как у пустой таблицы.
+message Listed {
+  repeated ListRow rows = 1;
+  // Для after. Нет - это последняя часть.
+  ListPosition next = 2;
+}
+
 message Envelope {
   // Номер запроса, его выбирает клиент. Ответ несёт номер своего запроса, сообщение по почину
   // сервера - 0.
@@ -282,5 +305,7 @@ message Envelope {
     PostponeResult postpone_result = 23;
     FetchPostponed fetch_postponed = 24;
     PostponedDraft postponed_draft = 25;
+    List list = 26;
+    Listed listed = 27;
   }
 }

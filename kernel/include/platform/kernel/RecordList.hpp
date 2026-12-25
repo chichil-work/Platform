@@ -54,12 +54,17 @@ struct ListPosition {
 };
 
 inline constexpr std::size_t kMaxListRows = 500;
+inline constexpr std::size_t kMaxListConditions = 100;
+// Поле вида Text приходит в список началом такой длины, за ним - многоточие. Целиком текст отдаёт
+// только сама запись.
+inline constexpr std::size_t kMaxListText = 200;
 
 struct ListQuery {
     std::string record;
-    // Поля Record, в этом порядке они придут в строках.
+    // Поля Record без повторов, в этом порядке они придут в строках. Обычно
+    // RecordDescriptor::listFields.
     std::vector<std::string> fields = {};
-    // Строка подходит, если выполнены все.
+    // Строка подходит, если выполнены все. Не больше kMaxListConditions.
     std::vector<ListCondition> conditions = {};
     ListSort sort = {};
     std::optional<ListPosition> after = {};

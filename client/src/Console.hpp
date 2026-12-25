@@ -2,6 +2,7 @@
 
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
+#include <platform/kernel/RecordList.hpp>
 
 #include <filesystem>
 #include <functional>
@@ -44,6 +45,7 @@ private:
     void notice(const std::string& text);
     void noticeUpdate(const RecordKey& key, RecordUpdate update);
     void noticeForm(const RecordKey& key, FormUpdate update);
+    void noticeLists();
     // Что вернулось из черновиков прошлого запуска. Последняя такая запись становится текущей.
     void printRecovered();
     // Выполняет задачи очереди, пока done не вернёт true. ConnectionError, если рабочее место
@@ -54,7 +56,12 @@ private:
 
     void run(const Arguments& arguments);
     void create(const std::string& name);
+    void open(const Arguments& arguments);
     void open(const RecordKey& key);
+    void list(const Arguments& arguments);
+    // Следующая часть последнего показанного списка.
+    void more();
+    void showListPart();
     void listOpened();
     void use(const std::string& number);
     void close(const Arguments& arguments);
@@ -72,6 +79,7 @@ private:
     void resolve(ConflictAction action);
     void choose(const std::string& number, Choice choice);
     void watch(const Arguments& arguments);
+    void showTraffic();
     void print(const std::vector<protocol::ChangedRecord>& changes);
     void print(const std::vector<Difference>& differences);
     void printConflict(const RecordKey& key);
@@ -108,6 +116,11 @@ private:
     // Что показала последняя команда postponed. Список мог с тех пор измениться, а номер всё равно
     // попадёт в ту запись, которую видел пользователь.
     std::vector<kernel::Uuid> numbered_;
+    // Последний показанный список: запрос следующей части и записи всех показанных строк.
+    std::optional<kernel::ListQuery> list_;
+    std::vector<RecordKey> rows_;
+    // Что уже показала команда traffic.
+    Traffic shownTraffic_;
 };
 
 // platform_client connect: выполняет строки input, пока не встретит quit или конец ввода.

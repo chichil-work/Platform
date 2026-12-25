@@ -3,6 +3,8 @@
 #include <platform/protocol/UuidBytes.hpp>
 #include <platform/protocol/records.pb.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -62,6 +64,28 @@ v1::RowChangeKind toProto(kernel::RowChangeKind kind) noexcept {
         return v1::ROW_CHANGE_KIND_REMOVED;
     }
     return v1::ROW_CHANGE_KIND_UNSPECIFIED;
+}
+
+constexpr std::array<std::pair<kernel::Comparison, v1::Comparison>, 7> kComparisons = {{
+    {kernel::Comparison::Equal, v1::COMPARISON_EQUAL},
+    {kernel::Comparison::NotEqual, v1::COMPARISON_NOT_EQUAL},
+    {kernel::Comparison::Greater, v1::COMPARISON_GREATER},
+    {kernel::Comparison::Less, v1::COMPARISON_LESS},
+    {kernel::Comparison::Empty, v1::COMPARISON_EMPTY},
+    {kernel::Comparison::NotEmpty, v1::COMPARISON_NOT_EMPTY},
+    {kernel::Comparison::Contains, v1::COMPARISON_CONTAINS},
+}};
+
+v1::Comparison toProto(kernel::Comparison comparison) noexcept {
+    const auto found =
+        std::find_if(kComparisons.begin(), kComparisons.end(),
+                     [comparison](const auto& pair) { return pair.first == comparison; });
+    return found == kComparisons.end() ? v1::COMPARISON_UNSPECIFIED : found->second;
+}
+
+void writePosition(const kernel::ListPosition& position, v1::ListPosition& message) {
+    std::visit(ValueWriter{*message.mutable_value()}, position.value);
+    message.set_id(uuidToBytes(position.id));
 }
 
 template <typename Message> std::string serialize(const Message& message) {
@@ -200,6 +224,57 @@ kernel::ChangeSet readChangeSet(const v1::ChangeSet& message) {
         changes.tableParts.push_back(std::move(part));
     }
     return changes;
+}
+
+kernel::Comparison readComparison(v1::Comparison comparison) {
+    const auto found =
+        std::find_if(kComparisons.begin(), kComparisons.end(),
+                     [comparison](const auto& pair) { return pair.second == comparison; });
+    if (found == kComparisons.end()) {
+        throw ProtocolError("Неизвестное условие списка: " +
+                            std::to_string(static_cast<int>(comparison)));
+    }
+    return found->first;
+}
+
+kernel::ListPosition readPosition(const v1::ListPosition& message) {
+    return {readValue(message.value()), readUuid(message.id())};
+}
+
+kernel::ListQuery readListQuery(const v1::List& message) {
+    kernel::ListQuery query{.record = message.record(),
+                            .fields = {message.fields().begin(), message.fields().end()},
+                            .sort = {message.sort(), message.descending()},
+                            .limit = message.limit(),
+                            .withDeleted = message.with_deleted()};
+    for (const v1::ListCondition& item : message.conditions()) {
+        const kernel::Comparison comparison = readComparison(item.comparison());
+        query.conditions.push_back({item.field(), comparison,
+                                    item.has_value() ? readValue(item.value()) : kernel::Value{}});
+    }
+    if (message.has_after()) {
+        query.after = readPosition(message.after());
+    }
+    return query;
+}
+
+kernel::ListPage readListPage(const v1::Listed& message) {
+    kernel::ListPage page;
+    page.rows.reserve(static_cast<std::size_t>(message.rows_size()));
+    for (const v1::ListRow& item : message.rows()) {
+        kernel::ListRow row{readUuid(item.id()), item.version(), item.deleted(),
+                            readDateTime(item.created_at())};
+        for (const v1::ListCell& cell : item.cells()) {
+            row.cells.push_back({readValue(cell.value()), cell.has_presentation()
+                                                              ? readValue(cell.presentation())
+                                                              : kernel::Value{}});
+        }
+        page.rows.push_back(std::move(row));
+    }
+    if (message.has_next()) {
+        page.next = readPosition(message.next());
+    }
+    return page;
 }
 
 // Разбирает байты и переводит сообщение в тип Kernel. Наружу выходит только ProtocolError.
@@ -351,6 +426,66 @@ Postponed fromMessage(const v1::Postponed& message) {
     try {
         return {readUuid(message.id()), message.record(), readUuid(message.record_id()),
                 readDateTime(message.postponed_at())};
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
+void toMessage(const kernel::ListQuery& query, v1::List& message) {
+    message.set_record(query.record);
+    for (const std::string& field : query.fields) {
+        message.add_fields(field);
+    }
+    for (const kernel::ListCondition& condition : query.conditions) {
+        v1::ListCondition& item = *message.add_conditions();
+        item.set_field(condition.field);
+        item.set_comparison(toProto(condition.comparison));
+        if (!kernel::isNull(condition.value)) {
+            std::visit(ValueWriter{*item.mutable_value()}, condition.value);
+        }
+    }
+    message.set_sort(query.sort.field);
+    message.set_descending(query.sort.descending);
+    if (query.after) {
+        writePosition(*query.after, *message.mutable_after());
+    }
+    // Слишком большое число сервер отвергнет, а не примет за другое.
+    message.set_limit(
+        static_cast<std::uint32_t>(std::min<std::size_t>(query.limit, kernel::kMaxListRows + 1)));
+    message.set_with_deleted(query.withDeleted);
+}
+
+kernel::ListQuery fromMessage(const v1::List& message) {
+    try {
+        return readListQuery(message);
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
+void toMessage(const kernel::ListPage& page, v1::Listed& message) {
+    for (const kernel::ListRow& row : page.rows) {
+        v1::ListRow& item = *message.add_rows();
+        item.set_id(uuidToBytes(row.id));
+        item.set_version(row.version);
+        item.set_deleted(row.deleted);
+        item.set_created_at(toMicroseconds(row.createdAt));
+        for (const kernel::ListCell& cell : row.cells) {
+            v1::ListCell& cellMessage = *item.add_cells();
+            std::visit(ValueWriter{*cellMessage.mutable_value()}, cell.value);
+            if (!kernel::isNull(cell.presentation)) {
+                std::visit(ValueWriter{*cellMessage.mutable_presentation()}, cell.presentation);
+            }
+        }
+    }
+    if (page.next) {
+        writePosition(*page.next, *message.mutable_next());
+    }
+}
+
+kernel::ListPage fromMessage(const v1::Listed& message) {
+    try {
+        return readListPage(message);
     } catch (const kernel::KernelError& error) {
         throw ProtocolError(error.what());
     }

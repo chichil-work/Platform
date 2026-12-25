@@ -38,6 +38,8 @@ add_library(platform_client_console STATIC
     src/ClientModules.hpp
     src/Console.cpp
     src/Console.hpp
+    src/ConsoleInput.cpp
+    src/ConsoleInput.hpp
 )
 add_library(platform::client_console ALIAS platform_client_console)
 

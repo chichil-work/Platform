@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
@@ -57,6 +58,8 @@ struct PostponeRequest {
 PostponeRequest readPostpone(const protocol::v1::Postpone& request, const kernel::Schema& schema);
 // InvalidRequest: неверный id.
 kernel::Uuid readFetchPostponed(const protocol::v1::FetchPostponed& request);
+// InvalidRequest: неверные значения или Record не из schema.
+kernel::ListQuery readListQuery(const protocol::v1::List& request, const kernel::Schema& schema);
 
 // Notify из начала очереди, не больше protocol::kMaxNotifyRecords записей; они из неё убираются.
 protocol::v1::Envelope takeNotify(ChangeQueue& queue);
@@ -67,6 +70,8 @@ void setCommitted(protocol::v1::Envelope& reply, const std::vector<protocol::Sav
 void setWorkspace(protocol::v1::Envelope& reply, const protocol::WorkspaceState& state);
 void setPostponeResult(protocol::v1::Envelope& reply, const protocol::PostponeResult& result);
 void setPostponedDraft(protocol::v1::Envelope& reply, const std::optional<protocol::Draft>& draft);
+// Если строки не помещаются в одно сообщение, вместо них - отказ ResponseTooLarge.
+void setListed(protocol::v1::Envelope& reply, const kernel::ListPage& page);
 // CommitRejected: ни одна запись пакета не сохранена.
 void setConflict(protocol::v1::Envelope& reply, const storage::RecordConflict& conflict);
 void setValidationFailure(protocol::v1::Envelope& reply,

@@ -2,6 +2,7 @@
 
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
@@ -69,6 +70,9 @@ public:
                                       const std::optional<kernel::Uuid>& replaces = {});
     // nullopt - такого отложенного нет. Чужое от него не отличить.
     std::optional<protocol::Draft> fetchPostponed(const kernel::Uuid& id);
+    // Часть списка записей (D-097, D-102). Без права читать Record - пустая, как у пустой таблицы.
+    // ServerError с кодом BadRequest - запрос не подходит к описанию Record.
+    kernel::ListPage list(const kernel::ListQuery& query);
     // Сервер закрывает соединение после 60 минут без сообщений, ping его продлевает.
     void ping();
 

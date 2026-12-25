@@ -1,9 +1,14 @@
 #include <platform/kernel/PlatformModule.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/RecordMessages.hpp>
+#include <platform/protocol/UuidBytes.hpp>
+#include <platform/protocol/envelope.pb.h>
 #include <platform/protocol/records.pb.h>
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -16,8 +21,10 @@ using namespace platform::kernel;
 using platform::protocol::decodeChangeSet;
 using platform::protocol::decodeRecordSnapshot;
 using platform::protocol::encode;
+using platform::protocol::fromMessage;
 using platform::protocol::kMaxMessageBytes;
 using platform::protocol::ProtocolError;
+using platform::protocol::toMessage;
 
 namespace proto = platform::protocol::v1;
 
@@ -119,6 +126,50 @@ TEST(RecordCodec, RoundTrip) {
         RecordSnapshot snapshot = fullSnapshot();
         snapshot.audit.reset();
         EXPECT_FALSE(decodeRecordSnapshot(encode(snapshot)).audit.has_value());
+    }
+    {
+        SCOPED_TRACE("запрос списка");
+        ListQuery query;
+        query.record = "trade_product";
+        query.fields = {"title", "unit"};
+        query.conditions = {{"price", Comparison::Greater, Decimal(100, 2)},
+                            {"unit", Comparison::NotEmpty},
+                            {"title", Comparison::Contains, std::string("болт")}};
+        query.sort = {"price", false};
+        query.after = ListPosition{Value{}, Uuid::generateV7()};
+        query.limit = 7;
+        query.withDeleted = true;
+        proto::List message;
+        toMessage(query, message);
+        const ListQuery decoded = fromMessage(message);
+        EXPECT_EQ(decoded.record, query.record);
+        EXPECT_EQ(decoded.fields, query.fields);
+        ASSERT_EQ(decoded.conditions.size(), 3U);
+        for (std::size_t i = 0; i < 3; ++i) {
+            EXPECT_EQ(decoded.conditions[i].field, query.conditions[i].field);
+            EXPECT_EQ(decoded.conditions[i].comparison, query.conditions[i].comparison);
+            EXPECT_EQ(decoded.conditions[i].value, query.conditions[i].value);
+        }
+        EXPECT_EQ(decoded.sort.field, "price");
+        EXPECT_FALSE(decoded.sort.descending);
+        EXPECT_EQ(decoded.after, query.after);
+        EXPECT_EQ(decoded.limit, 7U);
+        EXPECT_TRUE(decoded.withDeleted);
+    }
+    {
+        SCOPED_TRACE("часть списка");
+        ListPage page;
+        page.rows = {{Uuid::generateV7(),
+                      4,
+                      true,
+                      DateTime::parse("2026-12-16T10:00:00.5Z").value(),
+                      {{std::string("Болт")}, {Uuid::generateV7(), std::string("шт")}, {}}}};
+        page.next = ListPosition{Decimal(1250, 2), page.rows.front().id};
+        proto::Listed message;
+        toMessage(page, message);
+        const ListPage decoded = fromMessage(message);
+        EXPECT_EQ(decoded.rows, page.rows);
+        EXPECT_EQ(decoded.next, page.next);
     }
 }
 
@@ -229,5 +280,20 @@ TEST(RecordCodec, RejectsInvalidMessages) {
         message = valid;
         message.mutable_audit()->set_updated_at(std::numeric_limits<std::int64_t>::max());
         EXPECT_THROW(decodeRecordSnapshot(message.SerializeAsString()), ProtocolError);
+    }
+    {
+        SCOPED_TRACE("список");
+        proto::List query;
+        query.add_conditions()->set_field("price");
+        EXPECT_THROW(fromMessage(query), ProtocolError);
+        query.clear_conditions();
+        EXPECT_NO_THROW(fromMessage(query));
+        query.mutable_after()->mutable_value()->mutable_null_value();
+        EXPECT_THROW(fromMessage(query), ProtocolError);
+        proto::Listed page;
+        page.add_rows()->set_id(platform::protocol::uuidToBytes(Uuid::generateV7()));
+        EXPECT_NO_THROW(fromMessage(page));
+        page.mutable_rows(0)->add_cells();
+        EXPECT_THROW(fromMessage(page), ProtocolError);
     }
 }

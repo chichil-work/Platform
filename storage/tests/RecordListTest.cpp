@@ -118,6 +118,8 @@ protected:
         return text;
     }
 
+    void execute(const std::string& statement) { connection_->execute({statement}); }
+
 private:
     void insert(const std::string& table, const std::string& id, int minute, bool deleted,
                 const std::string& columns, const std::string& values) {
@@ -257,6 +259,23 @@ TEST_F(RecordListTest, AppliesConditionsAndRights) {
         EXPECT_FALSE(empty.next);
     }
     {
+        SCOPED_TRACE("длинный текст приходит началом");
+        const auto note = [&](const std::string& text) {
+            execute("UPDATE trade_product SET note = '" + text + "' WHERE id = '" +
+                    idOf(4).toString() + "'");
+            return read({.record = "trade_product", .fields = {"note"}, .limit = 1})
+                .rows.at(0)
+                .cells.at(0)
+                .value;
+        };
+        std::string text;
+        for (std::size_t i = 0; i < platform::kernel::kMaxListText; ++i) {
+            text += "я";
+        }
+        EXPECT_EQ(note(text), Value(text));
+        EXPECT_EQ(note(text + "я"), Value(text + "…"));
+    }
+    {
         SCOPED_TRACE("неверные запросы");
         const auto rejected = [&](const ListQuery& wrong) {
             EXPECT_THROW(read(wrong), KernelError);
@@ -265,6 +284,10 @@ TEST_F(RecordListTest, AppliesConditionsAndRights) {
         rejected({.record = "trade_product", .limit = 0});
         rejected({.record = "trade_product", .limit = 501});
         rejected({.record = "trade_product", .fields = {"weight"}});
+        rejected({.record = "trade_product", .fields = {"price", "price"}});
+        rejected({.record = "trade_product",
+                  .conditions = std::vector<platform::kernel::ListCondition>(
+                      platform::kernel::kMaxListConditions + 1, {"price", Comparison::Empty})});
         rejected({.record = "trade_product", .sort = ListSort{"title", false}});
         rejected({.record = "trade_product",
                   .sort = ListSort{"price", false},
@@ -275,6 +298,7 @@ TEST_F(RecordListTest, AppliesConditionsAndRights) {
             {"price", Comparison::Equal, std::string("12")},
             {"price", Comparison::Contains, std::string("1")},
             {"title", Comparison::Contains, std::string()},
+            {"title", Comparison::Contains, std::string("а\0б", 5)},
             {"unit", Comparison::Greater, Uuid::parse(kUnit).value()},
             {"active", Comparison::Less, true},
         };

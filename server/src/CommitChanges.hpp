@@ -5,6 +5,7 @@
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
+#include <platform/storage/StorageError.hpp>
 
 #include <stdexcept>
 #include <vector>
@@ -23,6 +24,12 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// Подключение к СУБД оборвалось, сохранён ли пакет - неизвестно. Повтор с тем же id это выяснит.
+class CommitUnknown : public storage::StorageError {
+public:
+    using storage::StorageError::StorageError;
+};
+
 // Сохраняет пакет от имени user (D-046, D-079) и возвращает, что стало с каждой записью, в порядке
 // пакета. Права проверяются раньше всего: и до сохранения, и до ответа из журнала. Пакет, который
 // уже есть в журнале, не применяется снова: ответ берётся из журнала. Два одинаковых пакета сразу
@@ -32,7 +39,7 @@ public:
 //   CommitForbidden;
 //   storage::RecordConflict, storage::ValidationFailed, storage::MissingReference;
 //   kernel::KernelError - изменения не подходят к описанию Record;
-//   CommitMismatch; storage::StorageError - ошибка СУБД.
+//   CommitMismatch; CommitUnknown; storage::StorageError - ошибка СУБД.
 std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const kernel::Schema& schema,
                                                  const kernel::Uuid& user,
                                                  const kernel::Commit& commit,

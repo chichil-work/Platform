@@ -57,6 +57,10 @@ public:
     void dropReplies() {
         boost::asio::post(context_, [this] { dropping_ = true; });
     }
+    // Запросы клиента пропадают, пока не вызван cut.
+    void dropRequests() {
+        boost::asio::post(context_, [this] { droppingRequests_ = true; });
+    }
     // Рвёт все соединения. Новые работают как обычно.
     void cut() {
         boost::asio::post(context_, [this] {
@@ -65,6 +69,7 @@ public:
             }
             links_.clear();
             dropping_ = false;
+            droppingRequests_ = false;
         });
     }
 
@@ -115,7 +120,7 @@ private:
             for (;;) {
                 const std::size_t size = co_await from.async_read_some(boost::asio::buffer(bytes),
                                                                        boost::asio::use_awaitable);
-                if (!replies || !dropping_) {
+                if (!(replies ? dropping_ : droppingRequests_)) {
                     co_await boost::asio::async_write(to, boost::asio::buffer(bytes, size),
                                                       boost::asio::use_awaitable);
                 }
@@ -132,6 +137,7 @@ private:
     // Остальное меняет только thread_.
     std::uint16_t server_;
     bool dropping_ = false;
+    bool droppingRequests_ = false;
     std::vector<std::shared_ptr<Link>> links_;
     std::thread thread_;
 };

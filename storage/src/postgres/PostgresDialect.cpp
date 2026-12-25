@@ -541,10 +541,18 @@ std::string PostgresDialect::selectList(const ListSelect& list) const {
     const auto column = [](const std::string& name) { return "t." + quotedName(name); };
     std::string columns;
     for (const ListSelect::Column& item : list.columns) {
-        columns += (columns.empty() ? "" : ", ") + column(item.name);
+        const std::string name = column(item.name);
+        columns += columns.empty() ? "" : ", ";
+        if (item.maxLength > 0) {
+            const std::string length = std::to_string(item.maxLength);
+            columns += "CASE WHEN length(" + name + ") > " + length + " THEN left(" + name + ", " +
+                       length + ") || '…' ELSE " + name + " END";
+        } else {
+            columns += name;
+        }
         if (!item.presentation.empty()) {
             columns += ", (SELECT p." + quotedName(item.presentation) + " FROM " +
-                       quotedName(item.target) + " p WHERE p.\"id\" = " + column(item.name) + ")";
+                       quotedName(item.target) + " p WHERE p.\"id\" = " + name + ")";
         }
     }
 

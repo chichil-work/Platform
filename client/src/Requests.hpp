@@ -2,6 +2,7 @@
 
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
@@ -54,6 +55,11 @@ protocol::PostponeResult readPostponeResult(const protocol::v1::Envelope& reply)
 
 protocol::v1::Envelope fetchPostponedRequest(const kernel::Uuid& id);
 std::optional<protocol::Draft> readPostponedDraft(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope listRequest(const kernel::ListQuery& query);
+// fields и limit - из того же запроса.
+kernel::ListPage readListed(const protocol::v1::Envelope& reply, std::size_t fields,
+                            std::size_t limit);
 
 protocol::v1::Envelope pingRequest();
 void readPong(const protocol::v1::Envelope& reply);

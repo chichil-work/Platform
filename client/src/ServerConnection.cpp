@@ -267,6 +267,10 @@ std::optional<protocol::Draft> ServerConnection::fetchPostponed(const kernel::Uu
     return readPostponedDraft(state_->request(fetchPostponedRequest(id)));
 }
 
+kernel::ListPage ServerConnection::list(const kernel::ListQuery& query) {
+    return readListed(state_->request(listRequest(query)), query.fields.size(), query.limit);
+}
+
 void ServerConnection::ping() {
     readPong(state_->request(pingRequest()));
 }

@@ -44,6 +44,8 @@ add_library(platform_server_core STATIC
     src/InfobaseRegistry.hpp
     src/InstalledModules.cpp
     src/InstalledModules.hpp
+    src/List.cpp
+    src/List.hpp
     src/Login.cpp
     src/Login.hpp
     src/LoginAttempts.cpp

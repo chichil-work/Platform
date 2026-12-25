@@ -1,6 +1,7 @@
 #include "Console.hpp"
 
 #include "ClientModules.hpp"
+#include "ConsoleInput.hpp"
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/Record.hpp>
@@ -10,15 +11,12 @@
 #include <platform/kernel/ValueText.hpp>
 #include <platform/protocol/RecordCodec.hpp>
 
-#include <charconv>
 #include <chrono>
 #include <cstddef>
 #include <exception>
 #include <istream>
 #include <memory>
 #include <ostream>
-#include <stdexcept>
-#include <system_error>
 #include <thread>
 #include <utility>
 
@@ -28,12 +26,20 @@ namespace {
 
 constexpr const char* kHelp =
     "Команды:\n"
+    "  list RECORD [УСЛОВИЕ ...]     список записей, созданные последними - первыми\n"
+    "  more                          следующая часть этого списка\n"
+    "  open НОМЕР, open RECORD ID    открыть запись из списка или по id\n"
     "  new RECORD                    новая запись в памяти\n"
-    "  open RECORD ID                открыть запись с сервера\n"
     "  opened                        открытые записи, текущая отмечена звёздочкой\n"
     "  use НОМЕР                     сделать текущей другую открытую запись\n"
     "  close [yes]                   закрыть запись, yes - вместе с несохранённым\n"
-    "Открытые записи - одни на всех устройствах, где вы вошли, несохранённое - у каждого своё.\n"
+    "  close RECORD                  закрыть список\n"
+    "Открытые записи и списки - одни на всех устройствах, где вы вошли, несохранённое - у каждого "
+    "своё.\n"
+    "Условия списка: ПОЛЕ=ЗНАЧЕНИЕ, также != > < и ~ (содержит), ПОЛЕ= - пусто, ПОЛЕ!= - не "
+    "пусто.\n"
+    "Ещё у списка: sort:ПОЛЕ, sort:-ПОЛЕ - по убыванию, fields:ПОЛЕ,ПОЛЕ - что показать,\n"
+    "rows:ЧИСЛО - строк в части, deleted - и помеченные на удаление.\n"
     "Команды для текущей записи:\n"
     "  show                          показать\n"
     "  set ПОЛЕ [ЗНАЧЕНИЕ]          изменить поле, без значения - очистить\n"
@@ -53,6 +59,7 @@ constexpr const char* kHelp =
     "  drop НОМЕР yes                удалить отложенное\n"
     "Остальное:\n"
     "  watch СЕКУНДЫ RECORD ...      ждать изменений других пользователей\n"
+    "  traffic                       сколько байт отправлено и принято\n"
     "  help, quit                    эта справка, выход\n"
     "Значение с пробелами - в двойных кавычках: set title \"Болт М8\". Кавычка внутри - \\\".\n"
     "Подписка watch остаётся: следующий watch покажет и то, что пришло между ними.\n"
@@ -64,75 +71,6 @@ constexpr const char* kConflictActions =
     "Дальше: carry - перенести мои изменения, compare - сравнить, reload - открыть заново\n";
 
 constexpr std::size_t kMaxWatchSeconds = 24 * 60 * 60;
-
-// Команду выполнить нельзя: она набрана неверно или не к месту.
-class UsageError : public std::runtime_error {
-public:
-    using std::runtime_error::runtime_error;
-};
-
-// Слова строки. В двойных кавычках пробелы - часть слова, "" - пустое слово. \" и \\ - кавычка и
-// обратная черта.
-std::vector<std::string> words(const std::string& line) {
-    std::vector<std::string> result;
-    std::string word;
-    bool started = false;
-    bool quoted = false;
-    for (std::size_t i = 0; i < line.size(); ++i) {
-        const char symbol = line[i];
-        if (symbol == '\\' && i + 1 < line.size() && (line[i + 1] == '"' || line[i + 1] == '\\')) {
-            word += line[++i];
-            started = true;
-        } else if (symbol == '"') {
-            quoted = !quoted;
-            started = true;
-        } else if (!quoted && (symbol == ' ' || symbol == '\t' || symbol == '\r')) {
-            if (started) {
-                result.push_back(word);
-                word.clear();
-                started = false;
-            }
-        } else {
-            word += symbol;
-            started = true;
-        }
-    }
-    if (quoted) {
-        throw UsageError("Не закрыта кавычка");
-    }
-    if (started) {
-        result.push_back(word);
-    }
-    return result;
-}
-
-void requireArguments(const std::vector<std::string>& arguments, std::size_t count,
-                      const char* usage) {
-    if (arguments.size() != count) {
-        throw UsageError(std::string("Формат команды: ") + usage);
-    }
-}
-
-// Целое от 1 до maximum.
-std::size_t parseNumber(const std::string& text, std::size_t maximum) {
-    std::size_t number = 0;
-    const char* end = text.data() + text.size();
-    const auto [parsed, error] = std::from_chars(text.data(), end, number);
-    if (error != std::errc() || parsed != end || number == 0 || number > maximum) {
-        throw UsageError("Нужно число от 1 до " + std::to_string(maximum));
-    }
-    return number;
-}
-
-// Значение поля name из fields, набранное текстом. nullopt - пустое.
-kernel::Value fieldValue(const kernel::FieldSet& fields, const std::string& name,
-                         const std::optional<std::string>& text) {
-    const kernel::FieldDescriptor* field = fields.find(name);
-    if (field == nullptr) {
-        throw UsageError("Нет поля " + name);
-    }
-    return kernel::parseValueText(text, field->type);
-}
 
 std::string shownValue(const kernel::Value& value) {
     return kernel::valueText(value).value_or("пусто");
@@ -173,6 +111,28 @@ std::string describe(const kernel::RecordEdit& edit, const kernel::Record& recor
     return {};
 }
 
+// Строка списка: ссылка видна как представление записи, если оно есть.
+std::string describe(const kernel::ListRow& row, const std::vector<std::string>& fields) {
+    std::string text;
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        const kernel::ListCell& cell = row.cells.at(i);
+        const kernel::Value& shown =
+            kernel::isNull(cell.presentation) ? cell.value : cell.presentation;
+        text += fields[i] + '=' + kernel::valueText(shown).value_or("") + "  ";
+    }
+    text += std::string(kernel::kCreatedAt) + '=' + shownValue(row.createdAt) + "  " +
+            kernel::kRecordId + '=' + row.id.toString();
+    return row.deleted ? text + ", помечена на удаление" : text;
+}
+
+std::string joined(const std::vector<std::string>& names) {
+    std::string text;
+    for (const std::string& name : names) {
+        text += (text.empty() ? "" : ", ") + name;
+    }
+    return text;
+}
+
 // Модуль platform и общие части модулей, с которыми собран клиент. Отпечаток такой схемы должен
 // совпасть с серверным.
 kernel::Schema clientSchema() {
@@ -208,6 +168,7 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
                              RecordUpdate update) { noticeUpdate(key, update); },
            .formUpdated = [this](const RecordKey& key,
                                  FormUpdate update) { noticeForm(key, update); },
+           .listsChanged = [this] { noticeLists(); },
            .postponedChanged =
                [this] { notice("Отложенное изменилось на другом устройстве. Список - postponed"); },
            .lost =
@@ -340,6 +301,12 @@ void Console::noticeForm(const RecordKey& key, FormUpdate update) {
     }
 }
 
+void Console::noticeLists() {
+    const std::vector<std::string>& lists = workspace_.lists();
+    notice("Открытые списки изменились на другом устройстве: " +
+           (lists.empty() ? "их нет" : joined(lists)));
+}
+
 void Console::printRecovered() {
     const RecoveredDrafts& recovered = workspace_.recovered();
     for (const std::string& problem : recovered.problems) {
@@ -361,6 +328,10 @@ void Console::printRecovered() {
     if (others > 0) {
         output_ << "Открыто в прошлый раз или на другом устройстве: " << others
                 << ". Список - opened\n";
+    }
+    if (!workspace_.lists().empty()) {
+        output_ << "Открытые списки: " << joined(workspace_.lists())
+                << ". Показать - list RECORD\n";
     }
     if (!workspace_.postponed().empty()) {
         output_ << "Отложено: " << workspace_.postponed().size() << ". Список - postponed\n";
@@ -396,12 +367,12 @@ void Console::run(const Arguments& arguments) {
         requireArguments(arguments, 2, "new RECORD");
         create(arguments[1]);
     } else if (command == "open") {
-        requireArguments(arguments, 3, "open RECORD ID");
-        const std::optional<kernel::Uuid> id = kernel::Uuid::parse(arguments[2]);
-        if (!id) {
-            throw UsageError("Неверный id: " + arguments[2]);
-        }
-        open({arguments[1], *id});
+        open(arguments);
+    } else if (command == "list") {
+        list(arguments);
+    } else if (command == "more") {
+        requireArguments(arguments, 1, "more");
+        more();
     } else if (command == "opened") {
         requireArguments(arguments, 1, "opened");
         listOpened();
@@ -449,6 +420,9 @@ void Console::run(const Arguments& arguments) {
         reload(arguments);
     } else if (command == "watch") {
         watch(arguments);
+    } else if (command == "traffic") {
+        requireArguments(arguments, 1, "traffic");
+        showTraffic();
     } else {
         throw UsageError("Неизвестная команда, список команд - help");
     }
@@ -457,6 +431,56 @@ void Console::run(const Arguments& arguments) {
 void Console::create(const std::string& name) {
     current_ = workspace_.create(name);
     output_ << "Новая запись " << name << ' ' << current_->id.toString() << '\n';
+}
+
+void Console::open(const Arguments& arguments) {
+    if (arguments.size() == 2) {
+        if (rows_.empty()) {
+            throw UsageError("Сначала list RECORD: номер берётся из показанного списка");
+        }
+        open(rows_[parseNumber(arguments[1], rows_.size()) - 1]);
+        return;
+    }
+    requireArguments(arguments, 3, "open НОМЕР или open RECORD ID");
+    const std::optional<kernel::Uuid> id = kernel::Uuid::parse(arguments[2]);
+    if (!id) {
+        throw UsageError("Неверный id: " + arguments[2]);
+    }
+    open(RecordKey{arguments[1], *id});
+}
+
+void Console::list(const Arguments& arguments) {
+    list_ = parseList(arguments, workspace_.schema());
+    rows_.clear();
+    showListPart();
+}
+
+void Console::more() {
+    if (!list_) {
+        throw UsageError(rows_.empty() ? "Сначала list RECORD" : "Это были все записи");
+    }
+    showListPart();
+}
+
+void Console::showListPart() {
+    kernel::ListQuery query = list_.value();
+    const auto page =
+        wait<kernel::ListPage>([&](const auto& done) { workspace_.list(query, done); });
+    workspace_.openList(query.record);
+    for (const kernel::ListRow& row : page.rows) {
+        rows_.push_back({query.record, row.id});
+        output_ << "  " << rows_.size() << ". " << describe(row, query.fields) << '\n';
+    }
+    if (rows_.empty()) {
+        output_ << "Записей нет\n";
+    }
+    if (page.next) {
+        output_ << "Это не все, дальше - more\n";
+        query.after = page.next;
+        list_ = std::move(query);
+    } else {
+        list_.reset();
+    }
 }
 
 void Console::open(const RecordKey& key) {
@@ -490,6 +514,9 @@ void Console::listOpened() {
                     << ", здесь не загружена: use " << i + 1 << '\n';
         }
     }
+    for (const std::string& record : workspace_.lists()) {
+        output_ << "  Список " << record << ": list " << record << '\n';
+    }
 }
 
 void Console::use(const std::string& number) {
@@ -507,6 +534,14 @@ void Console::use(const std::string& number) {
 }
 
 void Console::close(const Arguments& arguments) {
+    if (arguments.size() == 2 && arguments[1] != "yes") {
+        if (!workspace_.schema().find(arguments[1])) {
+            throw UsageError("Формат команды: close [yes] или close RECORD");
+        }
+        workspace_.closeList(arguments[1]);
+        output_ << "Список закрыт\n";
+        return;
+    }
     workspace_.close(confirmed(arguments));
     output_ << "Закрыто\n";
     leaveCurrent();
@@ -749,6 +784,14 @@ void Console::watch(const Arguments& arguments) {
     output_ << "Ожидание закончено\n";
 }
 
+void Console::showTraffic() {
+    const Traffic total = workspace_.traffic();
+    output_ << "Отправлено " << total.sent << " байт, принято " << total.received
+            << ". С прошлой команды traffic: отправлено " << total.sent - shownTraffic_.sent
+            << ", принято " << total.received - shownTraffic_.received << '\n';
+    shownTraffic_ = total;
+}
+
 void Console::print(const std::vector<protocol::ChangedRecord>& changes) {
     for (const protocol::ChangedRecord& change : changes) {
         output_ << "Изменена " << change.record << ' ' << change.id.toString() << ": версия "
@@ -842,7 +885,7 @@ const kernel::Uuid& Console::numbered(const std::string& number) const {
 
 const RecordKey& Console::current() const {
     if (!current_) {
-        throw UsageError("Нет открытой записи: new RECORD, open RECORD ID или use НОМЕР");
+        throw UsageError("Нет открытой записи: list RECORD и open НОМЕР, new RECORD или use НОМЕР");
     }
     return *current_;
 }

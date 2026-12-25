@@ -286,6 +286,30 @@ find ~/.local/state/platform/drafts -name '*.draft'</pre>
   </ol>
   <p>Клиент не должен зависеть от PostgreSQL — эта команда ничего не выводит:</p>
   <pre>ldd build/release/bin/platform_client | grep pq</pre>
+  <h3 id="link-check">Проверить обрыв связи во время сохранения</h3>
+  <p>Сквозной сценарий этапа 4. Сервер работает всё время, рвётся только связь одного клиента: он подключён через посредника <code>socat</code>. Нужны база <code>demo</code> с демо-данными и паролем <code>admin</code> из предыдущей проверки. Установите посредника:</p>
+  <pre>sudo apt install socat</pre>
+  <ol>
+    <li>Первый терминал — сервер:
+      <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
+    <li>Второй — посредник, порт 7431:
+      <pre>socat TCP-LISTEN:7431,bind=127.0.0.1,fork,reuseaddr TCP:127.0.0.1:7430</pre></li>
+    <li>Третий — клиент А, через посредника:
+      <pre>./build/release/bin/platform_client connect 127.0.0.1 7431 ~/platform-dev/server.crt demo admin</pre></li>
+    <li>Четвёртый — клиент Б, напрямую:
+      <pre>./build/release/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
+    <li>В А наберите <code>list trade_product</code>: товары, новые сверху, вместо id единицы измерения — её название. Затем <code>open 1</code>, <code>open 2</code> и <code>opened</code>: обе записи и строка «Список trade_product». Б сам печатает, что открылось на другом устройстве.</li>
+    <li>В А: <code>use</code> с номером первой записи из <code>opened</code>, <code>set title "Из клиента А"</code> и <code>traffic</code> — сколько байт отправлено и принято.</li>
+    <li>Во втором терминале нажмите Ctrl+Z: посредник замер. Сразу в А наберите <code>save</code> — команда ждёт.</li>
+    <li>В Б: <code>list trade_product</code>, <code>open 1</code>, <code>set title "Из клиента Б"</code>, <code>save</code> — «Сохранено, версия N». Затем <code>open 2</code>, <code>set title "Соседняя запись"</code>, <code>save</code>.</li>
+    <li>Во втором терминале оборвите связь — А печатает «Нет связи с сервером… Подключаюсь снова»:
+      <pre>kill -9 %1</pre>
+      и запустите посредника той же командой, что в шаге 2.</li>
+    <li>Не позже чем через полминуты А печатает «Связь восстановлена», «Не сохранено: запись уже изменили…» и «Обновлено с сервера…» о соседней записи. Порядок сообщений может быть другим.</li>
+    <li>В А: <code>traffic</code> — с прошлой команды несколько тысяч байт, большая часть — новое подключение. <code>carry</code> — «у вас Из клиента А, на сервере Из клиента Б». Затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N», а Б печатает «Обновлено с сервера…».</li>
+    <li>В А: <code>close trade_product</code> — «Список закрыт», Б сообщает, что открытые списки изменились.</li>
+  </ol>
+  <p>Если между шагами 7 и 9 прошло больше полминуты, А заметит обрыв раньше и напечатает «Нет связи…» сам: это правильно. Команды списка — в <a href="admin.html#list">руководстве администратора</a>.</p>
   <h3 id="drop-check">Удалить и снова создать базу</h3>
   <p>Проверяет <code>drop-infobase</code> (D-074) и работу сервера без баз. Все команды — из корня проекта, <code>S=./build/release/bin/platform_server</code>.</p>
   <ol>

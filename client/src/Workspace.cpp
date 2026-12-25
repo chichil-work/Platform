@@ -187,6 +187,36 @@ void Workspace::subscribe(const std::vector<std::string>& records, Callback<void
                   std::move(done));
 }
 
+void Workspace::list(const kernel::ListQuery& query, Callback<kernel::ListPage> done) {
+    request<kernel::ListPage>(
+        [this, query](Callback<kernel::ListPage> answered) {
+            connection_->list(query, std::move(answered));
+        },
+        std::move(done));
+}
+
+void Workspace::openList(const std::string& record) {
+    schema_.get(record);
+    if (std::find(lists_.begin(), lists_.end(), record) != lists_.end()) {
+        return;
+    }
+    lists_.push_back(record);
+    openedLists_.insert(record);
+    closedLists_.erase(record);
+    shareForms();
+}
+
+void Workspace::closeList(const std::string& record) {
+    // Копия: record может быть ссылкой на строку из lists_.
+    const std::string closed = record;
+    if (std::erase(lists_, closed) == 0) {
+        throw WorkspaceError("Список " + closed + " не открыт");
+    }
+    openedLists_.erase(closed);
+    closedLists_.insert(closed);
+    shareForms();
+}
+
 std::vector<RecordKey> Workspace::opened() const {
     std::vector<RecordKey> keys;
     keys.reserve(entries_.size());
@@ -904,6 +934,14 @@ void Workspace::sendForms(std::function<void()> answered) {
     for (const RecordKey& key : closed_) {
         changes.closed.push_back(formOf(key));
     }
+    for (const std::string& record : closedLists_) {
+        changes.closed.push_back({protocol::FormKind::List, record});
+    }
+    for (const std::string& record : lists_) {
+        if (openedLists_.contains(record)) {
+            changes.opened.push_back({protocol::FormKind::List, record});
+        }
+    }
     changes.dropped.assign(dropped_.begin(), dropped_.end());
     for (Entry& opened : entries_) {
         const bool unknown = opened.form == Entry::Form::Local || opened.form == Entry::Form::Sent;
@@ -914,7 +952,7 @@ void Workspace::sendForms(std::function<void()> answered) {
     }
     sharing_ = true;
     connection_->changeForms(
-        changes, [this, closed = closed_, dropped = dropped_,
+        changes, [this, closed = closed_, closedLists = closedLists_, dropped = dropped_,
                   answered = std::move(answered)](Result<protocol::WorkspaceState> result) {
             if (isUnanswered(result.failure())) {
                 return;
@@ -924,6 +962,9 @@ void Workspace::sendForms(std::function<void()> answered) {
             if (!result.failure()) {
                 for (const RecordKey& key : closed) {
                     closed_.erase(key);
+                }
+                for (const std::string& record : closedLists) {
+                    closedLists_.erase(record);
                 }
                 for (const kernel::Uuid& id : dropped) {
                     dropped_.erase(id);
@@ -952,7 +993,38 @@ void Workspace::takeWorkspace(protocol::WorkspaceState state) {
             });
         }
     }
+    takeLists(state.forms);
     takeForms(state.forms);
+}
+
+void Workspace::takeLists(const std::vector<protocol::Form>& forms) {
+    std::vector<std::string> lists;
+    for (const protocol::Form& form : forms) {
+        // Закрыли здесь, пока шёл ответ.
+        if (form.kind == protocol::FormKind::List && !closedLists_.contains(form.record)) {
+            lists.push_back(form.record);
+            openedLists_.erase(form.record);
+        }
+    }
+    // Открыли здесь, пока шёл ответ, или сервер не принял: открытых уже слишком много или Record
+    // нельзя читать.
+    for (const std::string& record : lists_) {
+        if (openedLists_.contains(record)) {
+            lists.push_back(record);
+        }
+    }
+    if (lists_ == lists) {
+        return;
+    }
+    lists_ = std::move(lists);
+    // До ответа на login список прочитает сам вызывающий.
+    if (!greeting_) {
+        announce([](const WorkspaceEvents& events) {
+            if (events.listsChanged) {
+                events.listsChanged();
+            }
+        });
+    }
 }
 
 void Workspace::takeForms(const std::vector<protocol::Form>& forms) {
@@ -962,7 +1034,7 @@ void Workspace::takeForms(const std::vector<protocol::Form>& forms) {
     std::set<RecordKey> listed;
     std::vector<RecordKey> others;
     for (const protocol::Form& form : forms) {
-        // Списки записей клиент пока не открывает и чужие не трогает.
+        // Списки записей - в takeLists.
         if (form.kind != protocol::FormKind::Record || !form.id) {
             continue;
         }

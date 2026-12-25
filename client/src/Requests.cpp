@@ -258,6 +258,22 @@ std::optional<protocol::Draft> readPostponedDraft(const v1::Envelope& reply) {
     return protocol::fromMessage(reply.postponed_draft().draft());
 }
 
+v1::Envelope listRequest(const kernel::ListQuery& query) {
+    v1::Envelope message;
+    protocol::toMessage(query, *message.mutable_list());
+    return message;
+}
+
+kernel::ListPage readListed(const v1::Envelope& reply, std::size_t fields, std::size_t limit) {
+    require(reply.has_listed());
+    kernel::ListPage page = protocol::fromMessage(reply.listed());
+    require(page.rows.size() <= limit);
+    for (const kernel::ListRow& row : page.rows) {
+        require(row.cells.size() == fields);
+    }
+    return page;
+}
+
 v1::Envelope pingRequest() {
     v1::Envelope message;
     message.mutable_ping();

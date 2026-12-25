@@ -2,6 +2,7 @@
 
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
@@ -129,6 +130,7 @@ public:
                   const std::optional<kernel::Uuid>& replaces,
                   Callback<protocol::PostponeResult> done);
     void fetchPostponed(const kernel::Uuid& id, Callback<std::optional<protocol::Draft>> done);
+    void list(const kernel::ListQuery& query, Callback<kernel::ListPage> done);
 
     // На сейчас, с точностью до сообщения.
     Traffic traffic() const noexcept;

@@ -1,4 +1,5 @@
 #include "InfobaseTest.hpp"
+#include "InstalledModules.hpp"
 #include "RunningServer.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
@@ -9,6 +10,7 @@
 #include <platform/kernel/Decimal.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/Record.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/Value.hpp>
@@ -51,7 +53,11 @@ using platform::client::User;
 using platform::client::waitReply;
 using platform::client::Workspace;
 using platform::client::WorkspaceError;
+using platform::kernel::Comparison;
 using platform::kernel::Decimal;
+using platform::kernel::ListPage;
+using platform::kernel::ListQuery;
+using platform::kernel::ListRow;
 using platform::kernel::Record;
 using platform::kernel::Schema;
 using platform::kernel::Uuid;
@@ -62,6 +68,7 @@ using platform::protocol::FormChanges;
 using platform::protocol::FormKind;
 using platform::protocol::SavedRecord;
 using platform::server::InfobaseManager;
+using platform::server::installedModules;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
@@ -100,6 +107,7 @@ public:
                                        RecordUpdate update) { updates.emplace_back(key, update); },
                      .formUpdated = [this](const RecordKey& key,
                                            FormUpdate update) { forms.emplace_back(key, update); },
+                     .listsChanged = [this] { ++listsChanged; },
                      .restored = [this] { ++restored; },
                      .refused = [this](const ServerError& error) { refusal = error.code(); }}),
           user_(user) {
@@ -148,6 +156,20 @@ public:
         return waitReply<std::vector<Difference>>(
             queue, [&](const auto& done) { workspace.resolve(key, action, done); });
     }
+    ListPage list(const ListQuery& query) {
+        return waitReply<ListPage>(queue, [&](const auto& done) { workspace.list(query, done); });
+    }
+    void openList(const std::string& record) {
+        workspace.openList(record);
+        waitShared();
+    }
+    void closeList(const std::string& record) {
+        workspace.closeList(record);
+        waitShared();
+    }
+    bool waitLists(const std::vector<std::string>& lists) {
+        return waitUntil([&] { return workspace.lists() == lists; });
+    }
     void postpone(const RecordKey& key, const std::optional<Uuid>& replaces = {}) {
         waitReply<void>(queue, [&](const auto& done) { workspace.postpone(key, replaces, done); });
         waitShared();
@@ -178,6 +200,7 @@ public:
     std::vector<std::pair<RecordKey, RecordUpdate>> updates;
     std::vector<std::pair<RecordKey, FormUpdate>> forms;
     int restored = 0;
+    int listsChanged = 0;
     ErrorCode refusal = ErrorCode::Unspecified;
     TaskQueue queue;
     Workspace workspace;
@@ -793,5 +816,234 @@ TEST_F(InfobaseTest, PostponedRecordContinuesElsewhere) {
             EXPECT_EQ(error.code(), ErrorCode::LimitReached);
         }
         EXPECT_TRUE(first.workspace.isModified(bolt));
+    }
+}
+
+// Список с сервера по частям (D-097, D-102) и открытые списки, одни на всех устройствах (D-095).
+// Порядок, условия и неверные запросы проверяет RecordListTest.
+TEST_F(InfobaseTest, WorkspaceReadsLists) {
+    const Schema schema = installedModules().schema;
+    InfobaseManager databases = manager(installedModules());
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    databases.setPassword(name_, "user", "секрет");
+    auto server = std::make_unique<RunningServer>(manager(installedModules()));
+    TestProxy proxy(server->port());
+    using Lists = std::vector<std::string>;
+
+    Desk desk(proxy.address(server->address()), name_, schema);
+    const auto create = [&desk](const std::string& record,
+                                const std::function<void(Record&)>& change) {
+        const RecordKey key = desk.workspace.create(record);
+        desk.workspace.edit(key, change);
+        EXPECT_EQ(desk.save(key), 1);
+        return key;
+    };
+    const RecordKey unit =
+        create("trade_unit", [](Record& record) { record.set("title", text("шт")); });
+    for (const char* title : {"Болт", "Гайка", "Шайба"}) {
+        create("trade_product", [&](Record& record) {
+            record.set("title", text(title));
+            record.set("unit", Value(unit.id));
+        });
+    }
+    const ListQuery products{.record = "trade_product", .fields = {"title", "unit"}, .limit = 2};
+    const auto titles = [](const ListPage& page) {
+        std::vector<Value> read;
+        for (const ListRow& row : page.rows) {
+            read.push_back(row.cells.at(0).value);
+        }
+        return read;
+    };
+    {
+        SCOPED_TRACE("части, созданные последними - первыми");
+        const ListPage first = desk.list(products);
+        EXPECT_EQ(titles(first), (std::vector<Value>{text("Шайба"), text("Гайка")}));
+        EXPECT_EQ(first.rows.at(0).version, 1);
+        EXPECT_EQ(first.rows.at(0).cells.at(1).value, Value(unit.id));
+        EXPECT_EQ(first.rows.at(0).cells.at(1).presentation, text("шт"));
+        ASSERT_TRUE(first.next);
+
+        ListQuery query = products;
+        query.after = first.next;
+        // Связь оборвалась до ответа: запрос повторяется сам.
+        proxy.dropReplies();
+        std::optional<ListPage> second;
+        desk.workspace.list(query, [&second](Result<ListPage> page) { second = page.get(); });
+        proxy.cut();
+        EXPECT_TRUE(desk.waitUntil([&] { return second && desk.workspace.isOnline(); }));
+        EXPECT_EQ(titles(second.value()), std::vector<Value>{text("Болт")});
+        EXPECT_FALSE(second->next);
+    }
+    {
+        SCOPED_TRACE("неверный запрос");
+        ListQuery query = products;
+        query.sort = {"unit", false};
+        try {
+            desk.list(query);
+            ADD_FAILURE();
+        } catch (const ServerError& error) {
+            EXPECT_EQ(error.code(), ErrorCode::BadRequest);
+        }
+        query.record = "nothing";
+        EXPECT_THROW(desk.list(query), ServerError);
+        EXPECT_TRUE(desk.workspace.isOnline());
+    }
+    {
+        SCOPED_TRACE("права");
+        Desk user(server->address(), name_, schema, {}, "user");
+        const ListPage hidden = user.list(products);
+        EXPECT_TRUE(hidden.rows.empty());
+        EXPECT_FALSE(hidden.next);
+        user.openList("trade_product");
+
+        const RecordKey role = create("platform_role", [](Record& record) {
+            record.set("name", text("Кладовщик"));
+            platform::kernel::Row& right = record.tablePart("rights").addRow();
+            right.set("record", text("trade_product"));
+            right.set("read", Value(true));
+        });
+        const RecordKey regular{"platform_user", platform::kernel::kRegularUserId};
+        desk.open(regular);
+        desk.workspace.edit(regular, [&role](Record& record) {
+            record.tablePart("roles").addRow().set("role", Value(role.id));
+        });
+        desk.save(regular);
+        const ListPage page = user.list(products);
+        EXPECT_EQ(page.rows.size(), 2U);
+        // Единицы измерения читать нельзя: виден только id.
+        EXPECT_EQ(page.rows.at(0).cells.at(1).value, Value(unit.id));
+        EXPECT_EQ(page.rows.at(0).cells.at(1).presentation, Value{});
+    }
+    {
+        SCOPED_TRACE("открытые списки");
+        auto second = std::make_unique<Desk>(server->address(), name_, schema);
+        EXPECT_THROW(desk.workspace.openList("nothing"), platform::kernel::KernelError);
+        EXPECT_THROW(desk.workspace.closeList("trade_unit"), WorkspaceError);
+        desk.openList("trade_product");
+        desk.openList("trade_unit");
+        desk.openList("trade_product");
+        EXPECT_TRUE(second->waitLists({"trade_product", "trade_unit"}));
+        EXPECT_TRUE(second->waitUntil([&second] { return second->listsChanged >= 1; }));
+        EXPECT_EQ(desk.listsChanged, 0);
+        second->closeList("trade_product");
+        EXPECT_TRUE(desk.waitLists({"trade_unit"}));
+        EXPECT_EQ(second->workspace.lists(), Lists{"trade_unit"});
+        second.reset();
+
+        // Без связи: сервер узнаёт после подключения.
+        const auto certificate = server->certificate();
+        server.reset();
+        EXPECT_TRUE(desk.waitUntil([&desk] { return !desk.workspace.isOnline(); }));
+        desk.workspace.closeList("trade_unit");
+        desk.workspace.openList("trade_receipt");
+        const int restored = desk.restored;
+        server = std::make_unique<RunningServer>(manager(installedModules()), OpenedInfobases{},
+                                                 platform::server::NetworkTimeouts{}, nullptr,
+                                                 certificate);
+        proxy.connectTo(server->port());
+        EXPECT_TRUE(desk.waitUntil([&] { return desk.restored > restored; }));
+        const Desk third(server->address(), name_, schema);
+        EXPECT_EQ(third.workspace.lists(), Lists{"trade_receipt"});
+        EXPECT_EQ(third.listsChanged, 0);
+    }
+}
+
+// Сквозной сценарий этапа: записи открыты из списка, связь рвётся во время сохранения, а другой
+// клиент тем временем меняет ту же и соседнюю запись. Что стало с пакетом, известно, перечитано
+// только изменившееся.
+TEST_F(InfobaseTest, LostCommitMeetsForeignChanges) {
+    const Schema schema = firstVersion();
+    InfobaseManager databases = manager(schema);
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    const RunningServer server(manager(schema));
+    TestProxy proxy(server.port());
+    constexpr std::size_t kLargeTitle = 100'000;
+
+    Desk author(server.address(), name_, schema);
+    for (const std::string& title :
+         {std::string("Болт"), std::string("Гайка"), std::string(kLargeTitle, 'a')}) {
+        const RecordKey key = author.workspace.create("trade_product");
+        author.set(key, "title", text(title));
+        ASSERT_EQ(author.save(key), 1);
+    }
+
+    Desk desk(proxy.address(server.address()), name_, schema);
+    const auto received = [&desk] { return desk.workspace.traffic().received; };
+    std::uint64_t before = received();
+    const ListPage page =
+        desk.list({.record = "trade_product", .fields = {"title"}, .sort = {"created_at", false}});
+    ASSERT_EQ(page.rows.size(), 3U);
+    // Длинный текст пришёл в список только началом.
+    EXPECT_LT(received() - before, kLargeTitle / 10);
+    std::vector<RecordKey> keys;
+    for (const ListRow& row : page.rows) {
+        keys.push_back({"trade_product", row.id});
+        desk.open(keys.back());
+    }
+    const RecordKey& bolt = keys[0];
+    const RecordKey& nut = keys[1];
+    const auto stored = [&](const std::string& column) {
+        return query(name_, "SELECT " + column + " FROM trade_product WHERE id = '" +
+                                bolt.id.toString() + "'");
+    };
+    using Changed = std::vector<std::pair<RecordKey, RecordUpdate>>;
+    const Changed both = {{bolt, RecordUpdate::Refreshed}, {nut, RecordUpdate::Refreshed}};
+    {
+        SCOPED_TRACE("пакет дошёл, ответ - нет");
+        desk.set(bolt, "price", price(1));
+        proxy.dropReplies();
+        std::int64_t version = 0;
+        desk.workspace.save(bolt, [&version](Result<SavedRecord> saved) {
+            EXPECT_NO_THROW(version = saved.get().version);
+        });
+        const auto deadline = std::chrono::steady_clock::now() + 30s;
+        while (stored("version") != "2" && std::chrono::steady_clock::now() < deadline) {
+            std::this_thread::sleep_for(10ms);
+        }
+        author.open(bolt);
+        author.set(bolt, "title", text("Болт М8"));
+        EXPECT_EQ(author.save(bolt), 3);
+        author.set(nut, "title", text("Гайка М8"));
+        EXPECT_EQ(author.save(nut), 2);
+
+        before = received();
+        proxy.cut();
+        EXPECT_TRUE(desk.waitUntil([&desk] { return desk.restored == 1; }));
+        // Своё сохранение не выглядит чужим, а чужие поверх него видны.
+        EXPECT_EQ(version, 2);
+        std::sort(desk.updates.begin(), desk.updates.end());
+        Changed expected = both;
+        std::sort(expected.begin(), expected.end());
+        EXPECT_EQ(desk.updates, expected);
+        EXPECT_EQ(desk.workspace.record(bolt).version(), 3);
+        EXPECT_EQ(desk.workspace.record(bolt).get("title"), text("Болт М8"));
+        EXPECT_EQ(desk.workspace.record(bolt).get("price"), price(1));
+        EXPECT_EQ(desk.workspace.record(nut).get("title"), text("Гайка М8"));
+        EXPECT_LT(received() - before, kLargeTitle / 5);
+    }
+    {
+        SCOPED_TRACE("пакет не дошёл");
+        desk.set(bolt, "price", price(2));
+        proxy.dropRequests();
+        bool conflicted = false;
+        desk.workspace.save(bolt, [&conflicted](Result<SavedRecord> saved) {
+            EXPECT_THROW(saved.get(), CommitConflict);
+            conflicted = true;
+        });
+        author.set(bolt, "title", text("Болт М10"));
+        EXPECT_EQ(author.save(bolt), 4);
+
+        before = received();
+        proxy.cut();
+        EXPECT_TRUE(desk.waitUntil([&desk] { return desk.restored == 2; }));
+        EXPECT_TRUE(conflicted);
+        EXPECT_TRUE(desk.workspace.isOutdated(bolt));
+        desk.resolve(bolt, ConflictAction::Carry);
+        EXPECT_EQ(desk.save(bolt), 5);
+        EXPECT_EQ(stored("title"), "Болт М10");
+        EXPECT_EQ(stored("price"), "2.00");
+        EXPECT_LT(received() - before, kLargeTitle / 5);
     }
 }

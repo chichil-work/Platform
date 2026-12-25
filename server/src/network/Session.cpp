@@ -2,6 +2,7 @@
 
 #include "CommitChanges.hpp"
 #include "Fetch.hpp"
+#include "List.hpp"
 #include "Notifications.hpp"
 #include "OpenForms.hpp"
 #include "Postponed.hpp"
@@ -266,6 +267,9 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
     case v1::Envelope::kFetchPostponed:
         co_await fetchPostponed(request.fetch_postponed(), reply);
         break;
+    case v1::Envelope::kList:
+        co_await list(request.list(), reply);
+        break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
         break;
@@ -469,7 +473,18 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
                     &schema = server_.schema, user = user_->id, changes = std::move(changes),
                     postponed = std::move(postponed)] {
             return onInfobase(registry, opened, [&] {
-                return commitChanges(opened->pool(), schema, user, changes, postponed);
+                const auto save = [&] {
+                    return commitChanges(opened->pool(), schema, user, changes, postponed);
+                };
+                try {
+                    return save();
+                } catch (const CommitUnknown&) {
+                    // Без блокировки базы писать в неё нельзя (D-082).
+                    if (!registry.check(opened)) {
+                        throw;
+                    }
+                }
+                return save();
             });
         };
         saved = co_await runOnWorkers(infobase_->workers(), std::move(job));
@@ -613,6 +628,33 @@ asio::awaitable<void> Session::fetchPostponed(const v1::FetchPostponed& request,
     }
 }
 
+asio::awaitable<void> Session::list(const v1::List& request, v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    kernel::ListQuery query;
+    try {
+        query = readListQuery(request, server_.schema);
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        co_return;
+    }
+    auto action = [&schema = server_.schema, user = user_->id,
+                   query = std::move(query)](ConnectionPool& pool) {
+        try {
+            return listRecords(pool, schema, user, query);
+        } catch (const kernel::KernelError& error) {
+            // Запрос не подходит к описанию Record: текст платформы, не СУБД.
+            throw InvalidRequest(error.what());
+        }
+    };
+    const auto page = co_await perform(std::move(action), "Не удалось прочитать список: ", reply);
+    if (page) {
+        setListed(reply, *page);
+    }
+}
+
 template <typename Action>
 asio::awaitable<std::optional<std::invoke_result_t<const Action&, ConnectionPool&>>>
 Session::perform(Action action, const char* failed, v1::Envelope& reply) {
@@ -627,6 +669,9 @@ Session::perform(Action action, const char* failed, v1::Envelope& reply) {
         co_return result;
     } catch (const PostponeRefused& refused) {
         setError(reply, refused.code(), refused.what());
+        co_return std::nullopt;
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
         co_return std::nullopt;
     } catch (const InfobaseLost&) {
         replyLost(reply);

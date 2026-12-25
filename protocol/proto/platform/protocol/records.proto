@@ -105,6 +105,52 @@ message ChangeSet {
   repeated TablePartChange table_parts = 6;
 }
 
+// Список записей (D-097).
+
+enum Comparison {
+  COMPARISON_UNSPECIFIED = 0;
+  COMPARISON_EQUAL = 1;
+  COMPARISON_NOT_EQUAL = 2;
+  COMPARISON_GREATER = 3;
+  COMPARISON_LESS = 4;
+  // У этих двух нет value.
+  COMPARISON_EMPTY = 5;
+  COMPARISON_NOT_EMPTY = 6;
+  COMPARISON_CONTAINS = 7;
+}
+
+message ListCondition {
+  string field = 1;
+  Comparison comparison = 2;
+  Value value = 3;
+}
+
+// Строка, после которой начинается следующая часть.
+message ListPosition {
+  // Значение поля сортировки, у сортировки по id - Null.
+  Value value = 1;
+  // UUID, 16 байт.
+  bytes id = 2;
+}
+
+message ListCell {
+  Value value = 1;
+  // У ссылки - по чему узнают запись, на которую она ведёт (D-102). Нет, если Record этого не
+  // объявил или пользователь не вправе читать ту запись.
+  Value presentation = 2;
+}
+
+message ListRow {
+  // UUID, 16 байт.
+  bytes id = 1;
+  int64 version = 2;
+  bool deleted = 3;
+  // Микросекунд от 1970-01-01T00:00:00Z.
+  sint64 created_at = 4;
+  // В порядке полей запроса.
+  repeated ListCell cells = 5;
+}
+
 // Несохранённые правки одной записи: в таком виде клиент держит их в файле черновика (D-092), а
 // сервер хранит отложенное (D-091).
 message Draft {

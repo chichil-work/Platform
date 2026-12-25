@@ -4,6 +4,7 @@
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/RecordEdits.hpp>
+#include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
@@ -109,6 +110,8 @@ struct WorkspaceEvents {
     // Открытое изменили на другом устройстве. После Opened и Closed запись здесь не открыта, даже
     // если была открыта раньше. То, что изменилось до ответа на login, - уже в opened и elsewhere.
     std::function<void(const RecordKey&, FormUpdate)> formUpdated = {};
+    // На другом устройстве открыли или закрыли список записей: открытые - в lists.
+    std::function<void()> listsChanged = {};
     // На другом устройстве что-то отложили, сохранили отложенное или удалили: список в postponed.
     std::function<void()> postponedChanged = {};
     // Связи нет, reason - текст для пользователя. Рабочее место подключается заново само. Приходит
@@ -209,6 +212,20 @@ public:
     bool isModified(const RecordKey& key) const;
     // У записи есть правки, а на сервере она уже другая: сохранить нельзя, дальше resolve.
     bool isOutdated(const RecordKey& key) const;
+
+    // Часть списка записей (D-097, D-102). Каждый вызов - запрос к серверу: в кэш строки не
+    // попадают, и за изменениями в них рабочее место не следит, для этого есть subscribe. Без права
+    // читать Record часть пустая, как у пустой таблицы. ServerError с кодом BadRequest - запрос не
+    // подходит к описанию Record, ResponseTooLarge - нужно просить меньше строк.
+    void list(const kernel::ListQuery& query, Callback<kernel::ListPage> done);
+    // Record, чьи списки открыты у пользователя. Они одни на всех его устройствах, а отбор и место
+    // в списке у каждого свои (D-095). Известны с ответа на login.
+    const std::vector<std::string>& lists() const noexcept { return lists_; }
+    // Открывает и закрывает список на всех устройствах. Можно и без связи: другие узнают после
+    // подключения. Открыть открытый - не ошибка. KernelError, если такого Record нет;
+    // WorkspaceError, если закрываемый список не открыт.
+    void openList(const std::string& record);
+    void closeList(const std::string& record);
 
     // Новая запись, сразу открытая. KernelError, если такого Record нет.
     RecordKey create(const std::string& record);
@@ -329,6 +346,7 @@ private:
     // Приводит отложенное и открытое здесь к спискам сервера.
     void takeWorkspace(protocol::WorkspaceState state);
     void takeForms(const std::vector<protocol::Form>& forms);
+    void takeLists(const std::vector<protocol::Form>& forms);
     void announceForm(const RecordKey& key, FormUpdate update);
     // Запись только что открыли здесь: открыть её и на остальных устройствах.
     void shareOpened(Entry& entry);
@@ -406,6 +424,10 @@ private:
     std::vector<RecordKey> elsewhere_;
     // Закрыто здесь, а сервер этого ещё не подтвердил.
     std::set<RecordKey> closed_;
+    // Открытые списки и те, которые открыли и закрыли здесь, а сервер этого ещё не подтвердил.
+    std::vector<std::string> lists_;
+    std::set<std::string> openedLists_;
+    std::set<std::string> closedLists_;
     std::vector<protocol::Postponed> postponed_;
     // Удалено здесь из отложенного, а сервер этого ещё не подтвердил.
     std::set<kernel::Uuid> dropped_;
