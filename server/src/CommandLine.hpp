@@ -3,12 +3,22 @@
 #include "InfobaseManager.hpp"
 #include "Settings.hpp"
 
+#include <chrono>
 #include <functional>
 #include <iosfwd>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace platform::server {
+
+// Как run отделяется от терминала (D-113).
+struct Background {
+    // Файл, в который после detach идёт вывод сервера.
+    std::string log;
+    // Вызывается один раз, когда сервер уже принимает клиентов.
+    std::function<void()> detach;
+};
 
 // Что нужно командам сверх списка баз.
 struct RunEnvironment {
@@ -20,6 +30,10 @@ struct RunEnvironment {
     // Новый пароль для set-password. main читает его из терминала без отображения, тесты задают
     // сами. Пусто - пароль не прочитать. Исключение - текст ошибки для администратора.
     std::function<std::string()> readPassword = {};
+    // Сколько stop ждёт завершения сервера.
+    std::chrono::milliseconds stopTimeout = std::chrono::seconds(30);
+    // Пусто - run работает в терминале.
+    std::optional<Background> background = std::nullopt;
 };
 
 // Выполняет команду администратора и возвращает код завершения процесса: 0 - успех.

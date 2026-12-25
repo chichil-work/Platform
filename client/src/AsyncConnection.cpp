@@ -328,7 +328,7 @@ void AsyncConnection::State::refusePending() {
 }
 
 std::string AsyncConnection::State::describe(const std::exception& error) const {
-    return describeFailure(address, error, channel && channel->expired());
+    return describeFailure(address, error, channel.get());
 }
 
 void AsyncConnection::State::countTraffic() noexcept {

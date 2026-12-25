@@ -539,11 +539,31 @@ OpenedInfobase InfobaseManager::openOne(const Infobase& infobase, std::size_t po
 
 std::unique_ptr<storage::Connection> InfobaseManager::lockServer() {
     // Блокировка таблиц в служебной базе: её не берёт больше никто.
-    std::unique_ptr<storage::Connection> catalog = openCatalog();
+    std::unique_ptr<storage::Connection> catalog = openCatalog(processConnectionName());
     if (!catalog->tryLockTables()) {
         return nullptr;
     }
     return catalog;
+}
+
+std::optional<ServerProcess> InfobaseManager::runningServer() const {
+    const std::optional<storage::DatabaseSession> holder =
+        server_->tablesLockHolder(catalogDatabase_);
+    if (!holder) {
+        return std::nullopt;
+    }
+    ServerProcess process = parseConnectionName(holder->application);
+    // "2026-12-20 10:15:03", часовой пояс подключения - UTC.
+    std::string since = holder->since;
+    if (const std::size_t space = since.find(' '); space != std::string::npos) {
+        since[space] = 'T';
+    }
+    process.since = kernel::DateTime::parse(since + 'Z');
+    return process;
+}
+
+bool InfobaseManager::isHeld(const Infobase& infobase) const {
+    return server_->tablesLockHolder(infobase.database).has_value();
 }
 
 std::vector<storage::DeletedObject> InfobaseManager::deleted(const std::string& name) {
@@ -674,11 +694,11 @@ Infobase InfobaseManager::existing(const std::string& name) {
     return *found;
 }
 
-std::unique_ptr<storage::Connection> InfobaseManager::openCatalog() {
+std::unique_ptr<storage::Connection> InfobaseManager::openCatalog(const std::string& application) {
     if (!server_->databaseExists(catalogDatabase_)) {
         server_->createDatabase(catalogDatabase_);
     }
-    auto catalog = server_->connect(catalogDatabase_);
+    auto catalog = server_->connect(catalogDatabase_, application);
     const auto transaction = catalog->begin();
     const storage::ReorganizationReport report =
         storage::reorganize(*transaction, catalog->dialect(), catalogTarget());

@@ -68,6 +68,7 @@ function(platform_add_test)
 
     add_executable(${ARG_NAME} ${ARG_SOURCES})
     target_link_libraries(${ARG_NAME} PRIVATE ${ARG_LIBS} GTest::gtest_main)
+    platform_use_utf8(${ARG_NAME})
     platform_set_warnings(${ARG_NAME})
     platform_enable_sanitizers(${ARG_NAME})
     gtest_discover_tests(${ARG_NAME} DISCOVERY_MODE PRE_TEST)

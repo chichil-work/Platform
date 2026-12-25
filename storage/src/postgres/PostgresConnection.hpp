@@ -13,8 +13,10 @@ namespace platform::storage::postgres {
 // Кодировка UTF-8, часовой пояс UTC.
 class PostgresConnection : public Connection {
 public:
-    // Формат libpq: "host=... dbname=...".
-    explicit PostgresConnection(const std::string& connectionString);
+    // connectionString - формат libpq: "host=... dbname=...". application - имя в pg_stat_activity,
+    // PostgreSQL оставляет от него первые 63 байта.
+    explicit PostgresConnection(const std::string& connectionString,
+                                const std::string& application = "platform_server");
 
     std::string serverVersion() override;
     bool isAlive() noexcept override;

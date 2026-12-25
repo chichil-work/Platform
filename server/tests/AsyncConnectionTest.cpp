@@ -243,6 +243,8 @@ TEST(AsyncConnection, ReportsLostServer) {
     {
         SCOPED_TRACE("подключиться нельзя");
         const RunningServer server(withoutDatabases());
+        const RunningServer outdated(withoutDatabases(), {}, {}, nullptr,
+                                     std::make_shared<TestCertificate>(-60));
         const TestCertificate stranger;
         // Порт занят, но соединений на нём никто не принимает.
         asio::io_context context;
@@ -252,11 +254,16 @@ TEST(AsyncConnection, ReportsLostServer) {
             return acceptor;
         }();
         const std::string trusted = server.address().trustedCertificates;
-        for (const ServerAddress& address :
-             {ServerAddress{"127.0.0.1", deaf.local_endpoint().port(), trusted},
-              ServerAddress{"127.0.0.1", server.port(), stranger.certificateFile()},
-              ServerAddress{"127.0.0.1", server.port(), "/nonexistent/server.crt"}}) {
-            EXPECT_FALSE(waitForClose(address, {}).empty());
+        const std::vector<std::pair<ServerAddress, std::string>> cases = {
+            {{"127.0.0.1", deaf.local_endpoint().port(), trusted}, "Нет связи с сервером"},
+            {{"127.0.0.1", server.port(), stranger.certificateFile()}, "нет доверия"},
+            {{"127.0.0.1", server.port(), "/nonexistent/server.crt"}, "/nonexistent/server.crt"},
+            // Сертификат теста выдан только для 127.0.0.1.
+            {{"localhost", server.port(), trusted}, "нет адреса localhost"},
+            {outdated.address(), "истёк"}};
+        for (const auto& [address, expected] : cases) {
+            const std::string reason = waitForClose(address, {});
+            EXPECT_NE(reason.find(expected), std::string::npos) << reason;
         }
     }
 }

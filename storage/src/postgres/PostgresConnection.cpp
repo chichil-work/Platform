@@ -8,13 +8,14 @@
 
 namespace platform::storage::postgres {
 
-PostgresConnection::PostgresConnection(const std::string& connectionString)
+PostgresConnection::PostgresConnection(const std::string& connectionString,
+                                       const std::string& application)
     : connection_(detail::translateErrors("Не удалось подключиться к PostgreSQL", [&] {
-          return pqxx::connection(connectionString +
-                                  " client_encoding=UTF8 application_name=platform_server");
+          return pqxx::connection(connectionString + " client_encoding=UTF8");
       })) {
     // На этот вид дат рассчитан разбор в PostgresDialect.
-    execute({"SET TIME ZONE 'UTC'", "SET datestyle = 'ISO, YMD'"});
+    execute({"SET TIME ZONE 'UTC'", "SET datestyle = 'ISO, YMD'",
+             "SET application_name = " + connection_.quote(application)});
 }
 
 std::string PostgresConnection::serverVersion() {

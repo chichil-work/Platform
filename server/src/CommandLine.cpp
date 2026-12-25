@@ -2,16 +2,21 @@
 
 #include "InfobaseRegistry.hpp"
 #include "NetworkServer.hpp"
+#include "ServerProcess.hpp"
 #include <platform/kernel/Version.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <exception>
+#include <iomanip>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ostream>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,14 +29,20 @@ constexpr const char* kAllowDataLoss = "--allow-data-loss";
 constexpr const char* kOverwrite = "--overwrite";
 constexpr const char* kLocale = "--locale";
 constexpr const char* kAll = "--all";
+constexpr const char* kForce = "--force";
+constexpr const char* kForeground = "--foreground";
 
 constexpr const char* kHelp =
     "Использование: platform_server [--config ФАЙЛ] [КОМАНДА]\n"
     "  --config ФАЙЛ   файл настроек, по умолчанию /etc/platform/server.conf\n"
     "\n"
     "  platform_server run                     запустить сервер: открыть базы, которым не нужно\n"
-    "                                          обновление, и принимать клиентов до Ctrl+C\n"
-    "                                          или SIGTERM\n"
+    "                                          обновление, и принимать клиентов в фоне;\n"
+    "                                          терминал свободен\n"
+    "      --foreground                        не уходить в фон: работать в терминале до Ctrl+C\n"
+    "  platform_server status                  показать, работает ли сервер\n"
+    "  platform_server stop                    остановить работающий сервер\n"
+    "      --force                             завершить сразу, если он не отвечает\n"
     "  platform_server create-infobase ИМЯ     создать информационную базу\n"
     "      --locale ЯЗЫК                       язык сортировки, по умолчанию ru-RU\n"
     "  platform_server list-infobases          показать информационные базы\n"
@@ -171,6 +182,21 @@ int updateAll(InfobaseManager& manager, std::ostream& output) {
     return ready ? 0 : 1;
 }
 
+std::string processText(const ServerProcess& process) {
+    return "процесс " + std::to_string(process.id) +
+           (process.host.empty() ? "" : " на машине " + process.host);
+}
+
+// "2026-12-25 21:35:10" по часам этой машины.
+std::string localTime(std::chrono::system_clock::time_point time) {
+    const std::time_t seconds = std::chrono::system_clock::to_time_t(time);
+    std::tm parts{};
+    localtime_r(&seconds, &parts);
+    std::ostringstream text;
+    text << std::put_time(&parts, "%Y-%m-%d %H:%M:%S");
+    return text.str();
+}
+
 int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::ostream& output,
               std::ostream& errors) {
     const Settings& settings = environment.settings;
@@ -182,8 +208,11 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
     // Объявлена раньше баз: отпускается после них. Дальше ею владеет реестр.
     std::unique_ptr<storage::Connection> serverLock = manager.lockServer();
     if (!serverLock) {
-        errors << "Сервер уже запущен: список информационных баз держит другой процесс "
-                  "platform_server run\n";
+        const std::optional<ServerProcess> running = manager.runningServer();
+        errors << "Сервер уже запущен: список информационных баз держит "
+               << (running && running->id != 0 ? processText(*running)
+                                               : "другой процесс platform_server run")
+               << "\nОстановить его: platform_server stop\n";
         return 1;
     }
     OpenedInfobases opened = manager.openAll(settings.poolSize);
@@ -200,8 +229,13 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
     }
     const std::size_t openCount = opened.infobases.size();
     std::mutex outputMutex;
-    const auto log = [&output, &outputMutex](const std::string& line) {
+    // Вывод уже идёт в файл: там нужно время каждой строки.
+    bool detached = false;
+    const auto log = [&output, &outputMutex, &detached](const std::string& line) {
         const std::lock_guard lock(outputMutex);
+        if (detached) {
+            output << localTime(std::chrono::system_clock::now()) << ' ';
+        }
         output << line << std::endl;
     };
     InfobaseRegistry registry(manager, settings.poolSize, std::move(opened.infobases),
@@ -211,20 +245,94 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
         network = std::make_unique<NetworkServer>(settings.network, registry,
                                                   manager.configuration(), log);
     }
-    log("Сервер работает, открыто баз: " + std::to_string(openCount) +
-        ". Остановить: Ctrl+C или SIGTERM");
+    const std::string started = "Сервер работает, открыто баз: " + std::to_string(openCount) +
+                                ", " + processText(parseConnectionName(processConnectionName()));
+    const std::string access = network ? "Клиенты подключаются по адресу " + network->address()
+                                       : "Сеть выключена: в настройках нет certificate и key";
+    log(started + (environment.background ? ". Остановить: platform_server stop"
+                                          : ". Остановить: Ctrl+C или platform_server stop"));
+    log(access);
     if (network) {
-        log("Клиенты подключаются по адресу " + network->address());
         network->start();
-    } else {
-        log("Сеть выключена: в настройках нет certificate и key");
+    }
+    if (environment.background) {
+        log("Журнал: " + environment.background->log);
+        {
+            const std::lock_guard lock(outputMutex);
+            environment.background->detach();
+            detached = true;
+        }
+        log(started + ", сборка " + std::string(kernel::version()));
+        log(access);
     }
     environment.waitForStop();
     if (network) {
         network->stop();
     }
     registry.clear();
-    output << "Сервер остановлен\n";
+    log("Сервер остановлен");
+    return 0;
+}
+
+int showStatus(InfobaseManager& manager, std::ostream& output) {
+    const std::optional<ServerProcess> server = manager.runningServer();
+    if (!server) {
+        output << "Сервер не запущен\n";
+        return 1;
+    }
+    output << "Сервер работает: "
+           << (server->id == 0 ? "номер процесса неизвестен" : processText(*server));
+    if (server->since) {
+        output << ", с "
+               << localTime(std::chrono::time_point_cast<std::chrono::system_clock::duration>(
+                      server->since->timePoint()));
+    }
+    output << '\n';
+    std::vector<std::string> open;
+    std::vector<std::string> closed;
+    for (const Infobase& infobase : manager.list()) {
+        (manager.isHeld(infobase) ? open : closed).push_back(infobase.name);
+    }
+    output << "Открытые базы: " << (open.empty() ? "нет" : joined(open, ", ")) << '\n';
+    if (!closed.empty()) {
+        output << "Закрытые базы: " << joined(closed, ", ") << '\n';
+    }
+    if (const std::string file = server->local ? outputFile(server->id) : std::string();
+        !file.empty()) {
+        output << "Журнал: " << file << '\n';
+    }
+    return 0;
+}
+
+int stopServer(bool force, InfobaseManager& manager, const RunEnvironment& environment,
+               std::ostream& output, std::ostream& errors) {
+    const std::optional<ServerProcess> server = manager.runningServer();
+    if (!server) {
+        errors << "Сервер не запущен: список информационных баз никто не держит\n";
+        return 1;
+    }
+    if (server->id == 0) {
+        errors
+            << "Сервер работает, но номер его процесса неизвестен: это сервер прежней версии или "
+               "у него другая учётная запись PostgreSQL.\n"
+               "Найти процесс на его машине: pgrep -ax platform_server\n";
+        return 1;
+    }
+    if (!server->local) {
+        errors << "Сервер работает на другой машине: " << processText(*server)
+               << ". Выполните команду там\n";
+        return 1;
+    }
+    const std::string process = processText(*server);
+    output << "Останавливается " << process << std::endl;
+    if (!stopProcess(server->id, force, environment.stopTimeout)) {
+        errors << "Сервер ещё работает: " << process
+               << ". Он дожидается начатых запросов или завис.\n"
+                  "Завершить, не дожидаясь: platform_server stop "
+               << kForce << '\n';
+        return 1;
+    }
+    output << (force ? "Сервер завершён принудительно\n" : "Сервер остановлен\n");
     return 0;
 }
 
@@ -547,8 +655,18 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         if (command == "list-infobases" && arguments.size() == 1) {
             return listInfobases(manager, output);
         }
-        if (command == "run" && arguments.size() == 1) {
+        if (command == "run" &&
+            (arguments.size() == 1 || (arguments.size() == 2 && arguments[1] == kForeground))) {
             return runServer(manager, environment, output, errors);
+        }
+        if (command == "status" && arguments.size() == 1) {
+            return showStatus(manager, output);
+        }
+        if (command == "stop" && arguments.size() == 1) {
+            return stopServer(false, manager, environment, output, errors);
+        }
+        if (command == "stop" && arguments.size() == 2 && arguments[1] == kForce) {
+            return stopServer(true, manager, environment, output, errors);
         }
         if (command == "drop-infobase" && arguments.size() == 2) {
             return dropInfobase(arguments[1], DataLossPolicy::Ask, manager, output);

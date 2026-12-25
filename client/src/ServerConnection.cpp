@@ -117,7 +117,7 @@ void ServerConnection::State::disconnect() {
     try {
         std::rethrow_exception(failure);
     } catch (const boost::system::system_error& error) {
-        throw ConnectionError(describeFailure(address, error, channel->expired()));
+        throw ConnectionError(describeFailure(address, error, channel.get()));
     }
 }
 

@@ -1,3 +1,4 @@
+#include "BackgroundRun.hpp"
 #include "CommandLine.hpp"
 #include "InfobaseManager.hpp"
 #include "InstalledModules.hpp"
@@ -12,6 +13,8 @@
 #include <csignal>
 #include <cstdlib>
 #include <exception>
+#include <filesystem>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -20,15 +23,23 @@
 
 namespace {
 
-// Ждёт SIGINT или SIGTERM. Сигналы блокируются в этом потоке, чтобы их получил sigwait, а не
-// обработчик по умолчанию. Потоки сети блокируют их у себя сами, см. NetworkServer::start.
-void waitForTerminationSignal() {
+// Блокирует в этом потоке SIGINT и SIGTERM, чтобы их получил sigwait, а не обработчик по умолчанию.
+// Потоки сети блокируют их у себя сами, см. NetworkServer::start.
+sigset_t blockStopSignals() {
     sigset_t signals;
     sigemptyset(&signals);
     sigaddset(&signals, SIGINT);
     sigaddset(&signals, SIGTERM);
+    if (pthread_sigmask(SIG_BLOCK, &signals, nullptr) != 0) {
+        throw std::runtime_error("Не удалось подготовиться к сигналу остановки");
+    }
+    return signals;
+}
+
+void waitForTerminationSignal() {
+    const sigset_t signals = blockStopSignals();
     int received = 0;
-    if (pthread_sigmask(SIG_BLOCK, &signals, nullptr) != 0 || sigwait(&signals, &received) != 0) {
+    if (sigwait(&signals, &received) != 0) {
         throw std::runtime_error("Не удалось дождаться сигнала остановки");
     }
 }
@@ -87,10 +98,26 @@ int main(int argc, char* argv[]) {
         }
         platform::server::InfobaseManager manager(std::move(database),
                                                   platform::server::installedModules());
-        return platform::server::runCommand(arguments, manager, std::cout, std::cerr,
-                                            {.settings = std::move(settings),
-                                             .waitForStop = waitForTerminationSignal,
-                                             .readPassword = readPassword});
+        const std::string configuredLog = settings.log;
+        platform::server::RunEnvironment environment{.settings = std::move(settings),
+                                                     .waitForStop = waitForTerminationSignal,
+                                                     .readPassword = readPassword};
+        const auto execute = [&] {
+            return platform::server::runCommand(arguments, manager, std::cout, std::cerr,
+                                                environment);
+        };
+        if (arguments != std::vector<std::string>{"run"}) {
+            return execute();
+        }
+        const std::filesystem::path log = platform::server::logPath(configuredLog);
+        return platform::server::runInBackground(log, [&](const std::function<void()>& detach) {
+            environment.background = {log.string(), [&detach] {
+                                          // Сигнал может прийти сразу после detach.
+                                          blockStopSignals();
+                                          detach();
+                                      }};
+            return execute();
+        });
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

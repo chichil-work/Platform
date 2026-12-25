@@ -2,6 +2,7 @@
 
 #include "../TranslateErrors.hpp"
 #include "PostgresConnection.hpp"
+#include "PostgresTransaction.hpp"
 #include <platform/kernel/RecordDescriptor.hpp>
 
 #include <algorithm>
@@ -53,21 +54,26 @@ void requireKnownLocale(PostgresConnection& connection, const std::string& local
     }
 }
 
+// Поля DatabaseSession из pg_stat_activity по порядку.
+constexpr const char* kSessionColumns =
+    "pid, coalesce(application_name, ''), coalesce(usename, ''), coalesce(host(client_addr), ''), "
+    "coalesce(to_char(backend_start, 'YYYY-MM-DD HH24:MI:SS'), '')";
+
+DatabaseSession readSession(const pqxx::row& row) {
+    return {row[0].as<int>(), row[1].as<std::string>(), row[2].as<std::string>(),
+            row[3].as<std::string>(), row[4].as<std::string>()};
+}
+
 // Подключения к базе, кроме своего.
 std::vector<DatabaseSession> sessionsOf(PostgresConnection& connection, const std::string& name) {
     return detail::translateErrors("Не удалось прочитать подключения к базе \"" + name + "\"", [&] {
         pqxx::nontransaction query(connection.native());
-        const std::string sql =
-            "SELECT pid, coalesce(application_name, ''), coalesce(usename, ''), "
-            "coalesce(host(client_addr), ''), "
-            "coalesce(to_char(backend_start, 'YYYY-MM-DD HH24:MI:SS'), '') "
-            "FROM pg_stat_activity WHERE datname = " +
-            query.quote(name) + " AND pid <> pg_backend_pid() ORDER BY pid";
+        const std::string sql = std::string("SELECT ") + kSessionColumns +
+                                " FROM pg_stat_activity WHERE datname = " + query.quote(name) +
+                                " AND pid <> pg_backend_pid() ORDER BY pid";
         std::vector<DatabaseSession> sessions;
         for (const auto& row : query.exec(sql)) {
-            sessions.push_back({row[0].as<int>(), row[1].as<std::string>(),
-                                row[2].as<std::string>(), row[3].as<std::string>(),
-                                row[4].as<std::string>()});
+            sessions.push_back(readSession(row));
         }
         return sessions;
     });
@@ -166,9 +172,32 @@ void PostgresServer::renameDatabase(const std::string& name, const std::string& 
     });
 }
 
-std::unique_ptr<Connection> PostgresServer::connect(const std::string& database) const {
+std::unique_ptr<Connection> PostgresServer::connect(const std::string& database,
+                                                    const std::string& application) const {
     requireValidName(database);
-    return std::make_unique<PostgresConnection>(connectionString(database));
+    return std::make_unique<PostgresConnection>(connectionString(database), application);
+}
+
+std::optional<DatabaseSession> PostgresServer::tablesLockHolder(const std::string& database) const {
+    requireValidName(database);
+    PostgresConnection connection(connectionString(kMaintenanceDatabase));
+    const std::string context = "Не удалось узнать, кто держит базу \"" + database + "\"";
+    return detail::translateErrors(context, [&]() -> std::optional<DatabaseSession> {
+        pqxx::nontransaction query(connection.native());
+        // Ключ pg_try_advisory_lock(bigint) лежит в двух колонках: старшая и младшая половины.
+        const std::string sql = std::string("SELECT ") + kSessionColumns +
+                                " FROM pg_stat_activity WHERE pid IN (SELECT pid FROM pg_locks "
+                                "WHERE locktype = 'advisory' AND granted AND objsubid = 1 "
+                                "AND (classid::bigint << 32) + objid::bigint = " +
+                                std::to_string(kTablesLockKey) +
+                                " AND database = (SELECT oid FROM pg_database WHERE datname = " +
+                                query.quote(database) + "))";
+        const pqxx::result rows = query.exec(sql);
+        if (rows.empty()) {
+            return std::nullopt;
+        }
+        return readSession(rows.front());
+    });
 }
 
 std::string PostgresServer::connectionString(const std::string& database) const {

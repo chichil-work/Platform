@@ -29,8 +29,9 @@ resolveServer(ServerAddress address);
 boost::asio::awaitable<void> connectChannel(protocol::MessageChannel& channel,
                                             boost::asio::ip::tcp::resolver::results_type endpoints);
 
-// Текст для пользователя: почему нет связи. expired - соединение закрыто по сроку.
+// Текст для пользователя: почему нет связи. channel - канал, на котором случилась ошибка, nullptr -
+// до него не дошло.
 std::string describeFailure(const ServerAddress& address, const std::exception& error,
-                            bool expired);
+                            protocol::MessageChannel* channel);
 
 } // namespace platform::client

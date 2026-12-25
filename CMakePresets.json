@@ -121,33 +121,15 @@
     },
     {
       "name": "windows-debug",
-      "configurePreset": "windows-debug",
-      "targets": [
-        "platform_transport",
-        "platform_kernel_tests",
-        "platform_protocol_tests",
-        "platform_trade_tests"
-      ]
+      "configurePreset": "windows-debug"
     },
     {
       "name": "windows-release",
-      "configurePreset": "windows-release",
-      "targets": [
-        "platform_transport",
-        "platform_kernel_tests",
-        "platform_protocol_tests",
-        "platform_trade_tests"
-      ]
+      "configurePreset": "windows-release"
     },
     {
       "name": "windows-clang",
-      "configurePreset": "windows-clang",
-      "targets": [
-        "platform_transport",
-        "platform_kernel_tests",
-        "platform_protocol_tests",
-        "platform_trade_tests"
-      ]
+      "configurePreset": "windows-clang"
     }
   ],
   "testPresets": [

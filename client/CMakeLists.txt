@@ -1,5 +1,5 @@
 # Клиентская библиотека: протокол (D-070) и рабочее место (D-096). Её используют platform_client и
-# тесты.
+# тесты. Код для ОС - в файлах с её именем в конце (D-110).
 add_library(platform_client_core STATIC
     include/platform/client/AsyncConnection.hpp
     include/platform/client/ConnectionTypes.hpp
@@ -19,7 +19,7 @@ add_library(platform_client_core STATIC
     src/Requests.hpp
     src/ServerConnection.cpp
     src/TaskQueue.cpp
-    src/UserFilesLinux.cpp
+    src/UserFiles${CMAKE_SYSTEM_NAME}.cpp
     src/Workspace.cpp
 )
 add_library(platform::client_core ALIAS platform_client_core)
@@ -27,7 +27,7 @@ add_library(platform::client_core ALIAS platform_client_core)
 target_include_directories(platform_client_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(platform_client_core
     PUBLIC platform::kernel platform::protocol
-    PRIVATE platform::transport OpenSSL::Crypto Threads::Threads
+    PRIVATE platform::transport OpenSSL::SSL OpenSSL::Crypto Threads::Threads
 )
 platform_set_warnings(platform_client_core)
 platform_asio_sources(src/AsyncConnection.cpp src/Connect.cpp src/ServerConnection.cpp)
@@ -52,8 +52,11 @@ platform_enable_sanitizers(platform_client_console)
 
 add_executable(platform_client
     src/main.cpp
+    src/Terminal.hpp
+    src/Terminal${CMAKE_SYSTEM_NAME}.cpp
 )
 
 target_link_libraries(platform_client PRIVATE platform::client_console)
+platform_use_utf8(platform_client)
 platform_set_warnings(platform_client)
 platform_enable_sanitizers(platform_client)

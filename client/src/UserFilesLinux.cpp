@@ -47,6 +47,15 @@ std::filesystem::path folderFrom(const char* variable) {
 
 } // namespace
 
+struct FileLock::File {
+    explicit File(int opened) noexcept : descriptor(opened) {}
+    File(const File&) = delete;
+    File& operator=(const File&) = delete;
+    ~File() { ::close(descriptor); }
+
+    const int descriptor;
+};
+
 std::filesystem::path userDraftsFolder() {
     std::filesystem::path state = folderFrom("XDG_STATE_HOME");
     if (state.empty()) {
@@ -60,17 +69,16 @@ std::filesystem::path userDraftsFolder() {
 }
 
 FileLock FileLock::wait(const std::filesystem::path& file) {
-    // Объект закроет файл и после ошибки.
-    FileLock lock(openLock(file));
-    if (const int error = lockFile(lock.descriptor_, LOCK_EX)) {
+    FileLock lock(std::make_unique<File>(openLock(file)));
+    if (const int error = lockFile(lock.file_->descriptor, LOCK_EX)) {
         fail(file, error);
     }
     return lock;
 }
 
 std::optional<FileLock> FileLock::tryTake(const std::filesystem::path& file) {
-    FileLock lock(openLock(file));
-    if (const int error = lockFile(lock.descriptor_, LOCK_EX | LOCK_NB)) {
+    FileLock lock(std::make_unique<File>(openLock(file)));
+    if (const int error = lockFile(lock.file_->descriptor, LOCK_EX | LOCK_NB)) {
         if (error == EWOULDBLOCK) {
             return std::nullopt;
         }
@@ -79,12 +87,10 @@ std::optional<FileLock> FileLock::tryTake(const std::filesystem::path& file) {
     return lock;
 }
 
-FileLock::FileLock(FileLock&& other) noexcept : descriptor_(std::exchange(other.descriptor_, -1)) {}
+FileLock::FileLock(std::unique_ptr<File> file) noexcept : file_(std::move(file)) {}
 
-FileLock::~FileLock() {
-    if (descriptor_ >= 0) {
-        ::close(descriptor_);
-    }
-}
+FileLock::FileLock(FileLock&& other) noexcept = default;
+
+FileLock::~FileLock() = default;
 
 } // namespace platform::client

@@ -1,16 +1,25 @@
 #include "CommandLine.hpp"
 
+#include "BackgroundRun.hpp"
 #include "BackupFile.hpp"
 #include "InfobaseTest.hpp"
+#include "TestFolder.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/kernel/Version.hpp>
 
 #include <gtest/gtest.h>
+#include <pthread.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+#include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <iostream>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -26,9 +35,13 @@ using platform::server::OpenedInfobases;
 using platform::server::readBackup;
 using platform::server::runCommand;
 using platform::server::RunEnvironment;
+using platform::server::runInBackground;
 using platform::server::test::InfobaseTest;
+using platform::server::test::TestFolder;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
+
+using namespace std::chrono_literals;
 
 namespace {
 
@@ -54,6 +67,14 @@ InfobaseManager unavailable() {
 
 bool contains(const std::string& text, const std::string& part) {
     return text.find(part) != std::string::npos;
+}
+
+sigset_t blockSigterm() {
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGTERM);
+    pthread_sigmask(SIG_BLOCK, &signals, nullptr);
+    return signals;
 }
 
 // firstVersion() и модуль заказчика acme: свой Record и поле в чужом.
@@ -96,6 +117,8 @@ TEST(CommandLine, WorksWithoutDatabase) {
             {"create-infobase", "a", "b"},
             {"create-infobase", "a", "--locale"},
             {"run", "a"},
+            {"status", "a"},
+            {"stop", "a"},
             {"update-infobase", "a", "--force"},
             {"purge-deleted", "a", "--force"},
             {"deleted-columns"},
@@ -456,9 +479,11 @@ TEST_F(InfobaseTest, RunWaitsForUpdateThenHoldsInfobase) {
     // Открытую базу держит сервер.
     Result busy;
     Result other;
+    Result status;
     const auto checkRunning = [&] {
         busy = run({"update-infobase", name_}, manager(second));
         other = run({"run"}, manager(second), {{}, [] {}});
+        status = run({"status"}, manager(second));
     };
 
     const Result running = run({"run"}, manager(second), {{}, checkRunning});
@@ -470,9 +495,88 @@ TEST_F(InfobaseTest, RunWaitsForUpdateThenHoldsInfobase) {
     EXPECT_EQ(busy.code, 1);
     EXPECT_TRUE(contains(busy.output, name_ + ": занята работающим сервером")) << busy.output;
     EXPECT_EQ(other.code, 1);
-    EXPECT_TRUE(contains(other.errors, "Сервер уже запущен")) << other.errors;
+    EXPECT_EQ(status.code, 0);
+    EXPECT_TRUE(contains(status.output, "Открытые базы: " + name_)) << status.output;
+    EXPECT_TRUE(contains(other.errors, "держит процесс " + std::to_string(getpid())))
+        << other.errors;
 
     EXPECT_EQ(run({"update-infobase", name_}, manager(second)).code, 0);
+}
+
+// Сервер уходит в фон, его видно по status и останавливают через stop (D-113).
+TEST_F(InfobaseTest, ServerRunsInBackgroundUntilStopped) {
+    const std::vector<std::string> stop = {"stop"};
+    const Result nothing = run(stop, manager());
+    EXPECT_EQ(nothing.code, 1);
+    EXPECT_TRUE(contains(nothing.errors, "Сервер не запущен")) << nothing.errors;
+    EXPECT_EQ(run({"status"}, manager()).code, 1);
+
+    // Возвращает номер процесса сервера, который ушёл в фон.
+    const TestFolder folder;
+    const std::filesystem::path log = folder.path() / "logs" / "server.log";
+    const auto start = [&](const std::function<void()>& waitForStop) {
+        const pid_t parent = getpid();
+        const int code = runInBackground(log, [&](const std::function<void()>& detach) {
+            RunEnvironment environment;
+            environment.waitForStop = waitForStop;
+            environment.background = {log.string(), [&detach] {
+                                          blockSigterm();
+                                          detach();
+                                      }};
+            auto server = manager();
+            return runCommand({"run"}, server, std::cout, std::cerr, environment);
+        });
+        if (getpid() != parent) {
+            _exit(code);
+        }
+        EXPECT_EQ(code, 0);
+        const auto server = manager().runningServer();
+        return server ? server->id : 0;
+    };
+    const auto statusOf = [](pid_t child) {
+        int status = 0;
+        EXPECT_EQ(waitpid(child, &status, 0), child);
+        return status;
+    };
+    {
+        SCOPED_TRACE("сервер останавливается сам");
+        const pid_t child = start([] {
+            const sigset_t signals = blockSigterm();
+            int received = 0;
+            sigwait(&signals, &received);
+        });
+        ASSERT_GT(child, 0);
+        const Result working = run({"status"}, manager());
+        EXPECT_EQ(working.code, 0);
+        EXPECT_TRUE(contains(working.output, "Журнал: " + log.string())) << working.output;
+        const Result stopped = run(stop, manager());
+        EXPECT_EQ(stopped.code, 0) << stopped.errors;
+        EXPECT_TRUE(contains(stopped.output, "процесс " + std::to_string(child))) << stopped.output;
+        const int status = statusOf(child);
+        EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << status;
+        std::ostringstream written;
+        written << std::ifstream(log).rdbuf();
+        EXPECT_TRUE(contains(written.str(), "Сервер работает")) << written.str();
+        EXPECT_TRUE(contains(written.str(), "Сервер остановлен")) << written.str();
+    }
+    {
+        SCOPED_TRACE("сервер завис");
+        const pid_t child = start([] {
+            while (true) {
+                pause();
+            }
+        });
+        ASSERT_GT(child, 0);
+        RunEnvironment impatient;
+        impatient.stopTimeout = 100ms;
+        const Result hung = run(stop, manager(), impatient);
+        EXPECT_EQ(hung.code, 1);
+        EXPECT_TRUE(contains(hung.errors, "stop --force")) << hung.errors;
+        const Result killed = run({"stop", "--force"}, manager());
+        EXPECT_EQ(killed.code, 0) << killed.errors;
+        const int status = statusOf(child);
+        EXPECT_TRUE(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL) << status;
+    }
 }
 
 // База без своего модуля не открывается и не перестраивается, остальные работают (D-089).

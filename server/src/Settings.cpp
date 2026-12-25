@@ -20,6 +20,7 @@ constexpr std::string_view kAddressKey = "address";
 constexpr std::string_view kPortKey = "port";
 constexpr std::string_view kCertificateKey = "certificate";
 constexpr std::string_view kPrivateKeyKey = "key";
+constexpr std::string_view kLogKey = "log";
 constexpr std::size_t kMaxPoolSize = 100;
 constexpr std::size_t kMaxPort = 65535;
 
@@ -109,6 +110,8 @@ Settings parseSettings(std::istream& text, const std::string& path) {
             settings.network.certificate = value;
         } else if (key == kPrivateKeyKey) {
             settings.network.key = value;
+        } else if (key == kLogKey) {
+            settings.log = value;
         } else {
             throw error("неизвестный ключ \"" + key + "\"");
         }

@@ -3,6 +3,7 @@
 #include "BackupFile.hpp"
 #include "ConnectionPool.hpp"
 #include "LoginAttempts.hpp"
+#include "ServerProcess.hpp"
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/storage/ColumnMove.hpp>
@@ -224,6 +225,10 @@ public:
     // Блокировка списка баз до закрытия подключения: на одном списке работает один сервер
     // (D-072). nullptr - её держит другой процесс platform_server run.
     std::unique_ptr<storage::Connection> lockServer();
+    // Кто держит эту блокировку. nullopt - никто: сервер не запущен.
+    std::optional<ServerProcess> runningServer() const;
+    // Базу держит работающий сервер или команда, которая сейчас меняет её таблицы.
+    bool isHeld(const Infobase& infobase) const;
 
     // Удалённые колонки и таблицы базы (D-050). База не меняется.
     std::vector<storage::DeletedObject> deleted(const std::string& name);
@@ -261,7 +266,9 @@ private:
 
     // StorageError, если такой базы нет.
     Infobase existing(const std::string& name);
-    std::unique_ptr<storage::Connection> openCatalog();
+    // Не задан application - обычное имя подключения.
+    std::unique_ptr<storage::Connection>
+    openCatalog(const std::string& application = "platform_server");
     OpenedInfobase openOne(const Infobase& infobase, std::size_t poolSize);
     // StorageError, если таблицы базы держит работающий сервер или другая команда.
     void requireUnlocked(const Infobase& infobase);

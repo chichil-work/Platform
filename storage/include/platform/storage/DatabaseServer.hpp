@@ -6,16 +6,17 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace platform::storage {
 
-// Чужое подключение к базе. Поля, которые СУБД не показывает этой учётной записи, пусты.
+// Подключение к базе. Поля, которые СУБД не показывает этой учётной записи, пусты.
 struct DatabaseSession {
-    int process = 0; // номер процесса СУБД
-    std::string application; // имя программы; подключения сервера - "platform_server"
+    int process = 0;         // номер процесса СУБД
+    std::string application; // имя программы, см. DatabaseServer::connect
     std::string user;
     std::string address; // пусто - подключение с этой же машины через сокет, или адрес скрыт
     std::string since;   // "2026-12-20 10:15:03"
@@ -34,7 +35,6 @@ private:
 };
 
 // Сервер баз данных: создание, удаление и открытие баз. Любая неудача - StorageError.
-// Свои подключения сервер называет "platform_server" (application_name).
 class DatabaseServer {
 public:
     // Подключается при первом обращении, а не здесь.
@@ -62,7 +62,13 @@ public:
     virtual void dropDatabase(const std::string& name) const = 0;
     // К базе никто не должен быть подключён; имя newName должно быть свободно.
     virtual void renameDatabase(const std::string& name, const std::string& newName) const = 0;
-    virtual std::unique_ptr<Connection> connect(const std::string& database) const = 0;
+    // application - под каким именем подключение видно в СУБД.
+    virtual std::unique_ptr<Connection>
+    connect(const std::string& database,
+            const std::string& application = "platform_server") const = 0;
+    // Кто держит блокировку Connection::tryLockTables базы database. nullopt - никто, или такой
+    // базы нет.
+    virtual std::optional<DatabaseSession> tablesLockHolder(const std::string& database) const = 0;
 };
 
 } // namespace platform::storage

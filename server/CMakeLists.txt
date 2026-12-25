@@ -26,6 +26,8 @@ target_link_libraries(platform_server_backup_proto PUBLIC protobuf::libprotobuf)
 
 # Функции сервера отдельно от main: их вызывают команды, тесты, а позже и менеджер сервера.
 add_library(platform_server_core STATIC
+    src/BackgroundRun.cpp
+    src/BackgroundRun.hpp
     src/BackupFile.cpp
     src/BackupFile.hpp
     src/Base64.cpp
@@ -71,6 +73,8 @@ add_library(platform_server_core STATIC
     src/PlatformUpdates.hpp
     src/Postponed.cpp
     src/Postponed.hpp
+    src/ServerProcess.cpp
+    src/ServerProcess.hpp
     src/Settings.cpp
     src/Settings.hpp
 )

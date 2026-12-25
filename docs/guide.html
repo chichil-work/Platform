@@ -220,7 +220,7 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <p>Ничего не напечаталось — установка не закончена или чего-то не хватает. Недостающее добавляется к готовой установке, например Clang:</p>
   <pre>Start-Process -Verb RunAs "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" -ArgumentList 'modify --installPath "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools" --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --passive --norestart'</pre>
   <h3 id="windows-build">4. Сборка и тесты</h3>
-  <p>Пока собираются ядро, протокол и описания модулей с их тестами. Клиент под Windows — подзадача 5.4.</p>
+  <p>Собираются клиент, ядро, протокол и описания модулей. Сервер — только на Linux, тестов клиента под Windows пока нет: они появятся в подзадаче 5.5.</p>
   <p>В меню «Пуск» откройте <code>x64 Native Tools Command Prompt for VS</code>: в этом окне уже настроены компилятор, CMake, Ninja и vcpkg. В обычном PowerShell пресеты не работают. Перейдите в каталог проекта и соберите:</p>
   <pre>cd /d Z:\путь\к\Platform
 cmake --preset windows-debug &amp;&amp; cmake --build --preset windows-debug &amp;&amp; ctest --preset windows-debug</pre>
@@ -230,6 +230,26 @@ cmake --preset windows-debug &amp;&amp; cmake --build --preset windows-debug &am
     <li>Всё лежит в <code>C:\platform-build</code>: сборки, а в <code>vcpkg_installed</code> — библиотеки. Каталог можно удалить целиком.</li>
     <li>Версии библиотек закреплены в <code>vcpkg.json</code> строкой <code>builtin-baseline</code>. Меняет её только архитектор.</li>
   </ul>
+  <h3 id="windows-client">5. Запустить клиент</h3>
+  <p>Сервер работает на Linux с базой <code>demo</code> и слушает <code>127.0.0.1</code>, как в <a href="#network-check">проверке по сети</a>. Открывать его для сети не нужно: порт пробрасывает <code>ssh</code>. Если сервер уже <a href="#network-remote">доступен по сети</a>, пропустите шаг 3, а в шаге 4 вместо <code>127.0.0.1</code> укажите его адрес. На Linux для этого должен стоять <code>openssh-server</code>. <code>ЛОГИН@АДРЕС</code> — ваша учётная запись на Linux-машине и её адрес.</p>
+  <ol>
+    <li>На Linux запустите сервер:
+      <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
+    <li>В Windows, в PowerShell, скопируйте сертификат сервера. Ключ <code>server.key</code> копировать нельзя, клиенту он не нужен:
+      <pre>scp ЛОГИН@АДРЕС:platform-dev/server.crt "$env:USERPROFILE\server.crt"</pre></li>
+    <li>В этом же окне пробросьте порт и не закрывайте его, пока работает клиент:
+      <pre>ssh -N -L 7430:127.0.0.1:7430 ЛОГИН@АДРЕС</pre></li>
+    <li>Во втором окне PowerShell запустите клиент:
+      <pre>C:\platform-build\windows-release\bin\platform_client.exe connect 127.0.0.1 7430 "$env:USERPROFILE\server.crt" demo admin</pre>
+      Пароль на экране не виден. Ожидается «База demo, вы вошли как Администратор».</li>
+    <li>Наберите по-русски:
+      <pre>open trade_product 00000000-0000-7000-8000-00de00000201
+set title "Болт из Windows ёжик"
+save
+show</pre>
+      Ожидается «Сохранено, версия N», а в <code>show</code> — то же название. Клиент на Linux по команде <code>open</code> той же записи показывает его так же.</li>
+  </ol>
+  <p>Черновики лежат в <code>%LOCALAPPDATA%\platform\drafts</code>.</p>
 </section>
 <!-- END:windows-setup -->
 
@@ -266,16 +286,20 @@ setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|AsyncConnection|Co
 <section id="run">
   <h2>Запуск сервера</h2>
   <pre>./build/release/bin/platform_server run</pre>
-  <p>Сервер проверяет информационные базы, открывает те, которым не нужно обновление, и работает до Ctrl+C. Таблицы он не меняет (D-072): после сборки с новыми Record базу обновляют командой <code>update-infobase demo</code> или <code>update-infobase --all</code>. Клиентов по сети сервер принимает, если в настройках есть сертификат, см. <a href="#network-check">проверку</a>. Файл настроек, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>. На машине разработчика файл настроек не нужен: без него сервер подключается к PostgreSQL на этой же машине.</p>
+  <p>Сервер проверяет информационные базы, открывает те, которым не нужно обновление, и уходит в фон: терминал свободен. Работает ли он и как его остановить:</p>
+  <pre>./build/release/bin/platform_server status</pre>
+  <pre>./build/release/bin/platform_server stop</pre>
+  <p>Если <code>run</code> запускали с <code>--config</code>, укажите его и здесь. Сервер завис и не остановился за 30 секунд — <code>stop --force</code>. Его сообщения — в файле из строки «Журнал». Оставить сервер в терминале, до Ctrl+C, — <code>run --foreground</code>; так же он запускается под отладчиком. Подробнее — в <a href="admin.html#run">руководстве администратора</a>.</p>
+  <p>Таблицы сервер не меняет (D-072): после сборки с новыми Record базу обновляют командой <code>update-infobase demo</code> или <code>update-infobase --all</code>. Клиентов по сети сервер принимает, если в настройках есть сертификат, см. <a href="#network-check">проверку</a>. Файл настроек, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>. На машине разработчика файл настроек не нужен: без него сервер подключается к PostgreSQL на этой же машине.</p>
   <h3 id="run-check">Проверить блокировку открытых баз</h3>
-  <p>В первом терминале запустите сервер:</p>
+  <p>Запустите сервер:</p>
   <pre>./build/release/bin/platform_server run</pre>
-  <p>Во втором попробуйте изменить базу — команда должна отказать с кодом 1:</p>
+  <p>В том же терминале попробуйте изменить базу — команда должна отказать с кодом 1:</p>
   <pre>./build/release/bin/platform_server update-infobase demo; echo "код $?"</pre>
   <pre class="out">demo: занята работающим сервером (platform_server run), база не изменена
 код 1</pre>
-  <p>Второй <code>run</code> в это время должен напечатать «Сервер уже запущен» и завершиться с кодом 1.</p>
-  <p>Остановите сервер в первом терминале (Ctrl+C, он напишет «Сервер остановлен») и повторите команду во втором: теперь «demo: готова», код 0.</p>
+  <p>Второй <code>run</code> в это время должен напечатать «Сервер уже запущен», номер его процесса и завершиться с кодом 1.</p>
+  <p>Закройте терминал, откройте новый и выполните <code>status</code>: сервер работает, номер процесса прежний. Остановите его командой <code>stop</code> и повторите <code>update-infobase</code>: теперь «demo: готова», код 0.</p>
   <h3 id="network-check">Проверить подключение по сети</h3>
   <p>Нужны свой сертификат и файл настроек. Они лежат вне проекта, в <code>~/platform-dev</code>:</p>
   <pre>mkdir -p ~/platform-dev
@@ -284,13 +308,28 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 
   -keyout ~/platform-dev/server.key -out ~/platform-dev/server.crt
 printf 'address = 127.0.0.1\ncertificate = %s\nkey = %s\n' \
   ~/platform-dev/server.crt ~/platform-dev/server.key &gt; ~/platform-dev/server.conf</pre>
-  <p>В первом терминале:</p>
+  <p>Запустите сервер:</p>
   <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre>
-  <p>Последняя строка — «Клиенты подключаются по адресу 127.0.0.1:7430». Во втором:</p>
+  <p>Ожидается «Клиенты подключаются по адресу 127.0.0.1:7430». Проверьте связь:</p>
   <pre>./build/release/bin/platform_client server-info 127.0.0.1 7430 ~/platform-dev/server.crt</pre>
   <pre class="out">Platform client 0.0.1
 Platform server 0.0.1</pre>
-  <p>С чужим файлом сертификата, например <code>/etc/ssl/certs/ca-certificates.crt</code>, клиент должен отказаться: «Нет связи с сервером».</p>
+  <p>С чужим файлом сертификата, например <code>/etc/ssl/certs/ca-certificates.crt</code>, клиент должен отказаться: «сертификату сервера нет доверия».</p>
+  <h3 id="network-remote">Подключиться с другой машины</h3>
+  <p>Клиент сверяет адрес, по которому подключается, с сертификатом. Сертификат из прошлой проверки выписан только на <code>localhost</code> и <code>127.0.0.1</code>, поэтому по другому адресу ответ — «в сертификате сервера нет адреса 192.168.3.3». Нужен сертификат с адресом сервера.</p>
+  <ol>
+    <li>На сервере выпустите сертификат заново, <code>192.168.3.3</code> замените на адрес сервера в сети. Прежние файлы команда заменит:
+      <pre>openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 3650 \
+  -subj "/CN=platform" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:192.168.3.3" \
+  -keyout ~/platform-dev/server.key -out ~/platform-dev/server.crt</pre></li>
+    <li>В <code>~/platform-dev/server.conf</code> поставьте <code>address = 0.0.0.0</code> и перезапустите сервер: сертификат он читает только при запуске.</li>
+    <li>Скопируйте новый <code>server.crt</code> на машину клиента, прежний больше не подходит. Ключ <code>server.key</code> остаётся на сервере. С Linux:
+      <pre>scp ~/platform-dev/server.crt ЛОГИН@АДРЕС_КЛИЕНТА:</pre></li>
+    <li>На машине клиента:
+      <pre>platform_client server-info 192.168.3.3 7430 server.crt</pre>
+      Ожидается «Platform server» и версия.</li>
+  </ol>
+  <p>Черновики привязаны к адресу: сделанные при подключении к <code>127.0.0.1</code> по новому адресу не откроются, но и не пропадут.</p>
   <h3 id="password-check">Проверить пароль</h3>
   <pre>./build/release/bin/platform_server set-password demo admin
 psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__password p JOIN platform_user u ON u.id = p.user_id'</pre>
@@ -304,7 +343,7 @@ admin|scrypt$15$8$1$</pre>
 ./build/release/bin/platform_server set-password demo admin
 ./build/release/bin/platform_server set-password demo user</pre>
   <ol>
-    <li>Первый терминал — сервер:
+    <li>Первый терминал — сервер. Он уйдёт в фон, а терминал понадобится, чтобы его остановить:
       <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
     <li>Второй и третий — два клиента администратора:
       <pre>./build/release/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
@@ -314,7 +353,9 @@ admin|scrypt$15$8$1$</pre>
     <li>В третьем: <code>carry</code> — «title: у вас Болт второй, на сервере Болт первый». Затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N».</li>
     <li>Второй сам печатает «Обновлено с сервера…», <code>show</code> в нём показывает «Болт второй». Затем <code>new trade_unit</code>, <code>opened</code> — две записи, <code>use 1</code> — снова товар.</li>
     <li>В третьем: <code>watch 60 trade_product</code>. Пока он ждёт, во втором: <code>set title "Болт третий"</code> и <code>save</code>. Третий должен напечатать «Изменена trade_product … : версия N».</li>
-    <li>Обрыв связи. Когда <code>watch</code> закончится, в третьем: <code>set title "Болт четвёртый"</code>, без <code>save</code>. Остановите сервер (Ctrl+C) — оба клиента печатают «Нет связи с сервером… Подключаюсь снова» и не завершаются. В третьем наберите <code>save</code>: команда ждёт. Запустите сервер той же командой — не позже чем через полминуты «Связь восстановлена» и «Сохранено, версия N».</li>
+    <li>Обрыв связи. Когда <code>watch</code> закончится, в третьем: <code>set title "Болт четвёртый"</code>, без <code>save</code>. В первом остановите сервер — оба клиента печатают «Нет связи с сервером… Подключаюсь снова» и не завершаются:
+      <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf stop</pre>
+      В третьем наберите <code>save</code>: команда ждёт. Запустите сервер командой из шага 1 — не позже чем через полминуты «Связь восстановлена» и «Сохранено, версия N».</li>
     <li>Сбой клиента. В третьем: <code>set title "Болт пятый"</code>, без <code>save</code>, подождите две секунды. В четвёртом терминале убейте третий клиент — последний из запущенных:
       <pre>pkill -9 -n -x platform_client</pre>
       Там же найдите введённое в черновиках — команда ничего не выводит, а файл с расширением <code>.draft</code> есть:
@@ -354,14 +395,14 @@ find ~/.local/state/platform/drafts -name '*.draft'</pre>
   <h3 id="drop-check">Удалить и снова создать базу</h3>
   <p>Проверяет <code>drop-infobase</code> (D-074) и работу сервера без баз. Все команды — из корня проекта, <code>S=./build/release/bin/platform_server</code>.</p>
   <ol>
-    <li>В первом терминале запустите сервер: <code>$S run</code> — «demo: готова», «открыто баз: 1».</li>
-    <li>Во втором попробуйте удалить базу — отказ, база на месте:
+    <li>Запустите сервер: <code>$S run</code> — «demo: готова», «открыто баз: 1».</li>
+    <li>Попробуйте удалить базу — отказ, база на месте:
       <pre>$S drop-infobase demo --allow-data-loss; echo "код $?"
 $S list-infobases</pre>
       <pre class="out">Информационная база "demo" занята работающим сервером (platform_server run). Остановите его и повторите команду
 код 1
 demo (…)</pre></li>
-    <li>Остановите сервер (Ctrl+C). Посмотрите, что будет удалено, и удалите:
+    <li>Остановите сервер: <code>$S stop</code>. Посмотрите, что будет удалено, и удалите:
       <pre>$S drop-infobase demo
 $S drop-infobase demo --allow-data-loss
 $S list-infobases</pre>

@@ -1,10 +1,11 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <optional>
 
 // Всё, что в клиентской библиотеке зависит от ОС (D-099): место файлов пользователя и блокировка
-// каталога. Реализация для Linux - в UserFilesLinux.cpp.
+// каталога. Реализация - в UserFilesLinux.cpp и UserFilesWindows.cpp.
 namespace platform::client {
 
 // Каталог черновиков пользователя ОС (D-092). Его может ещё не быть. Пусто - домашний каталог
@@ -28,9 +29,12 @@ public:
     ~FileLock();
 
 private:
-    explicit FileLock(int descriptor) noexcept : descriptor_(descriptor) {}
+    // Открытый файл. Его закрытие снимает блокировку.
+    struct File;
 
-    int descriptor_;
+    explicit FileLock(std::unique_ptr<File> file) noexcept;
+
+    std::unique_ptr<File> file_;
 };
 
 } // namespace platform::client

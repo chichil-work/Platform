@@ -6,7 +6,7 @@
 
 ## Требования
 
-- Linux: и для сервера, и для клиента. Под Windows пока собираются только ядро, протокол и описания модулей; клиент — этап 5, подготовка машины — `docs/guide.html`, «Машина с Windows»
+- Linux: и для сервера, и для клиента. Под Windows собирается только клиент, пресеты `windows-debug`, `windows-release` и `windows-clang`: `docs/guide.html`, «Машина с Windows»
 - CMake ≥ 3.22
 - C++20: GCC 13 (Ubuntu 24.04) или GCC 15 (Ubuntu 26.04), под Windows — MSVC и Clang из Visual Studio 2026. CI собирает всеми четырьмя, другие компиляторы не проверяются
 - Protobuf: пакеты `protobuf-compiler libprotobuf-dev` (Debian/Ubuntu)
@@ -39,7 +39,9 @@ sudo -u postgres createuser --createdb "$USER"
 
 ```bash
 ./build/debug/bin/platform_server create-infobase demo   # один раз
-./build/debug/bin/platform_server run        # до Ctrl+C
+./build/debug/bin/platform_server run        # уходит в фон, терминал свободен
+./build/debug/bin/platform_server status     # работает ли сервер
+./build/debug/bin/platform_server stop
 ./build/debug/bin/platform_client server-info АДРЕС ПОРТ СЕРТИФИКАТ   # проверить связь
 ./build/debug/bin/platform_client connect АДРЕС ПОРТ СЕРТИФИКАТ demo admin   # работать с записями
 ```
@@ -88,8 +90,8 @@ find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.
 # только проверить
 find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
-# статический анализ, после сборки debug
-find kernel protocol storage modules server client -name '*.cpp' -print0 | xargs -0 clang-tidy -p build/debug
+# статический анализ, после сборки debug; файлы для Windows на Linux не собираются
+find kernel protocol storage modules server client -name '*.cpp' ! -name '*Windows.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
 При каждом push GitHub Actions собирает пресеты `debug`, `release`, `asan` и `tsan`, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`).

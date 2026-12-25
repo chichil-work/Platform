@@ -51,6 +51,7 @@ include(PlatformWarnings)
 include(PlatformSanitizers)
 include(PlatformRecords)
 include(PlatformModules)
+include(PlatformUtf8)
 
 if(PLATFORM_BUILD_TESTS)
     enable_testing()
