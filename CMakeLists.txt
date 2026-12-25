@@ -40,6 +40,13 @@ set(PLATFORM_MODULE_DIRS "" CACHE STRING "Каталоги модулей вне
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
+if(MSVC)
+    # Исходники в UTF-8 без метки. Нужно и созданному коду, поэтому всем целям сразу.
+    add_compile_options(/utf-8)
+    # Windows 10 и новее (D-107), без макросов min и max и лишнего из windows.h.
+    add_compile_definitions(_WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
 include(PlatformWarnings)
 include(PlatformSanitizers)
 include(PlatformRecords)

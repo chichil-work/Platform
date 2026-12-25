@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,17 @@ std::string fingerprint(std::vector<FieldDescriptor> fields, std::vector<FieldDe
     return schemaFingerprint(std::move(builder).build());
 }
 
+std::string hex(const std::string& bytes) {
+    constexpr std::string_view kDigits = "0123456789abcdef";
+    std::string text;
+    for (const char symbol : bytes) {
+        const auto byte = static_cast<unsigned char>(symbol);
+        text += kDigits[byte / 16U];
+        text += kDigits[byte % 16U];
+    }
+    return text;
+}
+
 } // namespace
 
 TEST(Protocol, FingerprintDependsOnlyOnRecordDescriptions) {
@@ -29,7 +41,9 @@ TEST(Protocol, FingerprintDependsOnlyOnRecordDescriptions) {
                                                  {"note", FieldType::string(50)}};
     const std::vector<FieldDescriptor> lines = {{"quantity", FieldType::decimal(15, 3)}};
     const std::string expected = fingerprint(fields, lines);
-    EXPECT_EQ(expected.size(), 32U);
+    // Одно и то же на любой ОС, иначе сервер не пустит клиента (D-064). Меняется, только если
+    // меняется вид описания схемы.
+    EXPECT_EQ(hex(expected), "6186edfa7049d5047b31bf5ac0d1824838733f302f4317d9d8814af8292ad67a");
 
     std::vector<FieldDescriptor> reversed = fields;
     std::reverse(reversed.begin(), reversed.end());

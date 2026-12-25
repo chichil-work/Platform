@@ -200,7 +200,7 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <h3>1. Что нужно</h3>
   <ul>
     <li>Windows 11 x64, лучше с последними обновлениями: Visual Studio 2026 рассчитана на версии, которые Microsoft ещё поддерживает. Версию покажет команда <code>winver</code>.</li>
-    <li>Около 15 ГБ на диске <code>C:</code> и права администратора на время установки.</li>
+    <li>Около 20 ГБ на диске <code>C:</code> вместе с библиотеками и сборками и права администратора на время установки.</li>
     <li>Git: vcpkg скачивает им описания библиотек.</li>
   </ul>
   <h3>2. Visual Studio 2026 Build Tools</h3>
@@ -219,6 +219,17 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <pre>&amp; "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 Microsoft.VisualStudio.Component.VC.Llvm.Clang Microsoft.VisualStudio.Component.Vcpkg -property installationPath</pre>
   <p>Ничего не напечаталось — установка не закончена или чего-то не хватает. Недостающее добавляется к готовой установке, например Clang:</p>
   <pre>Start-Process -Verb RunAs "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" -ArgumentList 'modify --installPath "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools" --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --passive --norestart'</pre>
+  <h3 id="windows-build">4. Сборка и тесты</h3>
+  <p>Пока собираются ядро, протокол и описания модулей с их тестами. Клиент под Windows — подзадача 5.4.</p>
+  <p>В меню «Пуск» откройте <code>x64 Native Tools Command Prompt for VS</code>: в этом окне уже настроены компилятор, CMake, Ninja и vcpkg. В обычном PowerShell пресеты не работают. Перейдите в каталог проекта и соберите:</p>
+  <pre>cd /d Z:\путь\к\Platform
+cmake --preset windows-debug &amp;&amp; cmake --build --preset windows-debug &amp;&amp; ctest --preset windows-debug</pre>
+  <p>Оптимизированная сборка — то же с <code>windows-release</code>.</p>
+  <ul>
+    <li>Первый запуск идёт долго, 35–40 минут: vcpkg скачивает и собирает OpenSSL, Protobuf, Boost.Asio и GoogleTest. Дальше они берутся готовыми.</li>
+    <li>Всё лежит в <code>C:\platform-build</code>: сборки, а в <code>vcpkg_installed</code> — библиотеки. Каталог можно удалить целиком.</li>
+    <li>Версии библиотек закреплены в <code>vcpkg.json</code> строкой <code>builtin-baseline</code>. Меняет её только архитектор.</li>
+  </ul>
 </section>
 <!-- END:windows-setup -->
 

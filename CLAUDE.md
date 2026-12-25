@@ -56,7 +56,7 @@
 
 ## Окружение
 
-- Сборка — на Linux (старые проекты собраны там: ELF, системный Boost). В Windows-ВМ, где лежит этот каталог, компиляторов и CMake нет, а `python` в bash недоступен.
+- Сборка — на Linux (старые проекты собраны там: ELF, системный Boost). В Windows-ВМ, где лежит этот каталог, есть MSVC, Clang, CMake и vcpkg из Build Tools (среду включает `VC\Auxiliary\Build\vcvars64.bat`), сборка — в `C:\platform-build`. `python` в bash недоступен.
 - Код-предшественник: `../Cross/LinkDB`, `../Cross/Server`, `../v0.001`, `../Vendor/libpqxx`. Его ошибки перечислены в секции `legacy` документа.
 - Git: в Windows-ВМ репозиторий на общей папке VirtualBox и git падает с `dubious ownership`. Не запускать `git config safe.directory`, не коммитить, не делать вложенный `git init`. Коммиты делает владелец.
 - Язык документации и общения: русский.

@@ -67,8 +67,11 @@ std::optional<DateTime> DateTime::parse(std::string_view text) noexcept {
         }
     }
 
-    return DateTime(date->sysDays() + std::chrono::hours{hour} + std::chrono::minutes{minute} +
-                    std::chrono::seconds{second} + std::chrono::microseconds{microseconds});
+    // Сразу в микросекундах: стандарт обещает для минут только 29 бит, и у MSVC сумма дней и минут
+    // к 9999 году переполняется.
+    return DateTime(TimePoint{date->sysDays()} + std::chrono::hours{hour} +
+                    std::chrono::minutes{minute} + std::chrono::seconds{second} +
+                    std::chrono::microseconds{microseconds});
 }
 
 DateTime::TimePoint DateTime::timePoint() const noexcept {
