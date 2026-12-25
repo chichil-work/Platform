@@ -238,6 +238,19 @@ std::optional<std::string> parsedType(ColumnKind kind) {
     return std::nullopt;
 }
 
+// Условие, что платформа прочитает значение: PostgreSQL допускает infinity и любые годы, а
+// kernel::Date и DateTime - только от 0001 до 9999. Пусто - читаются все значения типа.
+std::string withinYears(const std::string& value, ColumnKind kind) {
+    if (kind == ColumnKind::Date) {
+        return value + " BETWEEN '0001-01-01'::date AND '9999-12-31'::date";
+    }
+    if (kind == ColumnKind::DateTime) {
+        return value + " >= '0001-01-01 00:00+00'::timestamptz AND " + value +
+               " < '10000-01-01 00:00+00'::timestamptz";
+    }
+    return {};
+}
+
 // Значение текстом, для перевода в строку или текст.
 std::optional<std::string> asText(const std::string& value, ColumnKind kind) {
     switch (kind) {
@@ -426,8 +439,14 @@ std::optional<Conversion> PostgresDialect::conversion(const std::string& column,
             return std::nullopt;
         }
         const std::string valid = "pg_input_is_valid(" + text + ", '" + *parsed + "')";
-        return Conversion{"CASE WHEN " + valid + " THEN " + text + "::" + *parsed + " END",
-                          "NOT " + valid};
+        const std::string result = text + "::" + *parsed;
+        const std::string readable = withinYears(result, to.kind);
+        if (readable.empty()) {
+            return Conversion{"CASE WHEN " + valid + " THEN " + result + " END", "NOT " + valid};
+        }
+        return Conversion{"CASE WHEN NOT " + valid + " THEN NULL WHEN " + readable + " THEN " +
+                              result + " END",
+                          "CASE WHEN " + valid + " THEN NOT (" + readable + ") ELSE TRUE END"};
     }
     if (isTextual(to.kind)) {
         const std::optional<std::string> text = asText(value, from.kind);

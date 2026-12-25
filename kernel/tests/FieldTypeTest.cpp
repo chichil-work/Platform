@@ -44,7 +44,7 @@ std::vector<std::pair<FieldType, Value>> typesWithValues() {
 
 } // namespace
 
-TEST(FieldType, AcceptsOnlyItsOwnValueType) {
+TEST(FieldType, AcceptsOnlySuitableValues) {
     {
         SCOPED_TRACE("свой и чужие типы");
         const auto samples = typesWithValues();
@@ -71,6 +71,49 @@ TEST(FieldType, AcceptsOnlyItsOwnValueType) {
         }
     }
     EXPECT_FALSE(accepts(FieldType::reference("trade_unit"), Uuid{}));
+    {
+        SCOPED_TRACE("цифры числа");
+        const FieldType type = FieldType::decimal(5, 2);
+        EXPECT_TRUE(accepts(type, decimal("999.99")));
+        EXPECT_TRUE(accepts(type, decimal("-999.99")));
+        EXPECT_TRUE(accepts(type, decimal("1.5")));
+        EXPECT_TRUE(accepts(type, decimal("0")));
+        EXPECT_FALSE(accepts(type, decimal("1000")));
+        EXPECT_FALSE(accepts(type, decimal("1.234")));
+
+        const FieldType fractionOnly = FieldType::decimal(2, 2);
+        EXPECT_TRUE(accepts(fractionOnly, decimal("0.99")));
+        EXPECT_FALSE(accepts(fractionOnly, decimal("1")));
+    }
+    {
+        SCOPED_TRACE("длина в символах");
+        const FieldType type = FieldType::string(3);
+        EXPECT_TRUE(accepts(type, std::string{}));
+        EXPECT_TRUE(accepts(type, std::string("абв")));
+        EXPECT_FALSE(accepts(type, std::string("абвг")));
+        // Символ вне базовой плоскости: 4 байта, один символ.
+        EXPECT_TRUE(accepts(type, std::string("\xF0\x9F\x98\x80"
+                                              "ab")));
+        EXPECT_TRUE(accepts(FieldType::text(), std::string(20'000, 'a')));
+    }
+    {
+        SCOPED_TRACE("неверный UTF-8 и нулевой байт");
+        const std::vector<std::string> invalid = {
+            std::string("a\0b", 3),
+            "\x80",             // продолжение без начала
+            "\xD0",             // обрезанный символ
+            "\xD0\x41",         // неверное продолжение
+            "\xC0\xAF",         // слишком длинная запись
+            "\xE0\x80\xAF",     // слишком длинная запись
+            "\xED\xA0\x80",     // суррогат
+            "\xF4\x90\x80\x80", // больше U+10FFFF
+            "\xFF",
+        };
+        for (const std::string& text : invalid) {
+            EXPECT_FALSE(accepts(FieldType::string(50), text));
+            EXPECT_FALSE(accepts(FieldType::text(), text));
+        }
+    }
 }
 
 TEST(FieldType, FactoriesCheckAndSetProperties) {
@@ -112,51 +155,5 @@ TEST(FieldType, FactoriesCheckAndSetProperties) {
         EXPECT_THROW(FieldType::string(10'001), KernelError);
         EXPECT_THROW(FieldType::reference(""), KernelError);
         EXPECT_THROW(FieldType::reference("Trade Unit"), KernelError);
-    }
-}
-
-TEST(FieldType, ChecksDecimalPrecisionAndScale) {
-    const FieldType type = FieldType::decimal(5, 2);
-    EXPECT_TRUE(accepts(type, decimal("999.99")));
-    EXPECT_TRUE(accepts(type, decimal("-999.99")));
-    EXPECT_TRUE(accepts(type, decimal("1.5")));
-    EXPECT_TRUE(accepts(type, decimal("0")));
-    EXPECT_FALSE(accepts(type, decimal("1000")));
-    EXPECT_FALSE(accepts(type, decimal("1.234")));
-
-    const FieldType fractionOnly = FieldType::decimal(2, 2);
-    EXPECT_TRUE(accepts(fractionOnly, decimal("0.99")));
-    EXPECT_FALSE(accepts(fractionOnly, decimal("1")));
-}
-
-TEST(FieldType, ChecksStrings) {
-    {
-        SCOPED_TRACE("длина в символах");
-        const FieldType type = FieldType::string(3);
-        EXPECT_TRUE(accepts(type, std::string{}));
-        EXPECT_TRUE(accepts(type, std::string("абв")));
-        EXPECT_FALSE(accepts(type, std::string("абвг")));
-        // Символ вне базовой плоскости: 4 байта, один символ.
-        EXPECT_TRUE(accepts(type, std::string("\xF0\x9F\x98\x80"
-                                              "ab")));
-        EXPECT_TRUE(accepts(FieldType::text(), std::string(20'000, 'a')));
-    }
-    {
-        SCOPED_TRACE("неверный UTF-8 и нулевой байт");
-        const std::vector<std::string> invalid = {
-            std::string("a\0b", 3),
-            "\x80",             // продолжение без начала
-            "\xD0",             // обрезанный символ
-            "\xD0\x41",         // неверное продолжение
-            "\xC0\xAF",         // слишком длинная запись
-            "\xE0\x80\xAF",     // слишком длинная запись
-            "\xED\xA0\x80",     // суррогат
-            "\xF4\x90\x80\x80", // больше U+10FFFF
-            "\xFF",
-        };
-        for (const std::string& text : invalid) {
-            EXPECT_FALSE(accepts(FieldType::string(50), text));
-            EXPECT_FALSE(accepts(FieldType::text(), text));
-        }
     }
 }

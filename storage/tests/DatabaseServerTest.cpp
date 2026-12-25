@@ -13,7 +13,6 @@ using platform::storage::DatabaseServer;
 using platform::storage::StorageError;
 using platform::storage::postgres::PostgresConnection;
 using platform::storage::test::DatabaseTest;
-using platform::storage::test::TemporaryDatabase;
 using platform::storage::test::uniqueDatabaseName;
 
 namespace {
@@ -25,7 +24,7 @@ std::string setting(PostgresConnection& connection, const std::string& name) {
 
 } // namespace
 
-TEST(DatabaseServer, ReportsWrongAddress) {
+TEST(DatabaseServer, RejectsWrongAddressAndNames) {
     {
         SCOPED_TRACE("адрес в виде URI");
         EXPECT_THROW(DatabaseServer::create(DatabaseEngine::PostgreSql, "postgres://localhost"),
@@ -36,25 +35,25 @@ TEST(DatabaseServer, ReportsWrongAddress) {
         const auto server = DatabaseServer::create(DatabaseEngine::PostgreSql, "host=/nonexistent");
         EXPECT_THROW(server->version(), StorageError);
     }
-}
-
-TEST(DatabaseServer, RejectsInvalidDatabaseNames) {
-    const auto server = DatabaseServer::create(DatabaseEngine::PostgreSql, "host=/nonexistent");
-    const std::vector<std::string> invalid = {
-        "", "Trade", "торговля", "a b", "a;b", "a host=other", std::string(64, 'a'),
-    };
-    for (const std::string& name : invalid) {
-        try {
-            server->createDatabase(name);
-            ADD_FAILURE() << "имя принято: " << name;
-        } catch (const StorageError& error) {
-            // Отклонено само имя, а не подключение.
-            EXPECT_NE(std::string(error.what()).find("Неверное имя"), std::string::npos)
-                << error.what();
+    {
+        SCOPED_TRACE("неверное имя базы");
+        const auto server = DatabaseServer::create(DatabaseEngine::PostgreSql, "host=/nonexistent");
+        const std::vector<std::string> invalid = {
+            "", "Trade", "торговля", "a b", "a;b", "a host=other", std::string(64, 'a'),
+        };
+        for (const std::string& name : invalid) {
+            try {
+                server->createDatabase(name);
+                ADD_FAILURE() << "имя принято: " << name;
+            } catch (const StorageError& error) {
+                // Отклонено само имя, а не подключение.
+                EXPECT_NE(std::string(error.what()).find("Неверное имя"), std::string::npos)
+                    << error.what();
+            }
+            EXPECT_THROW(server->dropDatabase(name), StorageError) << name;
+            EXPECT_THROW(server->databaseExists(name), StorageError) << name;
+            EXPECT_THROW(server->connect(name), StorageError) << name;
         }
-        EXPECT_THROW(server->dropDatabase(name), StorageError) << name;
-        EXPECT_THROW(server->databaseExists(name), StorageError) << name;
-        EXPECT_THROW(server->connect(name), StorageError) << name;
     }
 }
 
@@ -66,26 +65,23 @@ TEST_F(DatabaseTest, CreatesConnectsAndDropsOnce) {
 
     postgres->createDatabase(name);
     EXPECT_TRUE(postgres->databaseExists(name));
-    EXPECT_FALSE(postgres->connect(name)->serverVersion().empty());
-
     EXPECT_THROW(postgres->createDatabase(name), StorageError);
+    {
+        const auto connection = postgres->connect(name);
+        EXPECT_FALSE(connection->serverVersion().empty());
+        auto& native = dynamic_cast<PostgresConnection&>(*connection);
+        EXPECT_EQ(native.native().dbname(), name);
+        EXPECT_EQ(setting(native, "server_encoding"), "UTF8");
+        EXPECT_EQ(setting(native, "client_encoding"), "UTF8");
+        EXPECT_EQ(setting(native, "TimeZone"), "UTC");
+
+        EXPECT_THROW(connection->execute({"CREATE TABLE a (x INT)", "WRONG"}), StorageError);
+        // Таблицы нет, а подключение осталось рабочим.
+        EXPECT_NO_THROW(connection->execute({"CREATE TABLE a (x INT)"}));
+    }
 
     postgres->dropDatabase(name);
     EXPECT_FALSE(postgres->databaseExists(name));
     EXPECT_THROW(postgres->dropDatabase(name), StorageError);
     EXPECT_THROW(postgres->connect(name), StorageError);
-}
-
-TEST_F(DatabaseTest, ConnectionIsUtf8UtcAndTransactional) {
-    const TemporaryDatabase database(server());
-    const auto connection = database.connect();
-    auto& postgres = dynamic_cast<PostgresConnection&>(*connection);
-    EXPECT_EQ(postgres.native().dbname(), database.name());
-    EXPECT_EQ(setting(postgres, "server_encoding"), "UTF8");
-    EXPECT_EQ(setting(postgres, "client_encoding"), "UTF8");
-    EXPECT_EQ(setting(postgres, "TimeZone"), "UTC");
-
-    EXPECT_THROW(connection->execute({"CREATE TABLE a (x INT)", "WRONG"}), StorageError);
-    // Таблицы нет, а подключение осталось рабочим.
-    EXPECT_NO_THROW(connection->execute({"CREATE TABLE a (x INT)"}));
 }

@@ -29,6 +29,9 @@ struct NetworkTimeouts {
     std::chrono::milliseconds loginDelay = std::chrono::seconds(1);
     // Перерыв между проверками блокировок таблиц и списка баз (D-082).
     std::chrono::milliseconds connectionCheck = std::chrono::seconds(30);
+    // На отправку ответа до входа и последнего ответа перед закрытием соединения: клиент может его
+    // не читать.
+    std::chrono::milliseconds reply = std::chrono::seconds(10);
 };
 
 // Принимает клиентов по TCP + TLS. Соединения обслуживает один поток. Запросы к базе идут в её

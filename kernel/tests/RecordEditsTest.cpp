@@ -82,163 +82,169 @@ Value quantityAt(const Record& receipt, std::size_t index) {
 
 } // namespace
 
-TEST(RecordEdits, DifferentFieldsDoNotClash) {
-    const auto descriptor = descriptorOf(Product::kRecordName);
-    const Record original = loadedProduct();
-    Record mine = original;
-    mine.set(Product::kTitle, "Гайка");
-    mine.setDeleted(true);
-    Record server = original;
-    server.set(Product::kPrice, Decimal(12));
-    const RecordSnapshot theirs = saved(server);
-
-    const std::vector<RecordEdit> edits =
-        compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(), theirs);
-    const std::vector<RecordEdit> expected = {
-        {.kind = RecordEditKind::DeletionMark, .base = false, .mine = true, .theirs = false},
-        {.kind = RecordEditKind::Field,
-         .field = "title",
-         .base = std::string("Болт"),
-         .mine = std::string("Гайка"),
-         .theirs = std::string("Болт")},
-    };
-    EXPECT_EQ(edits, expected);
-
-    const Record merged = applyEdits(descriptor, theirs, edits);
-    EXPECT_EQ(merged.get("title"), Value(std::string("Гайка")));
-    EXPECT_EQ(merged.get("price"), Value(Decimal(12)));
-    EXPECT_TRUE(merged.isDeleted());
-    const ChangeSet changes = merged.collectChanges();
-    EXPECT_EQ(changes.baseVersion, 2);
-    EXPECT_EQ(changes.fields, (std::vector<FieldValue>{{"title", std::string("Гайка")}}));
-}
-
-TEST(RecordEdits, SameFieldClashes) {
-    const auto descriptor = descriptorOf(Product::kRecordName);
-    const Record original = loadedProduct();
-    Record mine = original;
-    mine.set(Product::kTitle, "Гайка");
-    Record server = original;
+TEST(RecordEdits, FieldEditsAreCarriedOverOrClash) {
     {
-        SCOPED_TRACE("значения разные");
-        Record cleared = mine;
-        cleared.set(Product::kPrice, std::nullopt);
-        server.set(Product::kTitle, "Шайба");
+        SCOPED_TRACE("разные поля");
+        const auto descriptor = descriptorOf(Product::kRecordName);
+        const Record original = loadedProduct();
+        Record mine = original;
+        mine.set(Product::kTitle, "Гайка");
+        mine.setDeleted(true);
+        Record server = original;
         server.set(Product::kPrice, Decimal(12));
         const RecordSnapshot theirs = saved(server);
 
         const std::vector<RecordEdit> edits =
-            compareEdits(descriptor, original.toSnapshot(), cleared.collectChanges(), theirs);
+            compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(), theirs);
         const std::vector<RecordEdit> expected = {
+            {.kind = RecordEditKind::DeletionMark, .base = false, .mine = true, .theirs = false},
             {.kind = RecordEditKind::Field,
-             .clash = true,
              .field = "title",
              .base = std::string("Болт"),
              .mine = std::string("Гайка"),
-             .theirs = std::string("Шайба")},
-            {.kind = RecordEditKind::Field,
-             .clash = true,
-             .field = "price",
-             .base = Decimal(1050, 2),
-             .theirs = Decimal(12)},
+             .theirs = std::string("Болт")},
         };
-        ASSERT_EQ(edits, expected);
+        EXPECT_EQ(edits, expected);
 
-        const Record untouched = applyEdits(descriptor, theirs, {});
-        EXPECT_EQ(untouched.toSnapshot(), theirs);
-        EXPECT_FALSE(untouched.isModified());
-
-        const Record merged = applyEdits(descriptor, theirs, {edits[0]});
+        const Record merged = applyEdits(descriptor, theirs, edits);
         EXPECT_EQ(merged.get("title"), Value(std::string("Гайка")));
         EXPECT_EQ(merged.get("price"), Value(Decimal(12)));
+        EXPECT_TRUE(merged.isDeleted());
+        const ChangeSet changes = merged.collectChanges();
+        EXPECT_EQ(changes.baseVersion, 2);
+        EXPECT_EQ(changes.fields, (std::vector<FieldValue>{{"title", std::string("Гайка")}}));
     }
     {
-        SCOPED_TRACE("значения одинаковые");
-        server = original;
-        server.set(Product::kTitle, "Гайка");
-        EXPECT_TRUE(
-            compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(), saved(server))
-                .empty());
+        SCOPED_TRACE("одно поле");
+        const auto descriptor = descriptorOf(Product::kRecordName);
+        const Record original = loadedProduct();
+        Record mine = original;
+        mine.set(Product::kTitle, "Гайка");
+        Record server = original;
+        {
+            SCOPED_TRACE("значения разные");
+            Record cleared = mine;
+            cleared.set(Product::kPrice, std::nullopt);
+            server.set(Product::kTitle, "Шайба");
+            server.set(Product::kPrice, Decimal(12));
+            const RecordSnapshot theirs = saved(server);
+
+            const std::vector<RecordEdit> edits =
+                compareEdits(descriptor, original.toSnapshot(), cleared.collectChanges(), theirs);
+            const std::vector<RecordEdit> expected = {
+                {.kind = RecordEditKind::Field,
+                 .clash = true,
+                 .field = "title",
+                 .base = std::string("Болт"),
+                 .mine = std::string("Гайка"),
+                 .theirs = std::string("Шайба")},
+                {.kind = RecordEditKind::Field,
+                 .clash = true,
+                 .field = "price",
+                 .base = Decimal(1050, 2),
+                 .theirs = Decimal(12)},
+            };
+            ASSERT_EQ(edits, expected);
+
+            const Record untouched = applyEdits(descriptor, theirs, {});
+            EXPECT_EQ(untouched.toSnapshot(), theirs);
+            EXPECT_FALSE(untouched.isModified());
+
+            const Record merged = applyEdits(descriptor, theirs, {edits[0]});
+            EXPECT_EQ(merged.get("title"), Value(std::string("Гайка")));
+            EXPECT_EQ(merged.get("price"), Value(Decimal(12)));
+        }
+        {
+            SCOPED_TRACE("значения одинаковые");
+            server = original;
+            server.set(Product::kTitle, "Гайка");
+            EXPECT_TRUE(compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(),
+                                     saved(server))
+                            .empty());
+        }
     }
 }
 
-TEST(RecordEdits, RowEditsAreCarriedOver) {
-    const auto descriptor = descriptorOf(Receipt::kRecordName);
-    const Record original = loadedReceipt();
-    const std::vector<Uuid> ids = rowIds(original);
-    Record mine = original;
-    setQuantity(mine, ids[0], 10);
-    mine.tablePart("lines").removeRow(ids[1]);
-    const Uuid added = addLine(mine, 4);
+TEST(RecordEdits, RowEditsAreCarriedOverOrClash) {
+    {
+        SCOPED_TRACE("разные строки");
+        const auto descriptor = descriptorOf(Receipt::kRecordName);
+        const Record original = loadedReceipt();
+        const std::vector<Uuid> ids = rowIds(original);
+        Record mine = original;
+        setQuantity(mine, ids[0], 10);
+        mine.tablePart("lines").removeRow(ids[1]);
+        const Uuid added = addLine(mine, 4);
 
-    Record server = original;
-    const Uuid product = Uuid::generateV7();
-    server.tablePart("lines").findRow(ids[0])->set("product", product);
-    setQuantity(server, ids[2], 30);
-    const Uuid addedByOther = addLine(server, 5);
-    const RecordSnapshot theirs = saved(server);
+        Record server = original;
+        const Uuid product = Uuid::generateV7();
+        server.tablePart("lines").findRow(ids[0])->set("product", product);
+        setQuantity(server, ids[2], 30);
+        const Uuid addedByOther = addLine(server, 5);
+        const RecordSnapshot theirs = saved(server);
 
-    const std::vector<RecordEdit> edits =
-        compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(), theirs);
-    const std::vector<RecordEdit> expected = {
-        {.kind = RecordEditKind::Field,
-         .part = "lines",
-         .rowId = ids[0],
-         .field = "quantity",
-         .base = Decimal(1),
-         .mine = Decimal(10),
-         .theirs = Decimal(1)},
-        {.kind = RecordEditKind::RowAdded,
-         .part = "lines",
-         .rowId = added,
-         .row = {{"quantity", Decimal(4)}}},
-        {.kind = RecordEditKind::RowRemoved,
-         .part = "lines",
-         .rowId = ids[1],
-         .row = {{"quantity", Decimal(2)}}},
-    };
-    EXPECT_EQ(edits, expected);
+        const std::vector<RecordEdit> edits =
+            compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(), theirs);
+        const std::vector<RecordEdit> expected = {
+            {.kind = RecordEditKind::Field,
+             .part = "lines",
+             .rowId = ids[0],
+             .field = "quantity",
+             .base = Decimal(1),
+             .mine = Decimal(10),
+             .theirs = Decimal(1)},
+            {.kind = RecordEditKind::RowAdded,
+             .part = "lines",
+             .rowId = added,
+             .row = {{"quantity", Decimal(4)}}},
+            {.kind = RecordEditKind::RowRemoved,
+             .part = "lines",
+             .rowId = ids[1],
+             .row = {{"quantity", Decimal(2)}}},
+        };
+        EXPECT_EQ(edits, expected);
 
-    const Record merged = applyEdits(descriptor, theirs, edits);
-    ASSERT_EQ(rowIds(merged), (std::vector<Uuid>{ids[0], ids[2], addedByOther, added}));
-    EXPECT_EQ(merged.tablePart("lines").rows()[0].get("product"), Value(product));
-    EXPECT_EQ(quantityAt(merged, 0), Value(Decimal(10)));
-    EXPECT_EQ(quantityAt(merged, 1), Value(Decimal(30)));
-    EXPECT_EQ(quantityAt(merged, 2), Value(Decimal(5)));
-    EXPECT_EQ(quantityAt(merged, 3), Value(Decimal(4)));
-}
+        const Record merged = applyEdits(descriptor, theirs, edits);
+        ASSERT_EQ(rowIds(merged), (std::vector<Uuid>{ids[0], ids[2], addedByOther, added}));
+        EXPECT_EQ(merged.tablePart("lines").rows()[0].get("product"), Value(product));
+        EXPECT_EQ(quantityAt(merged, 0), Value(Decimal(10)));
+        EXPECT_EQ(quantityAt(merged, 1), Value(Decimal(30)));
+        EXPECT_EQ(quantityAt(merged, 2), Value(Decimal(5)));
+        EXPECT_EQ(quantityAt(merged, 3), Value(Decimal(4)));
+    }
+    {
+        SCOPED_TRACE("одни и те же строки");
+        const auto descriptor = descriptorOf(Receipt::kRecordName);
+        const Record original = loadedReceipt();
+        const std::vector<Uuid> ids = rowIds(original);
+        Record mine = original;
+        setQuantity(mine, ids[0], 10);
+        mine.tablePart("lines").removeRow(ids[1]);
+        Record server = original;
+        server.tablePart("lines").removeRow(ids[0]);
+        setQuantity(server, ids[1], 20);
+        const RecordSnapshot theirs = saved(server);
 
-TEST(RecordEdits, RowClashes) {
-    const auto descriptor = descriptorOf(Receipt::kRecordName);
-    const Record original = loadedReceipt();
-    const std::vector<Uuid> ids = rowIds(original);
-    Record mine = original;
-    setQuantity(mine, ids[0], 10);
-    mine.tablePart("lines").removeRow(ids[1]);
-    Record server = original;
-    server.tablePart("lines").removeRow(ids[0]);
-    setQuantity(server, ids[1], 20);
-    const RecordSnapshot theirs = saved(server);
+        const std::vector<RecordEdit> edits =
+            compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(), theirs);
+        const std::vector<RecordEdit> expected = {
+            {.kind = RecordEditKind::RowAdded,
+             .clash = true,
+             .part = "lines",
+             .rowId = ids[0],
+             .row = {{"quantity", Decimal(10)}}},
+            {.kind = RecordEditKind::RowRemoved,
+             .clash = true,
+             .part = "lines",
+             .rowId = ids[1],
+             .row = {{"quantity", Decimal(20)}}},
+        };
+        EXPECT_EQ(edits, expected);
 
-    const std::vector<RecordEdit> edits =
-        compareEdits(descriptor, original.toSnapshot(), mine.collectChanges(), theirs);
-    const std::vector<RecordEdit> expected = {
-        {.kind = RecordEditKind::RowAdded,
-         .clash = true,
-         .part = "lines",
-         .rowId = ids[0],
-         .row = {{"quantity", Decimal(10)}}},
-        {.kind = RecordEditKind::RowRemoved,
-         .clash = true,
-         .part = "lines",
-         .rowId = ids[1],
-         .row = {{"quantity", Decimal(20)}}},
-    };
-    EXPECT_EQ(edits, expected);
-
-    const Record merged = applyEdits(descriptor, theirs, edits);
-    ASSERT_EQ(rowIds(merged), (std::vector<Uuid>{ids[2], ids[0]}));
-    EXPECT_EQ(quantityAt(merged, 1), Value(Decimal(10)));
+        const Record merged = applyEdits(descriptor, theirs, edits);
+        ASSERT_EQ(rowIds(merged), (std::vector<Uuid>{ids[2], ids[0]}));
+        EXPECT_EQ(quantityAt(merged, 1), Value(Decimal(10)));
+    }
 }
 
 TEST(RecordEdits, RowOrderIsMineUnlessServerChangedIt) {

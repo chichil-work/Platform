@@ -74,16 +74,27 @@ Session::Session(asio::ip::tcp::socket socket, asio::ssl::context& tls, SessionC
       written_(channel_.stream().get_executor(), std::chrono::steady_clock::time_point::max()) {}
 
 void Session::stop() noexcept {
-    if (!busy_) {
-        channel_.close();
-    }
+    closeAfterReply();
     delay_.cancel();
 }
 
 void Session::closeIfLost() noexcept {
-    if (!busy_ && lost()) {
-        channel_.close();
+    if (lost()) {
+        closeAfterReply();
     }
+}
+
+void Session::closeAfterReply() noexcept {
+    if (!busy_) {
+        channel_.close();
+    } else if (reply_ != nullptr) {
+        // Ответ уже пишется под сроком бездействия, а это слишком долго.
+        channel_.expiresAfter(server_.timeouts.reply);
+    }
+}
+
+bool Session::ending() const noexcept {
+    return server_.stopping || lost();
 }
 
 bool Session::lost() const noexcept {
@@ -119,7 +130,7 @@ asio::awaitable<void> Session::run() {
 }
 
 asio::awaitable<void> Session::serve() {
-    while (!server_.stopping && !lost()) {
+    while (!ending()) {
         const std::size_t limit = user_ ? protocol::kMaxMessageBytes : protocol::kMaxGreetingBytes;
         const v1::Envelope request = co_await channel_.read(limit);
         busy_ = true;
@@ -129,9 +140,7 @@ asio::awaitable<void> Session::serve() {
         // После входа срок идёт от сообщения клиента, уведомления его не продлевают. Ответ тоже
         // пишется под ним: перед ним может застрять уведомление. До входа задержка могла выйти за
         // greetingDeadline_, а отказ всё равно нужно отправить.
-        if (user_) {
-            channel_.expiresAfter(server_.timeouts.idle);
-        }
+        channel_.expiresAfter(user_ && !ending() ? server_.timeouts.idle : server_.timeouts.reply);
         co_await send(reply);
         busy_ = false;
         if (!user_) {

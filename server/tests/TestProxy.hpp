@@ -11,11 +11,13 @@
 #include <boost/asio/ip/tcp.hpp>
 #include <boost/asio/post.hpp>
 #include <boost/asio/redirect_error.hpp>
+#include <boost/asio/steady_timer.hpp>
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/asio/write.hpp>
 #include <boost/system/error_code.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -61,6 +63,12 @@ public:
     void dropRequests() {
         boost::asio::post(context_, [this] { droppingRequests_ = true; });
     }
+    // Клиент перестаёт читать: посредник берёт начало следующего ответа и дальше ждёт.
+    void holdReplies() {
+        boost::asio::post(context_, [this] { holding_ = true; });
+    }
+    // Ответ после holdReplies уже начался.
+    bool isReplyHeld() const { return replyHeld_; }
     // Рвёт все соединения. Новые работают как обычно.
     void cut() {
         boost::asio::post(context_, [this] {
@@ -70,6 +78,7 @@ public:
             links_.clear();
             dropping_ = false;
             droppingRequests_ = false;
+            holding_ = false;
         });
     }
 
@@ -120,6 +129,12 @@ private:
             for (;;) {
                 const std::size_t size = co_await from.async_read_some(boost::asio::buffer(bytes),
                                                                        boost::asio::use_awaitable);
+                if (replies && holding_) {
+                    replyHeld_ = true;
+                    boost::asio::steady_timer never(context_,
+                                                    boost::asio::steady_timer::time_point::max());
+                    co_await never.async_wait(boost::asio::use_awaitable);
+                }
                 if (!(replies ? dropping_ : droppingRequests_)) {
                     co_await boost::asio::async_write(to, boost::asio::buffer(bytes, size),
                                                       boost::asio::use_awaitable);
@@ -138,6 +153,8 @@ private:
     std::uint16_t server_;
     bool dropping_ = false;
     bool droppingRequests_ = false;
+    bool holding_ = false;
+    std::atomic<bool> replyHeld_ = false;
     std::vector<std::shared_ptr<Link>> links_;
     std::thread thread_;
 };

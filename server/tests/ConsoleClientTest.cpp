@@ -58,6 +58,18 @@ bool contains(const std::string& text, const std::string& part) {
     return text.find(part) != std::string::npos;
 }
 
+// Дожидается, пока opened покажет список открытым или закрытым: об этом сообщает отдельное
+// уведомление, оно может ещё идти.
+bool waitList(Dialog& dialog, const std::string& record, bool opened) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (contains(dialog.run("opened"), "Список " + record + ": list " + record) == opened) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // id новой записи. До и после ответа на new могут стоять уведомления с других терминалов.
 std::string createIn(Dialog& dialog, const std::string& record) {
     const std::string answer = dialog.run("new " + record);
@@ -154,24 +166,38 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     const std::string users = first.run("list platform_user sort:login rows:2");
     EXPECT_TRUE(contains(users, "  2. ")) << users;
     EXPECT_TRUE(contains(users, "дальше - more")) << users;
+    // Список закрыли на другом терминале: more показывает остаток, но снова его не открывает.
+    EXPECT_TRUE(waitList(second, "platform_user", true));
+    EXPECT_TRUE(contains(second.run("close platform_user"), "Список закрыт"));
+    EXPECT_TRUE(waitList(first, "platform_user", false));
     const std::string rest = first.run("more");
     EXPECT_TRUE(contains(rest, "  3. name=")) << rest;
     EXPECT_TRUE(contains(first.run("more"), "Это были все записи"));
+    EXPECT_FALSE(contains(first.run("opened"), "Список platform_user"));
     EXPECT_TRUE(contains(first.run("traffic"), "С прошлой команды"));
+    // После закрытия здесь следующей части нет.
+    first.run("list platform_user rows:1");
+    first.run("list trade_unit");
+    first.run("list platform_role rows:1");
+    EXPECT_TRUE(contains(first.run("close lists except:trade_produkt"), "trade_produkt"));
+    EXPECT_TRUE(contains(first.run("close lists trade_unit"), "Формат команды"));
+    const std::string closed = first.run("close lists except:trade_product,trade_receipt");
+    for (const char* record : {"platform_user", "trade_unit", "platform_role"}) {
+        EXPECT_TRUE(contains(closed, record)) << closed;
+        EXPECT_TRUE(waitList(second, record, false)) << record;
+    }
+    EXPECT_TRUE(contains(closed, "Остались открытыми: trade_product\n")) << closed;
+    EXPECT_TRUE(contains(first.run("more"), "Сначала list RECORD"));
+    EXPECT_TRUE(contains(first.run("close lists except:trade_product"), "Закрывать нечего"));
     // Открытое на одном терминале есть и на другом (D-090).
     const std::string shared = second.run("opened");
     EXPECT_TRUE(contains(shared, "1. trade_unit " + unit + ", здесь не загружена")) << shared;
-    // О списке сообщает отдельное уведомление, оно может ещё идти.
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-    bool listed = false;
-    while (!listed && std::chrono::steady_clock::now() < deadline) {
-        listed = contains(second.run("opened"), "Список trade_product: list trade_product");
-    }
-    EXPECT_TRUE(listed);
+    EXPECT_TRUE(waitList(second, "trade_product", true));
     EXPECT_TRUE(contains(second.run("close 2"), "Формат команды"));
     EXPECT_TRUE(contains(second.run("close trade_product"), "Список закрыт"));
     EXPECT_FALSE(contains(second.run("opened"), "Список trade_product"));
     EXPECT_TRUE(contains(second.run("use 2"), "trade_product " + product + ", версия 1"));
+    EXPECT_TRUE(contains(second.run("close trade_product"), "закрывает close без имени"));
     // Раньше, чем сохранит первый: запись без своих правок обновилась бы сама.
     second.run("set title \"Болт М12\"");
     first.run("set title \"Болт М10\"");

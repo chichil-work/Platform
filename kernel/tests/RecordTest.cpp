@@ -14,6 +14,7 @@ using namespace platform::kernel;
 using platform::kernel::test::makeTestSchema;
 using platform::kernel::test::Product;
 using platform::kernel::test::Receipt;
+using platform::kernel::test::stamp;
 using platform::kernel::test::testAudit;
 
 namespace {
@@ -55,7 +56,7 @@ Record loadedProduct() {
 
 } // namespace
 
-TEST(Record, NewRecordIsEmpty) {
+TEST(Record, NewRecordIsEmptyUntilFilled) {
     {
         SCOPED_TRACE("свойства и поля");
         const Record product = Record::create(makeTestSchema().get(Product::kRecordName));
@@ -85,21 +86,21 @@ TEST(Record, NewRecordIsEmpty) {
         EXPECT_TRUE(snapshot.fields.empty());
         EXPECT_TRUE(snapshot.tableParts.empty());
     }
-}
+    {
+        SCOPED_TRACE("поля по имени и по ключу");
+        Record product = Record::create(makeTestSchema().get(Product::kRecordName));
+        EXPECT_EQ(product.get(Product::kTitle), std::nullopt);
 
-TEST(Record, ReadsAndWritesByNameAndKey) {
-    Record product = Record::create(makeTestSchema().get(Product::kRecordName));
-    EXPECT_EQ(product.get(Product::kTitle), std::nullopt);
+        product.set(Product::kTitle, "Болт");
+        product.set("price", Decimal(1050, 2));
+        product.set(Product::kAcmeDiscount, Decimal(5));
+        EXPECT_EQ(product.get("title"), Value(std::string("Болт")));
+        EXPECT_EQ(product.get(Product::kPrice), Decimal(1050, 2));
+        EXPECT_EQ(product.get("acme_discount"), Value(Decimal(5)));
 
-    product.set(Product::kTitle, "Болт");
-    product.set("price", Decimal(1050, 2));
-    product.set(Product::kAcmeDiscount, Decimal(5));
-    EXPECT_EQ(product.get("title"), Value(std::string("Болт")));
-    EXPECT_EQ(product.get(Product::kPrice), Decimal(1050, 2));
-    EXPECT_EQ(product.get("acme_discount"), Value(Decimal(5)));
-
-    product.set(Product::kPrice, std::nullopt);
-    EXPECT_TRUE(isNull(product.get("price")));
+        product.set(Product::kPrice, std::nullopt);
+        EXPECT_TRUE(isNull(product.get("price")));
+    }
 }
 
 TEST(Record, RejectedValueChangesNothing) {
@@ -124,7 +125,7 @@ TEST(Record, RejectedValueChangesNothing) {
     EXPECT_FALSE(product.isModified());
 }
 
-TEST(Record, RestoredValueIsNotAModification) {
+TEST(Record, KnowsWhatIsModified) {
     {
         SCOPED_TRACE("поля");
         Record product = loadedProduct();
@@ -149,44 +150,27 @@ TEST(Record, RestoredValueIsNotAModification) {
         product.setDeleted(false);
         EXPECT_FALSE(product.isModified());
     }
-}
+    {
+        SCOPED_TRACE("изменена только пометка");
+        const Schema schema = makeTestSchema();
+        Record created = Record::create(schema.get(Product::kRecordName));
+        created.setDeleted(true);
+        EXPECT_FALSE(created.changesOnlyDeletionMark());
 
-TEST(Record, ChangesOnlyDeletionMark) {
-    const Schema schema = makeTestSchema();
-    Record created = Record::create(schema.get(Product::kRecordName));
-    created.setDeleted(true);
-    EXPECT_FALSE(created.changesOnlyDeletionMark());
+        Record product = loadedProduct();
+        EXPECT_FALSE(product.changesOnlyDeletionMark());
+        product.setDeleted(true);
+        EXPECT_TRUE(product.changesOnlyDeletionMark());
+        product.set(Product::kPrice, std::nullopt);
+        EXPECT_FALSE(product.changesOnlyDeletionMark());
 
-    Record product = loadedProduct();
-    EXPECT_FALSE(product.changesOnlyDeletionMark());
-    product.setDeleted(true);
-    EXPECT_TRUE(product.changesOnlyDeletionMark());
-    product.set(Product::kPrice, std::nullopt);
-    EXPECT_FALSE(product.changesOnlyDeletionMark());
-
-    // В снимке поступление уже помечено: снять пометку - тоже изменение только пометки.
-    Record receipt = Record::fromSnapshot(schema.get(Receipt::kRecordName), receiptSnapshot());
-    receipt.setDeleted(false);
-    EXPECT_TRUE(receipt.changesOnlyDeletionMark());
-    receipt.tablePart(Receipt::kLines).addRow();
-    EXPECT_FALSE(receipt.changesOnlyDeletionMark());
-}
-
-TEST(Record, RevertToRestoresSnapshot) {
-    const RecordSnapshot original = receiptSnapshot();
-    Record receipt = Record::fromSnapshot(makeTestSchema().get(Receipt::kRecordName), original);
-    receipt.set(Receipt::kDate, std::nullopt);
-    receipt.setDeleted(false);
-    TablePart& lines = receipt.tablePart(Receipt::kLines);
-    const Uuid first = lines.rows()[0].id();
-    const Uuid second = lines.rows()[1].id();
-    lines.findRow(second)->set(Receipt::Line::kQuantity, Decimal(8));
-    lines.removeRow(first);
-    lines.addRow().set(Receipt::Line::kQuantity, Decimal(1));
-
-    receipt.revertTo(original);
-    EXPECT_FALSE(receipt.isModified());
-    EXPECT_EQ(receipt.toSnapshot(), original);
+        // В снимке поступление уже помечено: снять пометку - тоже изменение только пометки.
+        Record receipt = Record::fromSnapshot(schema.get(Receipt::kRecordName), receiptSnapshot());
+        receipt.setDeleted(false);
+        EXPECT_TRUE(receipt.changesOnlyDeletionMark());
+        receipt.tablePart(Receipt::kLines).addRow();
+        EXPECT_FALSE(receipt.changesOnlyDeletionMark());
+    }
 }
 
 TEST(Record, ValidateFindsEmptyRequiredFields) {
@@ -208,15 +192,35 @@ TEST(Record, ValidateFindsEmptyRequiredFields) {
     EXPECT_TRUE(receipt.validate().empty());
 }
 
-TEST(Record, SnapshotRoundTrip) {
-    const Schema schema = makeTestSchema();
-    for (const RecordSnapshot& snapshot : {productSnapshot(), receiptSnapshot()}) {
-        const Record record = Record::fromSnapshot(schema.get(snapshot.record), snapshot);
-        EXPECT_EQ(record.toSnapshot(), snapshot);
-        EXPECT_EQ(record.version(), snapshot.version);
-        EXPECT_EQ(record.isDeleted(), snapshot.deleted);
-        EXPECT_FALSE(record.isNew());
-        EXPECT_FALSE(record.isModified());
+TEST(Record, SnapshotRestoresRecord) {
+    {
+        SCOPED_TRACE("запись из снимка");
+        const Schema schema = makeTestSchema();
+        for (const RecordSnapshot& snapshot : {productSnapshot(), receiptSnapshot()}) {
+            const Record record = Record::fromSnapshot(schema.get(snapshot.record), snapshot);
+            EXPECT_EQ(record.toSnapshot(), snapshot);
+            EXPECT_EQ(record.version(), snapshot.version);
+            EXPECT_EQ(record.isDeleted(), snapshot.deleted);
+            EXPECT_FALSE(record.isNew());
+            EXPECT_FALSE(record.isModified());
+        }
+    }
+    {
+        SCOPED_TRACE("возврат к снимку");
+        const RecordSnapshot original = receiptSnapshot();
+        Record receipt = Record::fromSnapshot(makeTestSchema().get(Receipt::kRecordName), original);
+        receipt.set(Receipt::kDate, std::nullopt);
+        receipt.setDeleted(false);
+        TablePart& lines = receipt.tablePart(Receipt::kLines);
+        const Uuid first = lines.rows()[0].id();
+        const Uuid second = lines.rows()[1].id();
+        lines.findRow(second)->set(Receipt::Line::kQuantity, Decimal(8));
+        lines.removeRow(first);
+        lines.addRow().set(Receipt::Line::kQuantity, Decimal(1));
+
+        receipt.revertTo(original);
+        EXPECT_FALSE(receipt.isModified());
+        EXPECT_EQ(receipt.toSnapshot(), original);
     }
 }
 
@@ -254,7 +258,7 @@ TEST(Record, FromSnapshotRejectsMismatch) {
     }
 }
 
-TEST(Record, AuditFollowsSaves) {
+TEST(Record, AcceptedChangesAreSaved) {
     {
         SCOPED_TRACE("автор и время");
         const DateTime created = DateTime::parse("2026-12-16T10:00:00Z").value();
@@ -264,6 +268,8 @@ TEST(Record, AuditFollowsSaves) {
         EXPECT_FALSE(product.toSnapshot().audit.has_value());
 
         product.acceptChanges({1, kAdministratorUserId, created});
+        EXPECT_FALSE(product.isNew());
+        EXPECT_FALSE(product.isModified());
         EXPECT_EQ(product.audit(),
                   (AuditInfo{kAdministratorUserId, created, kAdministratorUserId, created}));
 
@@ -280,5 +286,23 @@ TEST(Record, AuditFollowsSaves) {
         EXPECT_THROW(product.acceptChanges({4, Uuid{}, DateTime{}}), KernelError);
         EXPECT_EQ(product.toSnapshot(), before);
         EXPECT_TRUE(product.isModified());
+    }
+    {
+        SCOPED_TRACE("изменения приняты");
+        Record receipt =
+            Record::fromSnapshot(makeTestSchema().get(Receipt::kRecordName), receiptSnapshot());
+        TablePart& lines = receipt.tablePart(Receipt::kLines);
+        receipt.set(Receipt::kDate, std::nullopt);
+        lines.removeRow(lines.rows()[0].id());
+        lines.addRow();
+        // Версия только растёт.
+        EXPECT_THROW(receipt.acceptChanges(stamp(0)), KernelError);
+        EXPECT_THROW(receipt.acceptChanges(stamp(1)), KernelError);
+        EXPECT_TRUE(receipt.isModified());
+
+        receipt.acceptChanges(stamp(2));
+        EXPECT_EQ(receipt.version(), 2);
+        EXPECT_FALSE(receipt.isModified());
+        EXPECT_TRUE(receipt.collectChanges().tableParts.empty());
     }
 }

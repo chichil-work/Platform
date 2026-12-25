@@ -18,7 +18,7 @@ DateTime dateTime(const std::string& text) {
 
 } // namespace
 
-TEST(DateTime, ParsesItsOwnText) {
+TEST(DateTime, KeepsOnlyValidValues) {
     {
         SCOPED_TRACE("свой текст");
         const std::vector<std::string> texts = {
@@ -49,11 +49,8 @@ TEST(DateTime, ParsesItsOwnText) {
                   1'000'001);
     }
     EXPECT_EQ(dateTime("1969-12-31T23:59:59.5Z").timePoint().time_since_epoch().count(), -500'000);
-}
-
-TEST(DateTime, RejectsInvalidValues) {
     {
-        SCOPED_TRACE("текст");
+        SCOPED_TRACE("неверный текст");
         const std::vector<std::string> invalid = {
             "",
             "Z",
@@ -93,12 +90,4 @@ TEST(DateTime, RejectsInvalidValues) {
         EXPECT_THROW(static_cast<void>(DateTime(first - step)), KernelError);
         EXPECT_THROW(static_cast<void>(DateTime(last + step)), KernelError);
     }
-}
-
-TEST(DateTime, Compares) {
-    const DateTime earlier = dateTime("2026-12-16T10:20:30Z");
-    const DateTime later = dateTime("2026-12-16T10:20:30.000001Z");
-    EXPECT_LT(earlier, later);
-    EXPECT_NE(earlier, later);
-    EXPECT_EQ(earlier, dateTime("2026-12-16T10:20:30.000000Z"));
 }

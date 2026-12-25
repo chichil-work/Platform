@@ -65,9 +65,9 @@ void expectError(Action action, const std::string& module, const std::string& na
 
 } // namespace
 
-TEST(Schema, BuildsBaseModuleAlone) {
+TEST(Schema, BuildsBaseAndExtensions) {
     {
-        SCOPED_TRACE("состав схемы");
+        SCOPED_TRACE("только базовый модуль");
         const Schema schema = tradeOnly().build();
         ASSERT_EQ(schema.modules().size(), 1U);
         EXPECT_EQ(schema.modules()[0].name, "trade");
@@ -105,11 +105,8 @@ TEST(Schema, BuildsBaseModuleAlone) {
         EXPECT_EQ(unit->name, "trade_unit");
         EXPECT_EQ(unit->fields.size(), 1U);
     }
-}
-
-TEST(Schema, CustomerModuleExtendsBase) {
     {
-        SCOPED_TRACE("прямая зависимость");
+        SCOPED_TRACE("модуль заказчика");
         SchemaBuilder builder = tradeAndAcme();
         builder.extendRecord("acme", "trade_product",
                              {{"acme_discount", FieldType::decimal(5, 2)}});
@@ -200,9 +197,21 @@ TEST(SchemaBuilder, RejectsUnknownTargetsAndDuplicates) {
         expectError([&] { builder.extendTablePart("acme", "trade_receipt", "lines", fields); },
                     "acme", "acme");
     }
+    {
+        SCOPED_TRACE("после отказа схема прежняя");
+        SchemaBuilder builder = tradeAndAcme();
+        EXPECT_THROW(builder.extendRecord("acme", "trade_product",
+                                          {{"acme_discount", FieldType::decimal(5, 2)},
+                                           {"wrong", FieldType::integer()}}),
+                     KernelError);
+        const Schema schema = std::move(builder).build();
+        const auto product = schema.get("trade_product");
+        EXPECT_EQ(fieldNames(product->fields),
+                  (std::vector<std::string>{"title", "price", "unit"}));
+    }
 }
 
-TEST(SchemaBuilder, ChecksTableNames) {
+TEST(SchemaBuilder, ChecksNames) {
     {
         SCOPED_TRACE("Record");
         SchemaBuilder builder = tradeAndAcme();
@@ -230,19 +239,45 @@ TEST(SchemaBuilder, ChecksTableNames) {
         }
         EXPECT_NO_THROW(builder.addTablePart("trade", "trade_unit", {"deleted_rows", FieldSet()}));
     }
+    {
+        SCOPED_TRACE("прежние имена (D-051)");
+        SchemaBuilder builder = tradeAndAcme();
+        EXPECT_NO_THROW(builder.addRecord(
+            "trade",
+            {.name = "trade_item",
+             .fields = FieldSet(
+                 {{.name = "cost", .type = FieldType::decimal(15, 2), .previousNames = {"price"}}}),
+             .previousNames = {"trade_goods"}}));
+
+        EXPECT_THROW(
+            FieldSet({{"title", FieldType::text()},
+                      {.name = "name", .type = FieldType::text(), .previousNames = {"title"}}}),
+            KernelError);
+        expectError(
+            [&] {
+                builder.addRecord(
+                    "trade", {.name = "trade_order", .fields = {}, .previousNames = {"order"}});
+            },
+            "trade", "order");
+        expectError(
+            [&] {
+                builder.addRecord(
+                    "trade",
+                    {.name = "trade_order", .fields = {}, .previousNames = {"trade_unit"}});
+            },
+            "trade", "trade_unit");
+        expectError(
+            [&] {
+                builder.extendRecord("acme", "trade_product",
+                                     {{.name = "acme_rate",
+                                       .type = FieldType::integer(),
+                                       .previousNames = {"rate"}}});
+            },
+            "acme", "rate");
+    }
 }
 
-TEST(SchemaBuilder, OwnRecordAllowsFreeNamesAndRequiredFields) {
-    SchemaBuilder builder = tradeAndAcme();
-    builder.extendRecord("trade", "trade_unit", {{"code", FieldType::string(10), true}});
-    builder.addTablePart("trade", "trade_unit",
-                         {"ratios", FieldSet({{"ratio", FieldType::decimal(10, 3), true}})});
-    builder.extendTablePart("trade", "trade_unit", "ratios", {{"note", FieldType::text(), true}});
-    const Schema schema = std::move(builder).build();
-    EXPECT_NE(schema.get("trade_unit")->fields.find("code"), nullptr);
-}
-
-TEST(SchemaBuilder, LimitsForeignRecords) {
+TEST(SchemaBuilder, LimitsOnlyForeignRecords) {
     {
         SCOPED_TRACE("нужен префикс");
         SchemaBuilder builder = tradeAndAcme();
@@ -297,6 +332,17 @@ TEST(SchemaBuilder, LimitsForeignRecords) {
                                         {{"acme_batch", FieldType::integer(), true}});
             },
             "acme", "acme_batch");
+    }
+    {
+        SCOPED_TRACE("у своего Record ограничений нет");
+        SchemaBuilder builder = tradeAndAcme();
+        builder.extendRecord("trade", "trade_unit", {{"code", FieldType::string(10), true}});
+        builder.addTablePart("trade", "trade_unit",
+                             {"ratios", FieldSet({{"ratio", FieldType::decimal(10, 3), true}})});
+        builder.extendTablePart("trade", "trade_unit", "ratios",
+                                {{"note", FieldType::text(), true}});
+        const Schema schema = std::move(builder).build();
+        EXPECT_NE(schema.get("trade_unit")->fields.find("code"), nullptr);
     }
 }
 
@@ -358,50 +404,4 @@ TEST(SchemaBuilder, ChecksLists) {
         expectError([&] { build({.name = "trade_order", .fields = fields, .presentation = name}); },
                     "trade", name);
     }
-}
-
-TEST(SchemaBuilder, FailedCallChangesNothing) {
-    SchemaBuilder builder = tradeAndAcme();
-    EXPECT_THROW(builder.extendRecord("acme", "trade_product",
-                                      {{"acme_discount", FieldType::decimal(5, 2)},
-                                       {"wrong", FieldType::integer()}}),
-                 KernelError);
-    const Schema schema = std::move(builder).build();
-    const auto product = schema.get("trade_product");
-    EXPECT_EQ(fieldNames(product->fields), (std::vector<std::string>{"title", "price", "unit"}));
-}
-
-// Прежние имена (D-051) подчиняются тем же правилам, что и текущие.
-TEST(SchemaBuilder, ChecksPreviousNames) {
-    SchemaBuilder builder = tradeAndAcme();
-    EXPECT_NO_THROW(builder.addRecord(
-        "trade",
-        {.name = "trade_item",
-         .fields = FieldSet(
-             {{.name = "cost", .type = FieldType::decimal(15, 2), .previousNames = {"price"}}}),
-         .previousNames = {"trade_goods"}}));
-
-    EXPECT_THROW(
-        FieldSet({{"title", FieldType::text()},
-                  {.name = "name", .type = FieldType::text(), .previousNames = {"title"}}}),
-        KernelError);
-    expectError(
-        [&] {
-            builder.addRecord("trade",
-                              {.name = "trade_order", .fields = {}, .previousNames = {"order"}});
-        },
-        "trade", "order");
-    expectError(
-        [&] {
-            builder.addRecord(
-                "trade", {.name = "trade_order", .fields = {}, .previousNames = {"trade_unit"}});
-        },
-        "trade", "trade_unit");
-    expectError(
-        [&] {
-            builder.extendRecord(
-                "acme", "trade_product",
-                {{.name = "acme_rate", .type = FieldType::integer(), .previousNames = {"rate"}}});
-        },
-        "acme", "rate");
 }

@@ -226,6 +226,9 @@ public:
     // WorkspaceError, если закрываемый список не открыт.
     void openList(const std::string& record);
     void closeList(const std::string& record);
+    // Закрывает все списки, кроме перечисленных, и возвращает закрытые. Другие устройства узнают
+    // обо всех сразу.
+    std::vector<std::string> closeLists(const std::vector<std::string>& except);
 
     // Новая запись, сразу открытая. KernelError, если такого Record нет.
     RecordKey create(const std::string& record);

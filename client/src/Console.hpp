@@ -65,6 +65,11 @@ private:
     void listOpened();
     void use(const std::string& number);
     void close(const Arguments& arguments);
+    void closeList(const std::string& record);
+    // except:RECORD,RECORD - какие оставить. nullopt - закрыть все.
+    void closeLists(const std::optional<std::string>& except);
+    // Показанный список закрыт: номера его строк и more больше не действуют.
+    void forgetShown(const std::string& record);
     void postpone(const Arguments& arguments);
     void listPostponed();
     void resume(const std::string& number);

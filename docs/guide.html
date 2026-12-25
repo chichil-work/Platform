@@ -116,7 +116,7 @@
   <a href="#new-step">Изменить Record</a>
   <a href="#new-module">Новый модуль</a>
   <a href="#commit">Перед коммитом</a>
-  <a href="#browse-db">Посмотреть таблицы и записи</a>
+  <a href="#browse-db">Посмотреть базу теста</a>
   <a href="#troubles">Если что-то не так</a>
   <a class="other" href="admin.html">Руководство администратора</a>
   <a class="other" href="architecture.html" style="margin-top:0;border-top:none;padding-top:4px">Архитектура и план</a>
@@ -127,7 +127,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-25</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-26</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -162,7 +162,7 @@
   <h3>2. Пакеты и пользователь на стенде</h3>
   <p>Под своей учётной записью с sudo. Компиляторов два: GCC 15 — обычный для 26.04, GCC 13 — как в Ubuntu 24.04, где проект собираете вы и CI. <code>clang-format</code> 18 тоже как в CI. PostgreSQL на стенде 18.</p>
   <pre>sudo apt update
-sudo apt install openssh-server rsync g++ g++-13 make cmake git pkg-config clang-format-18 clang-tidy-18 \
+sudo apt install openssh-server g++ g++-13 make cmake git pkg-config clang-format-18 clang-tidy-18 \
   libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
   libboost-dev libssl-dev postgresql libpqxx-dev
 sudo adduser --disabled-password --gecos "" cl
@@ -304,7 +304,7 @@ setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|AsyncConnection|Co
   <p>Нужны свой сертификат и файл настроек. Они лежат вне проекта, в <code>~/platform-dev</code>:</p>
   <pre>mkdir -p ~/platform-dev
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 3650 \
-  -subj "/CN=platform" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
+  -subj "/CN=platform" -addext "subjectAltName=DNS:$(hostname -s).local,DNS:localhost,IP:127.0.0.1" \
   -keyout ~/platform-dev/server.key -out ~/platform-dev/server.crt
 printf 'address = 127.0.0.1\ncertificate = %s\nkey = %s\n' \
   ~/platform-dev/server.crt ~/platform-dev/server.key &gt; ~/platform-dev/server.conf</pre>
@@ -316,20 +316,27 @@ printf 'address = 127.0.0.1\ncertificate = %s\nkey = %s\n' \
 Platform server 0.0.1</pre>
   <p>С чужим файлом сертификата, например <code>/etc/ssl/certs/ca-certificates.crt</code>, клиент должен отказаться: «сертификату сервера нет доверия».</p>
   <h3 id="network-remote">Подключиться с другой машины</h3>
-  <p>Клиент сверяет адрес, по которому подключается, с сертификатом. Сертификат из прошлой проверки выписан только на <code>localhost</code> и <code>127.0.0.1</code>, поэтому по другому адресу ответ — «в сертификате сервера нет адреса 192.168.3.3». Нужен сертификат с адресом сервера.</p>
+  <p>Клиент сверяет адрес, по которому подключается, с сертификатом. IP от DHCP меняется, поэтому подключайтесь по имени машины в местной сети: <code>имя.local</code>. Сертификат выписан на имя, и новый IP ему не мешает.</p>
   <ol>
-    <li>На сервере выпустите сертификат заново, <code>192.168.3.3</code> замените на адрес сервера в сети. Прежние файлы команда заменит:
+    <li>На сервере включите поиск по имени <code>.local</code>. В Ubuntu Desktop он обычно уже есть:
+      <pre>sudo apt install avahi-daemon libnss-mdns</pre></li>
+    <li>Узнайте имя сервера:
+      <pre>echo "$(hostname -s).local"</pre></li>
+    <li>Посмотрите, есть ли оно в сертификате:
+      <pre>openssl x509 -in ~/platform-dev/server.crt -noout -ext subjectAltName</pre>
+      Нет — выпустите сертификат заново. Прежние файлы команда заменит:
       <pre>openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -days 3650 \
-  -subj "/CN=platform" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:192.168.3.3" \
+  -subj "/CN=platform" -addext "subjectAltName=DNS:$(hostname -s).local,DNS:localhost,IP:127.0.0.1" \
   -keyout ~/platform-dev/server.key -out ~/platform-dev/server.crt</pre></li>
     <li>В <code>~/platform-dev/server.conf</code> поставьте <code>address = 0.0.0.0</code> и перезапустите сервер: сертификат он читает только при запуске.</li>
     <li>Скопируйте новый <code>server.crt</code> на машину клиента, прежний больше не подходит. Ключ <code>server.key</code> остаётся на сервере. С Linux:
       <pre>scp ~/platform-dev/server.crt ЛОГИН@АДРЕС_КЛИЕНТА:</pre></li>
-    <li>На машине клиента:
-      <pre>platform_client server-info 192.168.3.3 7430 server.crt</pre>
+    <li>На машине клиента, вместо <code>ИМЯ</code> — имя сервера из шага 2:
+      <pre>platform_client server-info ИМЯ.local 7430 server.crt</pre>
       Ожидается «Platform server» и версия.</li>
   </ol>
-  <p>Черновики привязаны к адресу: сделанные при подключении к <code>127.0.0.1</code> по новому адресу не откроются, но и не пропадут.</p>
+  <p>Клиент пишет, что хост неизвестен, — имя не нашлось. Имена <code>.local</code> видны только внутри одной сети, не через маршрутизатор или VPN, а клиенту на Linux тоже нужен <code>libnss-mdns</code>. Другой способ — закрепить за сервером постоянный IP в настройках DHCP на маршрутизаторе и добавить его в сертификат: <code>IP:192.168.3.3</code> через запятую.</p>
+  <p>Черновики привязаны к адресу, который набран в команде: сделанные при подключении к <code>127.0.0.1</code> по имени не откроются, но и не пропадут. Если подключаться по имени, смена IP на них не влияет.</p>
   <h3 id="password-check">Проверить пароль</h3>
   <pre>./build/release/bin/platform_server set-password demo admin
 psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__password p JOIN platform_user u ON u.id = p.user_id'</pre>
@@ -389,7 +396,7 @@ find ~/.local/state/platform/drafts -name '*.draft'</pre>
       и запустите посредника той же командой, что в шаге 2.</li>
     <li>Не позже чем через полминуты А печатает «Связь восстановлена», «Не сохранено: запись уже изменили…» и «Обновлено с сервера…» о соседней записи. Порядок сообщений может быть другим.</li>
     <li>В А: <code>traffic</code> — с прошлой команды несколько тысяч байт, большая часть — новое подключение. <code>carry</code> — «у вас Из клиента А, на сервере Из клиента Б». Затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N», а Б печатает «Обновлено с сервера…».</li>
-    <li>В А: <code>close trade_product</code> — «Список закрыт», Б сообщает, что открытые списки изменились.</li>
+    <li>В А: <code>close trade_product</code> — «Список закрыт», Б сообщает, что открытые списки изменились. Все списки сразу закрывает <code>close lists</code>.</li>
   </ol>
   <p>Если между шагами 7 и 9 прошло больше полминуты, А заметит обрыв раньше и напечатает «Нет связи…» сам: это правильно. Команды списка — в <a href="admin.html#list">руководстве администратора</a>.</p>
   <h3 id="drop-check">Удалить и снова создать базу</h3>
@@ -443,8 +450,7 @@ $S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код
 <!-- BEGIN:infobases -->
 <section id="infobases">
   <h2>Информационные базы</h2>
-  <p>Команды сервера, состояния баз, удаление, копии и просмотр истории перенесены в <a href="admin.html">руководство администратора</a>. Здесь только то, что нужно при разработке.</p>
-  <p>База <code>demo</code> для ручных проверок:</p>
+  <p>Команды сервера, состояния баз, копии и просмотр истории — в <a href="admin.html">руководстве администратора</a>. База <code>demo</code> для ручных проверок:</p>
   <pre>./build/release/bin/platform_server create-infobase demo
 ./build/release/bin/platform_server update-infobase demo</pre>
   <p>После подзадачи, которая меняет описания Record или модули, <code>update-infobase demo</code> печатает, что изменилось: «добавлена колонка …», «версия модуля …». Пересоздавать базу нужно, только если об этом сказано в отчёте подзадачи.</p>
@@ -611,58 +617,17 @@ git push origin dev</pre>
 
 <!-- BEGIN:browse-db -->
 <section id="browse-db">
-  <h2>Посмотреть таблицы и записи</h2>
-  <p>Тесты удаляют за собой базы. С переменной <code>PLATFORM_TEST_KEEP_DATABASES</code> база остаётся, и её можно открыть в <code>psql</code>.</p>
-  <h3>1. Создать базу и оставить её</h3>
-  <p>Этот тест создаёт все таблицы тестовой схемы, двух пользователей, единицу и товар:</p>
-  <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
-  --gtest_filter=DatabaseTest.DatabaseProtectsReferences</pre>
-  <h3>2. Запомнить имя базы</h3>
-  <p>Команда находит последнюю оставленную базу. Следующие шаги выполняйте в том же терминале.</p>
-  <pre>DB=$(psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'platform_test_%' ORDER BY datname DESC LIMIT 1")
-echo "$DB"</pre>
-  <h3>3. Таблицы</h3>
-  <pre>psql -d "$DB" -c '\dt'                       # список таблиц
-psql -d "$DB" -c '\d trade_product'          # колонки, индексы, внешние ключи
-psql -d "$DB" -c '\d trade_receipt__lines'   # табличная часть</pre>
-  <p>Сначала идут служебные колонки, потом поля модуля, в конце поля модулей заказчика (<code>acme_discount</code>).</p>
-  <h3>4. Записи</h3>
-  <pre>psql -d "$DB" -x -c 'SELECT * FROM platform_user'
-psql -d "$DB" -x -c 'SELECT * FROM trade_unit'
-psql -d "$DB" -x -c 'SELECT * FROM trade_product'</pre>
-  <p>Товар вместе с единицей и автором:</p>
-  <pre>psql -d "$DB" -c 'SELECT p.title, u.title AS unit, a.name AS created_by, p.created_at
-  FROM trade_product p
-  JOIN trade_unit u ON u.id = p.unit
-  JOIN platform_user a ON a.id = p.created_by'</pre>
-  <p>Защита ссылок: PostgreSQL откажется удалить единицу, которая указана в товаре.</p>
-  <pre>psql -d "$DB" -c 'DELETE FROM trade_unit'</pre>
-  <h3>Посмотреть результат реорганизации</h3>
-  <p>Этот тест создаёт <code>trade_goods</code> с полем <code>price</code>, переименовывает их по подсказкам в <code>trade_item</code> и <code>cost</code>, возвращает прежние имена, как сделала бы прежняя сборка, и снова переименовывает. После него повторите шаг 2, чтобы взять новую базу.</p>
+  <h2>Посмотреть базу теста</h2>
+  <p>Записи и историю обычно смотрят в базе <code>demo</code>: запросы — в <a href="admin.html#data">руководстве администратора</a>. База теста нужна, когда он упал и по сообщению не понять почему. Тест удаляет её за собой, а с переменной <code>PLATFORM_TEST_KEEP_DATABASES</code> — оставляет и печатает её имя:</p>
   <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
   --gtest_filter=ReorganizationTest.RenamesByHintsBothWays</pre>
-  <p>Записанные прежние имена, версии модулей и сам товар:</p>
-  <pre>psql -d "$DB" -c 'SELECT * FROM platform__rename'
-psql -d "$DB" -c 'SELECT * FROM platform__module'
-psql -d "$DB" -x -c 'SELECT * FROM trade_item'</pre>
-  <h3>Посмотреть сохранённый документ</h3>
-  <p>Этот тест сохраняет поступление с тремя строками, а потом за одно сохранение удаляет строку, меняет другую, переставляет третью и добавляет новую. После него повторите шаг 2, чтобы взять новую базу.</p>
-  <pre>PLATFORM_TEST_KEEP_DATABASES=1 ./build/release/bin/platform_storage_tests \
-  --gtest_filter=RecordStorageTest.SavesTablePartRowsAndOrder</pre>
-  <p>У документа должна быть версия 2, в строках по порядку — Шайба, Болт, Гайка:</p>
-  <pre>psql -d "$DB" -c 'SELECT r.version, r.date, u.name AS updated_by, r.updated_at
-  FROM trade_receipt r JOIN platform_user u ON u.id = r.updated_by'
-psql -d "$DB" -c 'SELECT l.line_number, p.title
-  FROM trade_receipt__lines l JOIN trade_product p ON p.id = l.product
-  ORDER BY l.line_number'</pre>
-  <h3>5. Удалить базу</h3>
-  <pre>dropdb "$DB"</pre>
-  <p>Удалить все оставленные тестами базы сразу:</p>
+  <pre class="out">База оставлена: platform_test_…</pre>
+  <p>Открыть её, подставив имя, — <code>psql -d ИМЯ</code>. Внутри: <code>\dt</code> — таблицы, <code>\d имя</code> — колонки, индексы и ссылки таблицы, <code>\x</code> — показывать записи столбиком, <code>\q</code> — выход. Запросы SQL заканчиваются точкой с запятой.</p>
+  <h3>Удалить базы и шаблоны тестов</h3>
+  <p>Все оставленные базы сразу:</p>
   <pre>psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'platform_test_%'" | xargs -r -n1 dropdb</pre>
   <p>Шаблоны тестов (D-060) — базы <code>platform_template_…</code>. Тест не создаёт таблицы с нуля, а копирует такой шаблон. Шаблон строится при первом запуске и остаётся на сервере. После изменения тестовой схемы появляется новый шаблон, а прежний больше не нужен. Удалять шаблоны можно только когда тесты не идут; при следующем запуске нужный построится заново:</p>
   <pre>psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'platform_template_%'" | xargs -r -n1 dropdb</pre>
-  <h3>Работа внутри psql</h3>
-  <p>Войти в базу можно командой <code>psql -d "$DB"</code>. Внутри: <code>\dt</code> — таблицы, <code>\d имя</code> — устройство таблицы, <code>\x</code> — показывать записи столбиком, <code>\l</code> — список баз, <code>\q</code> — выход. Запросы SQL заканчиваются точкой с запятой.</p>
 </section>
 <!-- END:browse-db -->
 

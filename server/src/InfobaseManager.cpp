@@ -292,7 +292,11 @@ void InfobaseManager::create(const std::string& name, const std::string& locale)
         insertInfobase(*transaction, catalog->dialect(), infobase);
         transaction->commit();
     } catch (const std::exception&) {
-        server_->dropDatabase(infobase.database);
+        try {
+            server_->dropDatabase(infobase.database);
+        } catch (const std::exception&) {
+            // Сообщить важнее о первой ошибке.
+        }
         throw;
     }
 }

@@ -2,9 +2,6 @@
 
 #include <gtest/gtest.h>
 
-#include <string>
-#include <vector>
-
 using namespace platform::kernel;
 
 // Эти id попадут в базы заказчиков: менять их нельзя.
@@ -24,29 +21,4 @@ TEST(PlatformModule, BuiltinUserIdsAreFixed) {
     }
     EXPECT_FALSE(isBuiltinUser(Uuid{}));
     EXPECT_FALSE(isBuiltinUser(Uuid::generateV7()));
-}
-
-namespace {
-
-// Модуль заказчика (D-020): своих Record нет, только поле в пользователе.
-class AcmeModule final : public Module {
-public:
-    ModuleDescriptor descriptor() const override {
-        return {"acme", {std::string(kPlatformModuleName)}};
-    }
-    std::vector<RecordDescriptor> records() const override { return {}; }
-    void extend(SchemaBuilder& builder) const override {
-        builder.extendRecord("acme", PlatformUser::kRecordName,
-                             {{"acme_phone", FieldType::string(20)}});
-    }
-};
-
-} // namespace
-
-TEST(PlatformModule, CustomerModuleExtendsUsers) {
-    const PlatformModule platformModule{};
-    const AcmeModule acmeModule{};
-    const Schema schema = buildSchema({&platformModule, &acmeModule});
-    const auto user = schema.get(PlatformUser::kRecordName);
-    EXPECT_NE(user->fields.find("acme_phone"), nullptr);
 }

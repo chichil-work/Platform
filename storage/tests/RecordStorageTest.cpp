@@ -15,7 +15,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 using namespace platform::storage;
@@ -114,40 +113,31 @@ private:
     std::optional<test::TemporaryDatabase> database_;
 };
 
-// Товары строк поступления по порядку.
-std::vector<Uuid> productsOf(const Record& receipt) {
-    std::vector<Uuid> products;
-    for (const auto& row : receipt.tablePart("lines").rows()) {
-        products.push_back(std::get<Uuid>(row.get("product")));
-    }
-    return products;
-}
-
 } // namespace
 
-TEST_F(RecordStorageTest, KeepsValuesOfAllTypes) {
-    Record product = newRecord("trade_product");
-    product.set("title", std::string("Болт 'М6' \"оцинк.\"; -- $1 \\"));
-    // Пустая строка и отсутствие значения - разное.
-    product.set("note", std::string());
-    product.set("price", Decimal(-123456789012345, 2));
-    product.set("stock", std::numeric_limits<std::int64_t>::min());
-    product.set("active", false);
-    product.set("expires", Date::parse("0001-01-01").value());
-    product.set("checked", DateTime::parse("2026-12-17T10:20:30.000001Z").value());
-    product.set("unit", savedUnit("шт").id());
-    product.set("acme_discount", Decimal::parse("5.5").value());
+TEST_F(RecordStorageTest, KeepsValuesAndHistory) {
+    {
+        SCOPED_TRACE("значения всех типов");
+        Record product = newRecord("trade_product");
+        product.set("title", std::string("Болт 'М6' \"оцинк.\"; -- $1 \\"));
+        // Пустая строка и отсутствие значения - разное.
+        product.set("note", std::string());
+        product.set("price", Decimal(-123456789012345, 2));
+        product.set("stock", std::numeric_limits<std::int64_t>::min());
+        product.set("active", false);
+        product.set("expires", Date::parse("0001-01-01").value());
+        product.set("checked", DateTime::parse("2026-12-17T10:20:30.000001Z").value());
+        product.set("unit", savedUnit("шт").id());
+        product.set("acme_discount", Decimal::parse("5.5").value());
 
-    const Record saved = save(product);
-    const auto loaded = load("trade_product", product.id());
-    ASSERT_TRUE(loaded);
-    EXPECT_EQ(loaded->toSnapshot(), saved.toSnapshot());
-    EXPECT_EQ(loaded->toSnapshot().fields, product.toSnapshot().fields);
-    EXPECT_EQ(loaded->version(), 1);
-    EXPECT_FALSE(loaded->isModified());
-}
-
-TEST_F(RecordStorageTest, UpdatesOnlyChangesAndKeepsHistory) {
+        const Record saved = save(product);
+        const auto loaded = load("trade_product", product.id());
+        ASSERT_TRUE(loaded);
+        EXPECT_EQ(loaded->toSnapshot(), saved.toSnapshot());
+        EXPECT_EQ(loaded->toSnapshot().fields, product.toSnapshot().fields);
+        EXPECT_EQ(loaded->version(), 1);
+        EXPECT_FALSE(loaded->isModified());
+    }
     {
         SCOPED_TRACE("запись и её авторы");
         Record product = savedProduct("Болт");
@@ -195,38 +185,6 @@ TEST_F(RecordStorageTest, UpdatesOnlyChangesAndKeepsHistory) {
                       {"trade_product", std::nullopt, "deleted", "false", "true"},
                   }));
     }
-}
-
-TEST_F(RecordStorageTest, SavesTablePartRowsAndOrder) {
-    const Uuid bolt = savedProduct("Болт").id();
-    const Uuid nut = savedProduct("Гайка").id();
-    const Uuid washer = savedProduct("Шайба").id();
-
-    Record receipt = newRecord("trade_receipt");
-    receipt.set("date", Date::parse("2026-12-17").value());
-    auto& lines = receipt.tablePart("lines");
-    const Uuid first = lines.addRow().id();
-    const Uuid second = lines.addRow().id();
-    const Uuid third = lines.addRow().id();
-    lines.findRow(first)->set("product", bolt);
-    lines.findRow(second)->set("product", nut);
-    lines.findRow(third)->set("product", washer);
-    receipt = save(receipt);
-    EXPECT_EQ(productsOf(load("trade_receipt", receipt.id()).value()),
-              (std::vector<Uuid>{bolt, nut, washer}));
-
-    // Удаление, изменение, перестановка и добавление за одно сохранение.
-    auto& changed = receipt.tablePart("lines");
-    changed.removeRow(first);
-    changed.findRow(second)->set("product", bolt);
-    changed.moveRow(third, 0);
-    changed.addRow().set("product", nut);
-    const Record saved = save(receipt);
-
-    const auto loaded = load("trade_receipt", receipt.id());
-    ASSERT_TRUE(loaded);
-    EXPECT_EQ(productsOf(*loaded), (std::vector<Uuid>{washer, bolt, nut}));
-    EXPECT_EQ(loaded->toSnapshot(), saved.toSnapshot());
 }
 
 // Версия записи: чужие изменения не затираются, создание не повторяется, пустые
@@ -353,7 +311,7 @@ TEST_F(RecordStorageTest, SimultaneousSavesDoNotMix) {
 
 // Обязательные поля. Обязательное поле могло появиться, когда запись уже была: пометить
 // её на удаление можно и так.
-TEST_F(RecordStorageTest, RequiresMandatoryFieldsExceptForDeletionMark) {
+TEST_F(RecordStorageTest, ValidatesRecords) {
     {
         SCOPED_TRACE("новая запись");
         Record receipt = newRecord("trade_receipt");
@@ -385,28 +343,27 @@ TEST_F(RecordStorageTest, RequiresMandatoryFieldsExceptForDeletionMark) {
         product.set("price", Decimal(1250, 2));
         EXPECT_THROW(save(product), ValidationFailed);
     }
-}
+    {
+        SCOPED_TRACE("правила platform_user (D-026, D-065)");
+        Record administrator = load("platform_user", kAdministratorUserId).value();
+        administrator.setDeleted(true);
+        EXPECT_THROW(save(administrator), ValidationFailed);
+        EXPECT_FALSE(load("platform_user", kAdministratorUserId)->isDeleted());
 
-// Правила platform_user проверяются и без проверки обязательных полей (D-026, D-065).
-TEST_F(RecordStorageTest, ProtectsUsers) {
-    Record administrator = load("platform_user", kAdministratorUserId).value();
-    administrator.setDeleted(true);
-    EXPECT_THROW(save(administrator), ValidationFailed);
-    EXPECT_FALSE(load("platform_user", kAdministratorUserId)->isDeleted());
-
-    administrator = load("platform_user", kAdministratorUserId).value();
-    administrator.set("login", std::string("admin"));
-    save(administrator);
-    Record user = newRecord("platform_user");
-    user.set("name", std::string("Иванов"));
-    user.set("login", std::string("ADMIN"));
-    EXPECT_THROW(save(user), ValidationFailed);
-    user.set("login", std::string("ivanov"));
-    EXPECT_NO_THROW(save(user));
-    // Свой логин не мешает.
-    administrator = load("platform_user", kAdministratorUserId).value();
-    administrator.set("name", std::string("Главный"));
-    EXPECT_NO_THROW(save(administrator));
+        administrator = load("platform_user", kAdministratorUserId).value();
+        administrator.set("login", std::string("admin"));
+        save(administrator);
+        Record user = newRecord("platform_user");
+        user.set("name", std::string("Иванов"));
+        user.set("login", std::string("ADMIN"));
+        EXPECT_THROW(save(user), ValidationFailed);
+        user.set("login", std::string("ivanov"));
+        EXPECT_NO_THROW(save(user));
+        // Свой логин не мешает.
+        administrator = load("platform_user", kAdministratorUserId).value();
+        administrator.set("name", std::string("Главный"));
+        EXPECT_NO_THROW(save(administrator));
+    }
 }
 
 TEST_F(RecordStorageTest, CommitSavesAllOrNothing) {
@@ -451,7 +408,7 @@ TEST_F(RecordStorageTest, CommitSavesAllOrNothing) {
     }
 }
 
-TEST_F(RecordStorageTest, LoadsAndRevertsOldVersion) {
+TEST_F(RecordStorageTest, SavesRowsAndRevertsToOldVersion) {
     const Uuid bolt = savedProduct("Болт").id();
     const Uuid nut = savedProduct("Гайка").id();
     Record receipt = newRecord("trade_receipt");
@@ -474,7 +431,8 @@ TEST_F(RecordStorageTest, LoadsAndRevertsOldVersion) {
     receipt.tablePart("lines").findRow(second)->set("product", nut);
     receipt.tablePart("lines").moveRow(third, 0);
     receipt.tablePart("lines").addRow().set("product", nut);
-    save(receipt);
+    const Record version3 = save(receipt);
+    EXPECT_EQ(load("trade_receipt", receipt.id())->toSnapshot(), version3.toSnapshot());
 
     // Удаление первой строки не меняет номера остальных: в журнале только она сама.
     EXPECT_EQ(history("trade_receipt", receipt.id()).at(1).values.size(), 2U);

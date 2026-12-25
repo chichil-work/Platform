@@ -229,8 +229,10 @@ TEST_F(InfobaseTest, DropInfobaseAsksAndKeepsOpenOne) {
 }
 
 // Копия открытой базы: файл только для владельца, паспорт и строки читаются, прежняя копия не
-// перезаписывается, обрезанная и испорченная копии не читаются.
-TEST_F(InfobaseTest, BackupInfobaseWritesCheckedFile) {
+// перезаписывается, обрезанная и испорченная копии не читаются. Восстановление под новым именем и с
+// заменой: замена ждёт подтверждения, не трогает открытую базу и при повреждённой копии оставляет
+// прежние данные.
+TEST_F(InfobaseTest, BackupRestoresInfobase) {
     namespace fs = std::filesystem;
     manager(firstVersion()).create(name_);
     addBolt(name_);
@@ -290,19 +292,7 @@ TEST_F(InfobaseTest, BackupInfobaseWritesCheckedFile) {
     flipped[flipped.size() / 2] = static_cast<char>(flipped[flipped.size() / 2] ^ 0x55);
     damaged(flipped);
     damaged("не копия");
-    fs::remove_all(directory);
-}
 
-// Восстановление под новым именем и с заменой: замена ждёт подтверждения, не трогает открытую базу
-// и при повреждённой копии оставляет прежние данные.
-TEST_F(InfobaseTest, RestoreInfobaseCreatesAndReplaces) {
-    namespace fs = std::filesystem;
-    manager(firstVersion()).create(name_);
-    addBolt(name_);
-    const fs::path directory = fs::temp_directory_path() / name_;
-    fs::create_directories(directory);
-    const fs::path file = directory / "copy.backup";
-    manager(firstVersion()).backup(name_, file);
     const auto title = [this](const std::string& infobase) {
         return query(infobase, "SELECT title FROM trade_product");
     };
@@ -331,13 +321,11 @@ TEST_F(InfobaseTest, RestoreInfobaseCreatesAndReplaces) {
         EXPECT_EQ(busy.code, 1);
         EXPECT_TRUE(contains(busy.errors, "занята работающим сервером")) << busy.errors;
     }
-    const fs::path damaged = directory / "damaged.backup";
-    fs::copy_file(file, damaged);
-    fs::resize_file(damaged, fs::file_size(file) - 10);
-    EXPECT_EQ(run({"restore-infobase", name_, damaged.string(), "--allow-data-loss"},
-                  manager(firstVersion()))
-                  .code,
-              1);
+    damaged(bytes.substr(0, bytes.size() - 10));
+    const std::string cut = (directory / "damaged.backup").string();
+    EXPECT_EQ(
+        run({"restore-infobase", name_, cut, "--allow-data-loss"}, manager(firstVersion())).code,
+        1);
     EXPECT_EQ(title(name_), "Винт");
 
     const Result replaced = run(replace, manager(firstVersion()));

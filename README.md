@@ -94,7 +94,7 @@ find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.
 find kernel protocol storage modules server client -name '*.cpp' ! -name '*Windows.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
-При каждом push GitHub Actions собирает пресеты `debug`, `release`, `asan` и `tsan`, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`).
+При каждом push GitHub Actions собирает на Ubuntu 24.04 и 26.04 пресеты `debug`, `release`, `asan` и `tsan`, под Windows — три пресета клиента, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`).
 
 ## Опции CMake
 

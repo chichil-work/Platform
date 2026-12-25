@@ -217,6 +217,25 @@ void Workspace::closeList(const std::string& record) {
     shareForms();
 }
 
+std::vector<std::string> Workspace::closeLists(const std::vector<std::string>& except) {
+    std::vector<std::string> closed;
+    std::vector<std::string> left;
+    for (const std::string& record : lists_) {
+        const bool kept = std::find(except.begin(), except.end(), record) != except.end();
+        (kept ? left : closed).push_back(record);
+    }
+    if (closed.empty()) {
+        return closed;
+    }
+    lists_ = std::move(left);
+    for (const std::string& record : closed) {
+        openedLists_.erase(record);
+        closedLists_.insert(record);
+    }
+    shareForms();
+    return closed;
+}
+
 std::vector<RecordKey> Workspace::opened() const {
     std::vector<RecordKey> keys;
     keys.reserve(entries_.size());

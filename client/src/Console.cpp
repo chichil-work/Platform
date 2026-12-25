@@ -11,6 +11,7 @@
 #include <platform/kernel/ValueText.hpp>
 #include <platform/protocol/RecordCodec.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -34,6 +35,7 @@ constexpr const char* kHelp =
     "  use НОМЕР                     сделать текущей другую открытую запись\n"
     "  close [yes]                   закрыть запись, yes - вместе с несохранённым\n"
     "  close RECORD                  закрыть список\n"
+    "  close lists [except:RECORD,RECORD]  закрыть все списки, except - кроме этих\n"
     "Открытые записи и списки - одни на всех устройствах, где вы вошли, несохранённое - у каждого "
     "своё.\n"
     "Условия списка: ПОЛЕ=ЗНАЧЕНИЕ, также != > < и ~ (содержит), ПОЛЕ= - пусто, ПОЛЕ!= - не "
@@ -450,9 +452,13 @@ void Console::open(const Arguments& arguments) {
 }
 
 void Console::list(const Arguments& arguments) {
-    list_ = parseList(arguments, workspace_.schema());
+    kernel::ListQuery query = parseList(arguments, workspace_.schema());
+    const std::string record = query.record;
+    list_ = std::move(query);
     rows_.clear();
     showListPart();
+    // Только здесь, а не в more: список могли тем временем закрыть.
+    workspace_.openList(record);
 }
 
 void Console::more() {
@@ -466,7 +472,6 @@ void Console::showListPart() {
     kernel::ListQuery query = list_.value();
     const auto page =
         wait<kernel::ListPage>([&](const auto& done) { workspace_.list(query, done); });
-    workspace_.openList(query.record);
     for (const kernel::ListRow& row : page.rows) {
         rows_.push_back({query.record, row.id});
         output_ << "  " << rows_.size() << ". " << describe(row, query.fields) << '\n';
@@ -534,17 +539,51 @@ void Console::use(const std::string& number) {
 }
 
 void Console::close(const Arguments& arguments) {
-    if (arguments.size() == 2 && arguments[1] != "yes") {
-        if (!workspace_.schema().find(arguments[1])) {
-            throw UsageError("Формат команды: close [yes] или close RECORD");
-        }
-        workspace_.closeList(arguments[1]);
-        output_ << "Список закрыт\n";
-        return;
+    if (arguments.size() == 1 || (arguments.size() == 2 && arguments[1] == "yes")) {
+        workspace_.close(confirmed(arguments));
+        output_ << "Закрыто\n";
+        leaveCurrent();
+    } else if (arguments[1] == "lists" && arguments.size() <= 3) {
+        closeLists(arguments.size() == 3 ? std::optional(arguments[2]) : std::nullopt);
+    } else if (arguments.size() == 2) {
+        closeList(arguments[1]);
+    } else {
+        throw UsageError(kCloseUsage);
     }
-    workspace_.close(confirmed(arguments));
-    output_ << "Закрыто\n";
-    leaveCurrent();
+}
+
+void Console::closeList(const std::string& record) {
+    if (!workspace_.schema().find(record)) {
+        throw UsageError("Нет такого Record: " + record + ". " + kCloseUsage);
+    }
+    const std::vector<std::string>& lists = workspace_.lists();
+    if (current_ && current_->record == record &&
+        std::find(lists.begin(), lists.end(), record) == lists.end()) {
+        throw UsageError("Список " + record +
+                         " не открыт. Текущую запись закрывает close без имени");
+    }
+    workspace_.closeList(record);
+    forgetShown(record);
+    output_ << "Список закрыт\n";
+}
+
+void Console::closeLists(const std::optional<std::string>& except) {
+    const std::vector<std::string> closed = workspace_.closeLists(
+        except ? parseExcept(*except, workspace_.schema()) : std::vector<std::string>{});
+    for (const std::string& record : closed) {
+        forgetShown(record);
+    }
+    output_ << (closed.empty() ? "Закрывать нечего" : "Закрыты списки: " + joined(closed)) << '\n';
+    if (!workspace_.lists().empty()) {
+        output_ << "Остались открытыми: " << joined(workspace_.lists()) << '\n';
+    }
+}
+
+void Console::forgetShown(const std::string& record) {
+    if (!rows_.empty() && rows_.front().record == record) {
+        list_.reset();
+        rows_.clear();
+    }
 }
 
 void Console::postpone(const Arguments& arguments) {

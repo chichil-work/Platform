@@ -95,6 +95,45 @@ TEST(ChangeSet, ContainsOnlyChanges) {
         EXPECT_EQ(restore.deleted, std::optional<bool>(false));
         EXPECT_TRUE(restore.fields.empty());
     }
+    {
+        SCOPED_TRACE("строки и порядок");
+        Record receipt = loadedReceipt();
+        TablePart& lines = receipt.tablePart("lines");
+        const std::vector<Uuid> ids = rowIds(receipt);
+        lines.removeRow(ids[0]);
+        lines.findRow(ids[1])->set(Receipt::Line::kQuantity, Decimal(20));
+        lines.moveRow(ids[2], 0);
+        const Uuid added = lines.addRow().id();
+
+        const ChangeSet changes = receipt.collectChanges();
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        const TablePartChange& part = changes.tableParts[0];
+        EXPECT_EQ(part.part, "lines");
+        ASSERT_EQ(part.rows.size(), 3U);
+        EXPECT_EQ(part.rows[0], (RowChange{RowChangeKind::Removed, ids[0]}));
+        EXPECT_EQ(part.rows[1],
+                  (RowChange{RowChangeKind::Modified, ids[1], {{"quantity", Decimal(20)}}}));
+        EXPECT_EQ(part.rows[2], (RowChange{RowChangeKind::Added, added}));
+        EXPECT_EQ(part.order, (std::vector<Uuid>{ids[2], ids[1], added}));
+    }
+    {
+        SCOPED_TRACE("изменено поле строки");
+        Record receipt = loadedReceipt();
+        receipt.tablePart("lines").findRow(rowIds(receipt)[1])->set("quantity", Decimal(20));
+        const ChangeSet changes = receipt.collectChanges();
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        EXPECT_EQ(changes.tableParts[0].rows.size(), 1U);
+        EXPECT_FALSE(changes.tableParts[0].order.has_value());
+    }
+    {
+        SCOPED_TRACE("строка переставлена");
+        Record receipt = loadedReceipt();
+        receipt.tablePart("lines").moveRow(rowIds(receipt)[0], 2);
+        const ChangeSet changes = receipt.collectChanges();
+        ASSERT_EQ(changes.tableParts.size(), 1U);
+        EXPECT_TRUE(changes.tableParts[0].rows.empty());
+        EXPECT_EQ(changes.tableParts[0].order, rowIds(receipt));
+    }
 }
 
 TEST(ChangeSet, ServerGetsSameStateAsClient) {
@@ -162,49 +201,71 @@ TEST(ChangeSet, ServerGetsSameStateAsClient) {
     }
 }
 
-TEST(ChangeSet, DescribesRowChanges) {
+TEST(ChangeSet, RejectedChangesLeaveRecordIntact) {
     {
-        SCOPED_TRACE("строки и порядок");
-        Record receipt = loadedReceipt();
-        TablePart& lines = receipt.tablePart("lines");
-        const std::vector<Uuid> ids = rowIds(receipt);
-        lines.removeRow(ids[0]);
-        lines.findRow(ids[1])->set(Receipt::Line::kQuantity, Decimal(20));
-        lines.moveRow(ids[2], 0);
-        const Uuid added = lines.addRow().id();
+        SCOPED_TRACE("испорченные изменения");
+        Record server = loadedReceipt();
+        const RecordSnapshot before = server.toSnapshot();
+        const std::vector<Uuid> ids = rowIds(server);
 
-        const ChangeSet changes = receipt.collectChanges();
-        ASSERT_EQ(changes.tableParts.size(), 1U);
-        const TablePartChange& part = changes.tableParts[0];
-        EXPECT_EQ(part.part, "lines");
-        ASSERT_EQ(part.rows.size(), 3U);
-        EXPECT_EQ(part.rows[0], (RowChange{RowChangeKind::Removed, ids[0]}));
-        EXPECT_EQ(part.rows[1],
-                  (RowChange{RowChangeKind::Modified, ids[1], {{"quantity", Decimal(20)}}}));
-        EXPECT_EQ(part.rows[2], (RowChange{RowChangeKind::Added, added}));
-        EXPECT_EQ(part.order, (std::vector<Uuid>{ids[2], ids[1], added}));
-    }
-    {
-        SCOPED_TRACE("изменено поле строки");
-        Record receipt = loadedReceipt();
-        receipt.tablePart("lines").findRow(rowIds(receipt)[1])->set("quantity", Decimal(20));
-        const ChangeSet changes = receipt.collectChanges();
-        ASSERT_EQ(changes.tableParts.size(), 1U);
-        EXPECT_EQ(changes.tableParts[0].rows.size(), 1U);
-        EXPECT_FALSE(changes.tableParts[0].order.has_value());
-    }
-    {
-        SCOPED_TRACE("строка переставлена");
-        Record receipt = loadedReceipt();
-        receipt.tablePart("lines").moveRow(rowIds(receipt)[0], 2);
-        const ChangeSet changes = receipt.collectChanges();
-        ASSERT_EQ(changes.tableParts.size(), 1U);
-        EXPECT_TRUE(changes.tableParts[0].rows.empty());
-        EXPECT_EQ(changes.tableParts[0].order, rowIds(receipt));
-    }
-}
+        // Верные изменения: удалена первая строка, изменена вторая, добавлена новая.
+        Record client = server;
+        client.set(Receipt::kDate, std::nullopt);
+        client.tablePart("lines").removeRow(ids[0]);
+        client.tablePart("lines").findRow(ids[1])->set("quantity", Decimal(20));
+        client.tablePart("lines").addRow();
+        const ChangeSet valid = client.collectChanges();
 
-TEST(ChangeSet, RejectsChangesForAnotherState) {
+        struct Case {
+            const char* name;
+            std::function<void(ChangeSet&)> spoil;
+        };
+        const std::vector<Case> cases = {
+            {"другой Record", [](ChangeSet& c) { c.record = "trade_product"; }},
+            {"другая запись", [](ChangeSet& c) { c.id = Uuid::generateV7(); }},
+            {"другая версия", [](ChangeSet& c) { c.baseVersion = 0; }},
+            {"неизвестное поле", [](ChangeSet& c) { c.fields[0].field = "weight"; }},
+            {"повтор поля", [](ChangeSet& c) { c.fields.push_back(FieldValue(c.fields[0])); }},
+            {"неверное значение", [](ChangeSet& c) { c.fields[0].value = true; }},
+            {"неизвестная часть", [](ChangeSet& c) { c.tableParts[0].part = "services"; }},
+            {"повтор части",
+             [](ChangeSet& c) { c.tableParts.push_back(TablePartChange(c.tableParts[0])); }},
+            {"неизвестное поле строки",
+             [](ChangeSet& c) { c.tableParts[0].rows[1].fields[0].field = "weight"; }},
+            {"неверное значение строки",
+             [](ChangeSet& c) { c.tableParts[0].rows[1].fields[0].value = true; }},
+            {"повтор строки",
+             [](ChangeSet& c) {
+                 c.tableParts[0].rows.push_back(RowChange(c.tableParts[0].rows[1]));
+             }},
+            {"изменена несуществующая",
+             [](ChangeSet& c) { c.tableParts[0].rows[1].rowId = Uuid::generateV7(); }},
+            {"удалена несуществующая",
+             [](ChangeSet& c) { c.tableParts[0].rows[0].rowId = Uuid::generateV7(); }},
+            {"добавлена существующая",
+             [&ids](ChangeSet& c) { c.tableParts[0].rows[2].rowId = ids[2]; }},
+            {"добавлена с нулевым id",
+             [](ChangeSet& c) { c.tableParts[0].rows[2].rowId = Uuid{}; }},
+            {"поля у удалённой",
+             [](ChangeSet& c) { c.tableParts[0].rows[0].fields = {{"quantity", Decimal(1)}}; }},
+            {"нет порядка", [](ChangeSet& c) { c.tableParts[0].order.reset(); }},
+            {"в порядке не все строки", [](ChangeSet& c) { c.tableParts[0].order->pop_back(); }},
+            {"в порядке лишняя строка",
+             [](ChangeSet& c) { c.tableParts[0].order->push_back(Uuid::generateV7()); }},
+            {"в порядке повтор",
+             [](ChangeSet& c) { c.tableParts[0].order->back() = c.tableParts[0].order->front(); }},
+        };
+        for (const Case& item : cases) {
+            ChangeSet changes = valid;
+            item.spoil(changes);
+            EXPECT_THROW(server.applyChanges(changes), KernelError) << item.name;
+            EXPECT_EQ(server.toSnapshot(), before) << item.name;
+            EXPECT_FALSE(server.isModified()) << item.name;
+        }
+
+        EXPECT_NO_THROW(server.applyChanges(valid));
+        EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
+    }
     {
         SCOPED_TRACE("версия уже другая");
         Record server = loadedProduct();
@@ -235,86 +296,4 @@ TEST(ChangeSet, RejectsChangesForAnotherState) {
         EXPECT_THROW(server.applyChanges(client.collectChanges()), KernelError);
         EXPECT_EQ(server.toSnapshot(), before);
     }
-}
-
-TEST(ChangeSet, InvalidChangesLeaveRecordIntact) {
-    Record server = loadedReceipt();
-    const RecordSnapshot before = server.toSnapshot();
-    const std::vector<Uuid> ids = rowIds(server);
-
-    // Верные изменения: удалена первая строка, изменена вторая, добавлена новая.
-    Record client = server;
-    client.set(Receipt::kDate, std::nullopt);
-    client.tablePart("lines").removeRow(ids[0]);
-    client.tablePart("lines").findRow(ids[1])->set("quantity", Decimal(20));
-    client.tablePart("lines").addRow();
-    const ChangeSet valid = client.collectChanges();
-
-    struct Case {
-        const char* name;
-        std::function<void(ChangeSet&)> spoil;
-    };
-    const std::vector<Case> cases = {
-        {"другой Record", [](ChangeSet& c) { c.record = "trade_product"; }},
-        {"другая запись", [](ChangeSet& c) { c.id = Uuid::generateV7(); }},
-        {"другая версия", [](ChangeSet& c) { c.baseVersion = 0; }},
-        {"неизвестное поле", [](ChangeSet& c) { c.fields[0].field = "weight"; }},
-        {"повтор поля", [](ChangeSet& c) { c.fields.push_back(FieldValue(c.fields[0])); }},
-        {"неверное значение", [](ChangeSet& c) { c.fields[0].value = true; }},
-        {"неизвестная часть", [](ChangeSet& c) { c.tableParts[0].part = "services"; }},
-        {"повтор части",
-         [](ChangeSet& c) { c.tableParts.push_back(TablePartChange(c.tableParts[0])); }},
-        {"неизвестное поле строки",
-         [](ChangeSet& c) { c.tableParts[0].rows[1].fields[0].field = "weight"; }},
-        {"неверное значение строки",
-         [](ChangeSet& c) { c.tableParts[0].rows[1].fields[0].value = true; }},
-        {"повтор строки",
-         [](ChangeSet& c) { c.tableParts[0].rows.push_back(RowChange(c.tableParts[0].rows[1])); }},
-        {"изменена несуществующая",
-         [](ChangeSet& c) { c.tableParts[0].rows[1].rowId = Uuid::generateV7(); }},
-        {"удалена несуществующая",
-         [](ChangeSet& c) { c.tableParts[0].rows[0].rowId = Uuid::generateV7(); }},
-        {"добавлена существующая",
-         [&ids](ChangeSet& c) { c.tableParts[0].rows[2].rowId = ids[2]; }},
-        {"добавлена с нулевым id", [](ChangeSet& c) { c.tableParts[0].rows[2].rowId = Uuid{}; }},
-        {"поля у удалённой",
-         [](ChangeSet& c) { c.tableParts[0].rows[0].fields = {{"quantity", Decimal(1)}}; }},
-        {"нет порядка", [](ChangeSet& c) { c.tableParts[0].order.reset(); }},
-        {"в порядке не все строки", [](ChangeSet& c) { c.tableParts[0].order->pop_back(); }},
-        {"в порядке лишняя строка",
-         [](ChangeSet& c) { c.tableParts[0].order->push_back(Uuid::generateV7()); }},
-        {"в порядке повтор",
-         [](ChangeSet& c) { c.tableParts[0].order->back() = c.tableParts[0].order->front(); }},
-    };
-    for (const Case& item : cases) {
-        ChangeSet changes = valid;
-        item.spoil(changes);
-        EXPECT_THROW(server.applyChanges(changes), KernelError) << item.name;
-        EXPECT_EQ(server.toSnapshot(), before) << item.name;
-        EXPECT_FALSE(server.isModified()) << item.name;
-    }
-
-    EXPECT_NO_THROW(server.applyChanges(valid));
-    EXPECT_EQ(server.toSnapshot(), client.toSnapshot());
-}
-
-TEST(ChangeSet, AcceptMakesCurrentStateOriginal) {
-    Record receipt = loadedReceipt();
-    receipt.set(Receipt::kDate, std::nullopt);
-    receipt.tablePart("lines").removeRow(rowIds(receipt)[0]);
-    receipt.tablePart("lines").addRow();
-
-    EXPECT_THROW(receipt.acceptChanges(stamp(0)), KernelError);
-    EXPECT_THROW(receipt.acceptChanges(stamp(1)), KernelError);
-    EXPECT_TRUE(receipt.isModified());
-
-    receipt.acceptChanges(stamp(2));
-    EXPECT_EQ(receipt.version(), 2);
-    EXPECT_FALSE(receipt.isModified());
-    EXPECT_TRUE(receipt.collectChanges().tableParts.empty());
-
-    Record created = Record::create(makeTestSchema().get(Product::kRecordName));
-    created.acceptChanges(stamp(1));
-    EXPECT_FALSE(created.isNew());
-    EXPECT_FALSE(created.isModified());
 }

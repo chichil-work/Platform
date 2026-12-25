@@ -21,7 +21,7 @@ Decimal decimal(const std::string& text) {
 
 } // namespace
 
-TEST(Decimal, ParsesItsOwnText) {
+TEST(Decimal, KeepsOnlyValidValues) {
     {
         SCOPED_TRACE("свой текст");
         const std::vector<std::string> texts = {
@@ -46,11 +46,8 @@ TEST(Decimal, ParsesItsOwnText) {
         EXPECT_EQ(Decimal(-5, 2).toString(), "-0.05");
         EXPECT_EQ(Decimal(0, 2).toString(), "0.00");
     }
-}
-
-TEST(Decimal, RejectsInvalidValues) {
     {
-        SCOPED_TRACE("текст");
+        SCOPED_TRACE("неверный текст");
         const std::vector<std::string> invalid = {
             "",
             "-",
@@ -87,19 +84,19 @@ TEST(Decimal, RejectsInvalidValues) {
     }
 }
 
-TEST(Decimal, ComparesByValue) {
-    EXPECT_EQ(decimal("1.5"), decimal("1.50"));
-    EXPECT_NE(decimal("1.5"), decimal("1.51"));
-    EXPECT_LT(decimal("-1.5"), decimal("-1.4"));
-    EXPECT_LT(decimal("-0.5"), decimal("0.3"));
-    EXPECT_LT(decimal("-2"), decimal("-1.999"));
-    EXPECT_GT(Decimal(kLargest), decimal("0.000000000000000001"));
-    EXPECT_LT(Decimal(-kLargest), decimal("-0.000000000000000001"));
-}
-
-TEST(Decimal, AddsAndSubtracts) {
+TEST(Decimal, Calculates) {
     {
-        SCOPED_TRACE("значения");
+        SCOPED_TRACE("сравнение");
+        EXPECT_EQ(decimal("1.5"), decimal("1.50"));
+        EXPECT_NE(decimal("1.5"), decimal("1.51"));
+        EXPECT_LT(decimal("-1.5"), decimal("-1.4"));
+        EXPECT_LT(decimal("-0.5"), decimal("0.3"));
+        EXPECT_LT(decimal("-2"), decimal("-1.999"));
+        EXPECT_GT(Decimal(kLargest), decimal("0.000000000000000001"));
+        EXPECT_LT(Decimal(-kLargest), decimal("-0.000000000000000001"));
+    }
+    {
+        SCOPED_TRACE("сложение и вычитание");
         EXPECT_EQ(decimal("0.1") + decimal("0.2"), decimal("0.3"));
         EXPECT_EQ((decimal("1.5") + decimal("2.25")).toString(), "3.75");
         EXPECT_EQ((decimal("10") - decimal("0.01")).toString(), "9.99");
@@ -107,17 +104,14 @@ TEST(Decimal, AddsAndSubtracts) {
         EXPECT_EQ((-decimal("1.50")).toString(), "-1.50");
     }
     {
-        SCOPED_TRACE("переполнение");
+        SCOPED_TRACE("переполнение суммы");
         EXPECT_THROW(static_cast<void>(Decimal(kLargest) + Decimal(1)), KernelError);
         EXPECT_THROW(static_cast<void>(Decimal(-kLargest) - Decimal(1)), KernelError);
         // Сумма по величине мала, но не хватает цифр для общего масштаба.
         EXPECT_THROW(static_cast<void>(Decimal(kLargest) - decimal("0.1")), KernelError);
     }
-}
-
-TEST(Decimal, Rounds) {
     {
-        SCOPED_TRACE("половина - от нуля");
+        SCOPED_TRACE("округление половины - от нуля");
         EXPECT_EQ(decimal("2.5").rounded(0).toString(), "3");
         EXPECT_EQ(decimal("-2.5").rounded(0).toString(), "-3");
         EXPECT_EQ(decimal("2.4").rounded(0).toString(), "2");
@@ -126,7 +120,7 @@ TEST(Decimal, Rounds) {
         EXPECT_EQ(decimal("0.999999999999999999").rounded(0).toString(), "1");
     }
     {
-        SCOPED_TRACE("больший масштаб");
+        SCOPED_TRACE("округление до большего масштаба");
         EXPECT_EQ(decimal("1.5").rounded(3).toString(), "1.500");
         EXPECT_EQ(Decimal(0).rounded(18), Decimal(0));
         EXPECT_THROW(static_cast<void>(Decimal(kLargest).rounded(1)), KernelError);

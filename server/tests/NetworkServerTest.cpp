@@ -3,6 +3,7 @@
 #include "InfobaseTest.hpp"
 #include "RunningServer.hpp"
 #include "TestCertificate.hpp"
+#include "TestProxy.hpp"
 #include <platform/client/ServerConnection.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/PlatformRole.hpp>
@@ -62,10 +63,12 @@ using platform::protocol::SavedRecord;
 using platform::server::DataLossPolicy;
 using platform::server::InfobaseManager;
 using platform::server::InfobaseState;
+using platform::server::NetworkTimeouts;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
 using platform::server::test::TestCertificate;
+using platform::server::test::TestProxy;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
 
@@ -84,31 +87,8 @@ ErrorCode refusal(const std::function<void()>& call) {
 
 } // namespace
 
-TEST_F(InfobaseTest, ClientChoosesInfobase) {
-    InfobaseManager databases = manager(firstVersion());
-    databases.create(name_);
-    OpenedInfobases opened = databases.openAll(1);
-    ASSERT_EQ(opened.infobases.size(), 1U);
-    const RunningServer server(manager(firstVersion()), std::move(opened));
-
-    ServerConnection connection(server.address());
-    EXPECT_EQ(connection.serverInfo().platformVersion, platform::kernel::version());
-    // После отказа можно попробовать ещё раз на том же соединении.
-    EXPECT_EQ(refusal([&] { connection.openInfobase("no_such_base", firstVersion()); }),
-              ErrorCode::InfobaseNotFound);
-    const Schema other = productSchema({{"title", FieldType::text()}});
-    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, other); }), ErrorCode::SchemaMismatch);
-    EXPECT_NO_THROW(connection.openInfobase(name_, firstVersion()));
-    EXPECT_NO_THROW(connection.ping());
-    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, firstVersion()); }),
-              ErrorCode::BadRequest);
-
-    ServerConnection second(server.address());
-    EXPECT_NO_THROW(second.openInfobase(name_, firstVersion()));
-}
-
 // Закрытая база открывается без перезапуска сервера, когда администратор её обновил (D-072).
-TEST_F(InfobaseTest, ClosedInfobaseOpensAfterUpdate) {
+TEST_F(InfobaseTest, ClientChoosesInfobase) {
     manager(firstVersion()).create(name_);
     const Schema next = productSchema({{"title", FieldType::text()},
                                        {"price", FieldType::decimal(15, 2)},
@@ -118,12 +98,24 @@ TEST_F(InfobaseTest, ClosedInfobaseOpensAfterUpdate) {
     const RunningServer server(manager(next), std::move(opened));
 
     ServerConnection connection(server.address());
+    EXPECT_EQ(connection.serverInfo().platformVersion, platform::kernel::version());
+    // После отказа можно попробовать ещё раз на том же соединении.
+    EXPECT_EQ(refusal([&] { connection.openInfobase("no_such_base", next); }),
+              ErrorCode::InfobaseNotFound);
+    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, firstVersion()); }),
+              ErrorCode::SchemaMismatch);
     EXPECT_EQ(refusal([&] { connection.openInfobase(name_, next); }),
               ErrorCode::InfobaseNotUpdated);
+
     ASSERT_EQ(manager(next).update(name_, DataLossPolicy::Ask).state, InfobaseState::Ready);
     EXPECT_NO_THROW(connection.openInfobase(name_, next));
+    EXPECT_NO_THROW(connection.ping());
+    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, next); }), ErrorCode::BadRequest);
     // Теперь базу держит сервер.
     EXPECT_EQ(manager(next).update(name_, DataLossPolicy::Ask).state, InfobaseState::Busy);
+
+    ServerConnection second(server.address());
+    EXPECT_NO_THROW(second.openInfobase(name_, next));
 }
 
 // Неверный пароль удлиняет ожидание следующей попытки к той же учётной записи (D-065).
@@ -163,10 +155,12 @@ TEST_F(InfobaseTest, ClientFetches) {
     InfobaseManager databases = manager(firstVersion());
     databases.create(name_);
     databases.setPassword(name_, "admin", "секрет");
-    OpenedInfobases opened = databases.openAll(1);
-    const RunningServer server(manager(firstVersion()), std::move(opened));
+    NetworkTimeouts timeouts;
+    timeouts.reply = 200ms;
+    auto server =
+        std::make_unique<RunningServer>(manager(firstVersion()), databases.openAll(1), timeouts);
 
-    ServerConnection connection(server.address());
+    ServerConnection connection(server->address());
     connection.openInfobase(name_, firstVersion());
     const FetchItem admin{std::string(PlatformUser::kRecordName), kAdministratorUserId};
     EXPECT_EQ(refusal([&] { connection.fetch({admin}); }), ErrorCode::BadRequest);
@@ -194,6 +188,29 @@ TEST_F(InfobaseTest, ClientFetches) {
     const std::vector<FetchItem> tooMany(platform::protocol::kMaxFetchItems + 1, admin);
     EXPECT_EQ(refusal([&] { connection.fetch(tooMany); }), ErrorCode::BadRequest);
     EXPECT_NO_THROW(connection.ping());
+
+    // Клиент завис посреди большого ответа: остановка сервера ждёт его недолго.
+    addBolt(name_);
+    execute(name_, "UPDATE trade_product SET title = repeat('a', 10000000)");
+    TestProxy proxy(server->port());
+    ServerConnection hung(proxy.address(server->address()));
+    hung.openInfobase(name_, firstVersion());
+    hung.login("admin", "секрет");
+    proxy.holdReplies();
+    auto answer = std::async(std::launch::async, [&hung] {
+        return hung.fetch(
+            {{"trade_product", Uuid::parse("00000000-0000-7000-8000-000000000001").value()}});
+    });
+    const auto deadline = std::chrono::steady_clock::now() + 10s;
+    while (!proxy.isReplyHeld() && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(10ms);
+    }
+    EXPECT_TRUE(proxy.isReplyHeld());
+    server.reset();
+    // Сервер ушёл сам, а не потому, что у клиента кончился срок ожидания.
+    EXPECT_EQ(answer.wait_for(0s), std::future_status::timeout);
+    proxy.cut();
+    EXPECT_THROW(answer.get(), ConnectionError);
 }
 
 TEST_F(InfobaseTest, ClientCommits) {

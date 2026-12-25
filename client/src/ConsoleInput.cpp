@@ -163,4 +163,16 @@ kernel::ListQuery parseList(const std::vector<std::string>& arguments,
     return query;
 }
 
+std::vector<std::string> parseExcept(const std::string& argument, const kernel::Schema& schema) {
+    const std::optional<std::string> names = after(argument, "except:");
+    if (!names) {
+        throw UsageError(kCloseUsage);
+    }
+    std::vector<std::string> records = splitByComma(*names);
+    for (const std::string& record : records) {
+        schema.get(record);
+    }
+    return records;
+}
+
 } // namespace platform::client

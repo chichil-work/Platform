@@ -44,7 +44,7 @@ using Names = std::vector<std::string>;
 
 } // namespace
 
-TEST(TableDefinition, DescribesRecordsAndTableParts) {
+TEST(TableDefinition, DescribesSchema) {
     {
         SCOPED_TRACE("список таблиц");
         Names names;
@@ -79,31 +79,32 @@ TEST(TableDefinition, DescribesRecordsAndTableParts) {
         EXPECT_TRUE(owner.indexed);
         EXPECT_TRUE(owner.notNull);
     }
-}
+    {
+        SCOPED_TRACE("типы полей");
+        const TableDefinition product = tableNamed("trade_product");
+        EXPECT_EQ(columnNamed(product, "title").type, (ColumnType{ColumnKind::String, 0, 0, 100}));
+        EXPECT_EQ(columnNamed(product, "note").type, ColumnType{ColumnKind::Text});
+        EXPECT_EQ(columnNamed(product, "price").type, (ColumnType{ColumnKind::Decimal, 15, 2}));
+        EXPECT_EQ(columnNamed(product, "stock").type, ColumnType{ColumnKind::Integer});
+        EXPECT_EQ(columnNamed(product, "active").type, ColumnType{ColumnKind::Boolean});
+        EXPECT_EQ(columnNamed(product, "expires").type, ColumnType{ColumnKind::Date});
+        EXPECT_EQ(columnNamed(product, "checked").type, ColumnType{ColumnKind::DateTime});
+        EXPECT_EQ(columnNamed(product, "acme_discount").type,
+                  (ColumnType{ColumnKind::Decimal, 5, 2}));
 
-TEST(TableDefinition, MapsFieldTypes) {
-    const TableDefinition product = tableNamed("trade_product");
-    EXPECT_EQ(columnNamed(product, "title").type, (ColumnType{ColumnKind::String, 0, 0, 100}));
-    EXPECT_EQ(columnNamed(product, "note").type, ColumnType{ColumnKind::Text});
-    EXPECT_EQ(columnNamed(product, "price").type, (ColumnType{ColumnKind::Decimal, 15, 2}));
-    EXPECT_EQ(columnNamed(product, "stock").type, ColumnType{ColumnKind::Integer});
-    EXPECT_EQ(columnNamed(product, "active").type, ColumnType{ColumnKind::Boolean});
-    EXPECT_EQ(columnNamed(product, "expires").type, ColumnType{ColumnKind::Date});
-    EXPECT_EQ(columnNamed(product, "checked").type, ColumnType{ColumnKind::DateTime});
-    EXPECT_EQ(columnNamed(product, "acme_discount").type, (ColumnType{ColumnKind::Decimal, 5, 2}));
-
-    const ColumnDefinition unit = columnNamed(product, "unit");
-    EXPECT_EQ(unit.type, ColumnType{ColumnKind::Uuid});
-    EXPECT_EQ(unit.reference, ColumnReference{"trade_unit"});
-    EXPECT_TRUE(unit.indexed);
-    EXPECT_TRUE(columnNamed(product, "price").sorted);
-    EXPECT_FALSE(columnNamed(product, "title").sorted);
-}
-
-TEST(TableDefinition, RequiresPlatformModule) {
-    platform::kernel::SchemaBuilder builder;
-    builder.addModule({"trade", {}});
-    builder.addRecord("trade", {"trade_unit", platform::kernel::FieldSet()});
-    const auto schema = std::move(builder).build();
-    EXPECT_THROW(describeTables(schema), StorageError);
+        const ColumnDefinition unit = columnNamed(product, "unit");
+        EXPECT_EQ(unit.type, ColumnType{ColumnKind::Uuid});
+        EXPECT_EQ(unit.reference, ColumnReference{"trade_unit"});
+        EXPECT_TRUE(unit.indexed);
+        EXPECT_TRUE(columnNamed(product, "price").sorted);
+        EXPECT_FALSE(columnNamed(product, "title").sorted);
+    }
+    {
+        SCOPED_TRACE("без модуля platform");
+        platform::kernel::SchemaBuilder builder;
+        builder.addModule({"trade", {}});
+        builder.addRecord("trade", {"trade_unit", platform::kernel::FieldSet()});
+        const auto schema = std::move(builder).build();
+        EXPECT_THROW(describeTables(schema), StorageError);
+    }
 }

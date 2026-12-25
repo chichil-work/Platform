@@ -27,6 +27,9 @@ std::vector<std::string> words(const std::string& line);
 void requireArguments(const std::vector<std::string>& arguments, std::size_t count,
                       const char* usage);
 
+constexpr const char* kCloseUsage =
+    "Формат команды: close [yes], close RECORD или close lists [except:RECORD,RECORD]";
+
 // Целое от 1 до maximum.
 std::size_t parseNumber(const std::string& text, std::size_t maximum);
 
@@ -38,5 +41,8 @@ kernel::Value fieldValue(const kernel::FieldSet& fields, const std::string& name
 // первыми (D-102). KernelError, если такого Record нет или значение не подходит к полю.
 kernel::ListQuery parseList(const std::vector<std::string>& arguments,
                             const kernel::Schema& schema);
+
+// Имена из except:RECORD,RECORD команды close lists. KernelError, если такого Record нет.
+std::vector<std::string> parseExcept(const std::string& argument, const kernel::Schema& schema);
 
 } // namespace platform::client

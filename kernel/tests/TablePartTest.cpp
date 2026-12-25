@@ -43,42 +43,26 @@ using Texts = std::vector<std::string>;
 
 } // namespace
 
-TEST(TablePart, AddsAndFindsRows) {
-    Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
-    TablePart& lines = receipt.tablePart("lines");
-    EXPECT_EQ(lines.name(), "lines");
-    EXPECT_EQ(lines.size(), 0U);
+TEST(TablePart, ChangesRows) {
+    {
+        SCOPED_TRACE("добавление и поиск");
+        Record receipt = Record::create(makeTestSchema().get(Receipt::kRecordName));
+        TablePart& lines = receipt.tablePart("lines");
+        EXPECT_EQ(lines.name(), "lines");
+        EXPECT_EQ(lines.size(), 0U);
 
-    const Uuid first = lines.addRow().id();
-    const Uuid second = Uuid::generateV7();
-    EXPECT_EQ(lines.addRow(second).id(), second);
-    EXPECT_FALSE(first.isNil());
-    ASSERT_EQ(lines.size(), 2U);
-    EXPECT_EQ(lines.rows()[0].id(), first);
-    EXPECT_EQ(lines.rows()[1].id(), second);
+        const Uuid first = lines.addRow().id();
+        const Uuid second = Uuid::generateV7();
+        EXPECT_EQ(lines.addRow(second).id(), second);
+        EXPECT_FALSE(first.isNil());
+        ASSERT_EQ(lines.size(), 2U);
+        EXPECT_EQ(lines.rows()[0].id(), first);
+        EXPECT_EQ(lines.rows()[1].id(), second);
 
-    ASSERT_NE(lines.findRow(second), nullptr);
-    EXPECT_EQ(lines.findRow(second)->id(), second);
-    EXPECT_EQ(lines.findRow(Uuid::generateV7()), nullptr);
-}
-
-TEST(TablePart, RejectsInvalidOperations) {
-    Record receipt = loadedReceipt();
-    TablePart& lines = receipt.tablePart("lines");
-    const Uuid existing = lines.rows()[0].id();
-    const Uuid unknown = Uuid::generateV7();
-
-    EXPECT_THROW(receipt.tablePart("services"), KernelError);
-    EXPECT_THROW(lines.addRow(Uuid{}), KernelError);
-    EXPECT_THROW(lines.addRow(existing), KernelError);
-    EXPECT_THROW(lines.removeRow(unknown), KernelError);
-    EXPECT_THROW(lines.moveRow(unknown, 0), KernelError);
-    EXPECT_THROW(lines.moveRow(existing, 3), KernelError);
-    EXPECT_THROW(lines.findRow(existing)->set("weight", Decimal(1)), KernelError);
-    EXPECT_FALSE(receipt.isModified());
-}
-
-TEST(TablePart, MovesAndRemovesRows) {
+        ASSERT_NE(lines.findRow(second), nullptr);
+        EXPECT_EQ(lines.findRow(second)->id(), second);
+        EXPECT_EQ(lines.findRow(Uuid::generateV7()), nullptr);
+    }
     {
         SCOPED_TRACE("перестановка");
         Record receipt = loadedReceipt();
@@ -105,6 +89,22 @@ TEST(TablePart, MovesAndRemovesRows) {
         EXPECT_EQ(quantities(lines), (Texts{"1", "3"}));
         EXPECT_TRUE(receipt.isModified());
     }
+}
+
+TEST(TablePart, RejectsInvalidOperations) {
+    Record receipt = loadedReceipt();
+    TablePart& lines = receipt.tablePart("lines");
+    const Uuid existing = lines.rows()[0].id();
+    const Uuid unknown = Uuid::generateV7();
+
+    EXPECT_THROW(receipt.tablePart("services"), KernelError);
+    EXPECT_THROW(lines.addRow(Uuid{}), KernelError);
+    EXPECT_THROW(lines.addRow(existing), KernelError);
+    EXPECT_THROW(lines.removeRow(unknown), KernelError);
+    EXPECT_THROW(lines.moveRow(unknown, 0), KernelError);
+    EXPECT_THROW(lines.moveRow(existing, 3), KernelError);
+    EXPECT_THROW(lines.findRow(existing)->set("weight", Decimal(1)), KernelError);
+    EXPECT_FALSE(receipt.isModified());
 }
 
 TEST(TablePart, RevertedRowChangesAreNotAModification) {

@@ -173,23 +173,16 @@ TEST_F(ReorganizationTest, RenamesByHintsBothWays) {
 
     EXPECT_TRUE(reorganizeTo(goods(true)).differences.empty());
     EXPECT_EQ(value("SELECT cost FROM trade_item"), "12.50");
-}
 
-TEST_F(ReorganizationTest, AmbiguousRenameChangesNothing) {
-    reorganizeTo(targetOf(schemaOf({{"trade_goods", FieldSet({
-                                                        {"price", FieldType::decimal(15, 2)},
-                                                        {"cost", FieldType::decimal(15, 2)},
-                                                    })}}),
-                          {}));
+    // Подсказке подходят сразу две колонки: не меняется ничего.
     const Target ambiguous =
-        targetOf(schemaOf({{"trade_goods", FieldSet({{.name = "amount",
-                                                      .type = FieldType::decimal(15, 2),
-                                                      .previousNames = {"price", "cost"}}})}}),
+        targetOf(schemaOf({{"trade_item", FieldSet({{.name = "amount",
+                                                     .type = FieldType::decimal(15, 2),
+                                                     .previousNames = {"cost", "unit"}}})}}),
                  {});
-
     EXPECT_THROW(reorganizeTo(ambiguous), StorageError);
     EXPECT_EQ(value("SELECT count(*) FROM information_schema.columns "
-                    "WHERE table_name = 'trade_goods' AND column_name IN ('price', 'cost')"),
+                    "WHERE table_name = 'trade_item' AND column_name IN ('cost', 'unit')"),
               "2");
 }
 
@@ -197,20 +190,27 @@ TEST_F(ReorganizationTest, AmbiguousRenameChangesNothing) {
 TEST_F(ReorganizationTest, ChangingTypeKeepsPreviousValues) {
     // Название шире 5 символов - ещё и сортируемое: индекс появляется, переживает смену типа
     // и исчезает.
-    const auto goods = [](std::size_t titleLength, FieldType price, FieldType code) {
+    const auto goods = [](std::size_t titleLength, FieldType price, FieldType code,
+                          FieldType made = FieldType::text(),
+                          FieldType checked = FieldType::text()) {
         return targetOf(schemaOf({{"trade_goods", FieldSet({
                                                       {.name = "title",
                                                        .type = FieldType::string(titleLength),
                                                        .sortable = titleLength > 5},
                                                       {"price", price},
                                                       {"code", code},
+                                                      {"made", made},
+                                                      {"checked", checked},
                                                   })}}),
                         {});
     };
     reorganizeTo(goods(10, FieldType::decimal(15, 2), FieldType::text()));
     insertSystem();
-    insertRecord("trade_goods", kGoods, "title, price, code", "'Болт М8х40', 12.00, ' 42 '");
-    insertRecord("trade_goods", kNut, "title, price, code", "'Гайка', 3.00, 'М8'");
+    // PostgreSQL принимает и такие даты, как у гайки, а платформа их не прочитала бы.
+    insertRecord("trade_goods", kGoods, "title, price, code, made, checked",
+                 "'Болт М8х40', 12.00, ' 42 ', '2026-12-17', '9999-12-31 23:59:59+00'");
+    insertRecord("trade_goods", kNut, "title, price, code, made, checked",
+                 "'Гайка', 3.00, 'М8', 'infinity', '20026-12-17 10:20:30+00'");
 
     const ReorganizationReport widened =
         reorganizeTo(goods(50, FieldType::integer(), FieldType::text()));
@@ -223,16 +223,24 @@ TEST_F(ReorganizationTest, ChangingTypeKeepsPreviousValues) {
                     "FROM trade_goods"),
               "Гайка 3, Болт М8х40 12");
 
-    const Target narrow = goods(5, FieldType::integer(), FieldType::integer());
+    const Target narrow = goods(5, FieldType::integer(), FieldType::integer(), FieldType::date(),
+                                FieldType::dateTime());
     const ReorganizationReport narrowed = reorganizeTo(narrow);
     EXPECT_TRUE(narrowed.differences.empty());
     EXPECT_EQ(narrowed.losses,
               (std::vector<DataLoss>{{"trade_goods", "title", 1, "title__deleted"},
-                                     {"trade_goods", "code", 1, "code__deleted"}}));
+                                     {"trade_goods", "code", 1, "code__deleted"},
+                                     {"trade_goods", "made", 1, "made__deleted"},
+                                     {"trade_goods", "checked", 1, "checked__deleted"}}));
     EXPECT_EQ(value("SELECT string_agg(title || '|' || coalesce(code::text, '-') || '|' || "
                     "title__deleted || '|' || code__deleted, ', ' ORDER BY price) "
                     "FROM trade_goods"),
               "Гайка|-|Гайка|М8, Болт |42|Болт М8х40| 42 ");
+    EXPECT_EQ(value("SELECT string_agg(coalesce(made::text, '-') || '|' || "
+                    "coalesce(checked::text, '-') || '|' || made__deleted || '|' || "
+                    "checked__deleted, ', ' ORDER BY price DESC) FROM trade_goods"),
+              "2026-12-17|9999-12-31 23:59:59+00|2026-12-17|9999-12-31 23:59:59+00, "
+              "-|-|infinity|20026-12-17 10:20:30+00");
     EXPECT_EQ(reorganizeTo(narrow).actions, Lines{});
 }
 

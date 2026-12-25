@@ -173,32 +173,35 @@ TEST(RecordCodec, RoundTrip) {
     }
 }
 
-TEST(RecordCodec, RejectsDamagedBytes) {
-    const std::string garbage = "\xFF\xFF\xFF\xFF";
-    EXPECT_THROW(decodeChangeSet(garbage), ProtocolError);
-    EXPECT_THROW(decodeRecordSnapshot(garbage), ProtocolError);
-    EXPECT_THROW(decodeChangeSet(""), ProtocolError);
-    EXPECT_THROW(decodeRecordSnapshot(""), ProtocolError);
+TEST(RecordCodec, RejectsDamagedAndTooLargeBytes) {
+    {
+        SCOPED_TRACE("повреждённые");
+        const std::string garbage = "\xFF\xFF\xFF\xFF";
+        EXPECT_THROW(decodeChangeSet(garbage), ProtocolError);
+        EXPECT_THROW(decodeRecordSnapshot(garbage), ProtocolError);
+        EXPECT_THROW(decodeChangeSet(""), ProtocolError);
+        EXPECT_THROW(decodeRecordSnapshot(""), ProtocolError);
 
-    std::string changes = encode(fullChangeSet());
-    changes.pop_back();
-    EXPECT_THROW(decodeChangeSet(changes), ProtocolError);
-    std::string snapshot = encode(fullSnapshot());
-    snapshot.pop_back();
-    EXPECT_THROW(decodeRecordSnapshot(snapshot), ProtocolError);
-}
+        std::string changes = encode(fullChangeSet());
+        changes.pop_back();
+        EXPECT_THROW(decodeChangeSet(changes), ProtocolError);
+        std::string snapshot = encode(fullSnapshot());
+        snapshot.pop_back();
+        EXPECT_THROW(decodeRecordSnapshot(snapshot), ProtocolError);
+    }
+    {
+        SCOPED_TRACE("слишком большие");
+        const std::string large(kMaxMessageBytes + 1, 'a');
+        EXPECT_THROW(decodeChangeSet(large), ProtocolError);
+        EXPECT_THROW(decodeRecordSnapshot(large), ProtocolError);
 
-TEST(RecordCodec, RejectsTooLargeMessages) {
-    const std::string large(kMaxMessageBytes + 1, 'a');
-    EXPECT_THROW(decodeChangeSet(large), ProtocolError);
-    EXPECT_THROW(decodeRecordSnapshot(large), ProtocolError);
-
-    RecordSnapshot snapshot = fullSnapshot();
-    snapshot.fields.push_back({"text", large});
-    EXPECT_THROW(encode(snapshot), ProtocolError);
-    ChangeSet changes = fullChangeSet();
-    changes.fields.push_back({"text", large});
-    EXPECT_THROW(encode(changes), ProtocolError);
+        RecordSnapshot snapshot = fullSnapshot();
+        snapshot.fields.push_back({"text", large});
+        EXPECT_THROW(encode(snapshot), ProtocolError);
+        ChangeSet changes = fullChangeSet();
+        changes.fields.push_back({"text", large});
+        EXPECT_THROW(encode(changes), ProtocolError);
+    }
 }
 
 TEST(RecordCodec, RejectsInvalidMessages) {
