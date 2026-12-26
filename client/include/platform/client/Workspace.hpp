@@ -7,6 +7,7 @@
 #include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/Schema.hpp>
+#include <platform/kernel/SchemaBuilder.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 
@@ -170,13 +171,15 @@ class Workspace {
 public:
     // Подключается только login. drafts - каталог черновиков, обычно userDraftsFolder(); пусто -
     // черновиков нет.
-    Workspace(ServerAddress address, std::string infobase, kernel::Schema schema,
+    Workspace(ServerAddress address, std::string infobase, SchemaOf schemaOf,
               std::filesystem::path drafts, Executor executor, WorkspaceEvents events,
               ConnectionTimeouts timeouts = {});
     Workspace(const Workspace&) = delete;
     Workspace& operator=(const Workspace&) = delete;
     ~Workspace();
 
+    // Схема модулей базы (D-116). До первого входа пуста, потом не меняется: если у базы стал
+    // другой набор модулей, рабочее место отказывается подключаться (refused), нужно новое.
     const kernel::Schema& schema() const noexcept { return schema_; }
     // За всё время работы, вместе с прежними соединениями.
     Traffic traffic() const noexcept;
@@ -395,7 +398,10 @@ private:
 
     const ServerAddress address_;
     const std::string infobase_;
-    const kernel::Schema schema_;
+    const SchemaOf schemaOf_;
+    kernel::Schema schema_ = kernel::SchemaBuilder().build();
+    // Отпечаток schema_. Пусто - базу ещё не открывали.
+    std::string fingerprint_;
     const std::filesystem::path draftsFolder_;
     const Executor executor_;
     // Общие с задачами: событие может уничтожить рабочее место.

@@ -2,6 +2,7 @@
 
 #include "InfobaseTest.hpp"
 #include "RunningServer.hpp"
+#include "SameSchema.hpp"
 #include "TestCertificate.hpp"
 #include "TestProxy.hpp"
 #include <platform/client/ServerConnection.hpp>
@@ -43,6 +44,7 @@ using platform::client::ConnectionError;
 using platform::client::ServerConnection;
 using platform::client::ServerError;
 using platform::client::User;
+using platform::client::test::sameSchema;
 using platform::client::test::TestCertificate;
 using platform::kernel::Commit;
 using platform::kernel::FieldType;
@@ -61,6 +63,7 @@ using platform::protocol::FetchItem;
 using platform::protocol::FetchResult;
 using platform::protocol::FetchStatus;
 using platform::protocol::SavedRecord;
+using platform::server::Configuration;
 using platform::server::DataLossPolicy;
 using platform::server::InfobaseManager;
 using platform::server::InfobaseState;
@@ -68,6 +71,7 @@ using platform::server::NetworkTimeouts;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
+using platform::server::test::SameModules;
 using platform::server::test::TestProxy;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
@@ -99,23 +103,24 @@ TEST_F(InfobaseTest, ClientChoosesInfobase) {
 
     ServerConnection connection(server.address());
     EXPECT_EQ(connection.serverInfo().platformVersion, platform::kernel::version());
-    // После отказа можно попробовать ещё раз на том же соединении.
-    EXPECT_EQ(refusal([&] { connection.openInfobase("no_such_base", next); }),
+    // После отказа сервера можно попробовать ещё раз на том же соединении.
+    EXPECT_EQ(refusal([&] { connection.openInfobase("no_such_base", sameSchema(next)); }),
               ErrorCode::InfobaseNotFound);
-    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, firstVersion()); }),
-              ErrorCode::SchemaMismatch);
-    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, next); }),
+    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, sameSchema(next)); }),
               ErrorCode::InfobaseNotUpdated);
 
     ASSERT_EQ(manager(next).update(name_, DataLossPolicy::Ask).state, InfobaseState::Ready);
-    EXPECT_NO_THROW(connection.openInfobase(name_, next));
+    EXPECT_NO_THROW(connection.openInfobase(name_, sameSchema(next)));
     EXPECT_NO_THROW(connection.ping());
-    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, next); }), ErrorCode::BadRequest);
+    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, sameSchema(next)); }),
+              ErrorCode::BadRequest);
     // Теперь базу держит сервер.
     EXPECT_EQ(manager(next).update(name_, DataLossPolicy::Ask).state, InfobaseState::Busy);
 
+    // Описание Record у клиента другое: он не работает, сколько бы модулей ни совпало (D-064).
     ServerConnection second(server.address());
-    EXPECT_NO_THROW(second.openInfobase(name_, next));
+    EXPECT_EQ(refusal([&] { second.openInfobase(name_, sameSchema(firstVersion())); }),
+              ErrorCode::SchemaMismatch);
 }
 
 // Неверный пароль удлиняет ожидание следующей попытки к той же учётной записи (D-065).
@@ -128,7 +133,7 @@ TEST_F(InfobaseTest, ClientLogsIn) {
 
     ServerConnection connection(server.address());
     EXPECT_EQ(refusal([&] { connection.login("admin", "секрет"); }), ErrorCode::BadRequest);
-    connection.openInfobase(name_, firstVersion());
+    connection.openInfobase(name_, sameSchema(firstVersion()));
     EXPECT_EQ(refusal([&] { connection.login("system", ""); }), ErrorCode::AuthFailed);
     EXPECT_EQ(refusal([&] { connection.login("nobody", "секрет"); }), ErrorCode::AuthFailed);
     EXPECT_EQ(refusal([&] { connection.login("admin", "неверный"); }), ErrorCode::AuthFailed);
@@ -143,10 +148,10 @@ TEST_F(InfobaseTest, ClientLogsIn) {
     // Ключ черновиков от входа к входу один, у каждого пользователя свой (D-092).
     databases.setPassword(name_, "user", "пароль");
     ServerConnection again(server.address());
-    again.openInfobase(name_, firstVersion());
+    again.openInfobase(name_, sameSchema(firstVersion()));
     EXPECT_EQ(again.login("admin", "секрет").draftKey, user.draftKey);
     ServerConnection other(server.address());
-    other.openInfobase(name_, firstVersion());
+    other.openInfobase(name_, sameSchema(firstVersion()));
     EXPECT_NE(other.login("user", "пароль").draftKey, user.draftKey);
     EXPECT_NO_THROW(connection.ping());
 }
@@ -161,7 +166,7 @@ TEST_F(InfobaseTest, ClientFetches) {
         std::make_unique<RunningServer>(manager(firstVersion()), databases.openAll(1), timeouts);
 
     ServerConnection connection(server->address());
-    connection.openInfobase(name_, firstVersion());
+    connection.openInfobase(name_, sameSchema(firstVersion()));
     const FetchItem admin{std::string(PlatformUser::kRecordName), kAdministratorUserId};
     EXPECT_EQ(refusal([&] { connection.fetch({admin}); }), ErrorCode::BadRequest);
     EXPECT_EQ(refusal([&] { connection.list({.record = admin.record}); }), ErrorCode::BadRequest);
@@ -194,7 +199,7 @@ TEST_F(InfobaseTest, ClientFetches) {
     execute(name_, "UPDATE trade_product SET title = repeat('a', 10000000)");
     TestProxy proxy(server->port());
     ServerConnection hung(proxy.address(server->address()));
-    hung.openInfobase(name_, firstVersion());
+    hung.openInfobase(name_, sameSchema(firstVersion()));
     hung.login("admin", "секрет");
     proxy.holdReplies();
     auto answer = std::async(std::launch::async, [&hung] {
@@ -228,7 +233,7 @@ TEST_F(InfobaseTest, ClientCommits) {
     };
 
     ServerConnection connection(server.address());
-    connection.openInfobase(name_, schema);
+    connection.openInfobase(name_, sameSchema(schema));
     Record product = newProduct("Болт");
     const Commit create{Uuid::generateV7(), {product.collectChanges()}};
     EXPECT_EQ(refusal([&] { connection.commit(create); }), ErrorCode::BadRequest);
@@ -295,7 +300,7 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     const RunningServer server(manager(schema), std::move(opened));
     const auto connect = [&](const std::string& login, const std::string& password) {
         auto connection = std::make_unique<ServerConnection>(server.address());
-        connection->openInfobase(name_, schema);
+        connection->openInfobase(name_, sameSchema(schema));
         connection->login(login, password);
         return connection;
     };
@@ -401,7 +406,7 @@ TEST_F(InfobaseTest, ClientsHearAboutChanges) {
     ServerConnection author(server.address());
     ServerConnection listener(server.address());
     for (ServerConnection* connection : {&author, &listener}) {
-        connection->openInfobase(name_, schema);
+        connection->openInfobase(name_, sameSchema(schema));
         EXPECT_EQ(refusal([&] { connection->subscribe({"trade_product"}); }),
                   ErrorCode::BadRequest);
         connection->login("admin", "секрет");
@@ -456,7 +461,7 @@ TEST_F(InfobaseTest, SlowInfobaseDoesNotStopOthers) {
     const RunningServer running(manager(schema), std::move(opened));
     const auto connect = [&](const std::string& infobase) {
         auto connection = std::make_unique<ServerConnection>(running.address());
-        connection->openInfobase(infobase, schema);
+        connection->openInfobase(infobase, sameSchema(schema));
         connection->login("admin", "секрет");
         return connection;
     };
@@ -516,7 +521,7 @@ TEST_F(InfobaseTest, ServerSurvivesLostConnections) {
                          Uuid::parse("00000000-0000-7000-8000-000000000001").value()};
 
     ServerConnection client(running.address());
-    client.openInfobase(name_, schema);
+    client.openInfobase(name_, sameSchema(schema));
     client.login("admin", "секрет");
     EXPECT_EQ(client.fetch({bolt}).at(0).status, FetchStatus::Changed);
 
@@ -559,7 +564,7 @@ TEST_F(InfobaseTest, ServerSurvivesLostConnections) {
     EXPECT_THROW(client.ping(), ConnectionError);
 
     ServerConnection again(running.address());
-    again.openInfobase(name_, schema);
+    again.openInfobase(name_, sameSchema(schema));
     again.login("admin", "секрет");
     EXPECT_EQ(again.fetch({bolt}).at(0).status, FetchStatus::Changed);
     // Блокировка таблиц снова у сервера.
@@ -570,7 +575,8 @@ TEST(NetworkServer, ClosesWrongConnections) {
     const auto manager = [] {
         return InfobaseManager(
             DatabaseServer::create(DatabaseEngine::PostgreSql, "host=/nonexistent"),
-            {platform::kernel::SchemaBuilder().build(), {}});
+            std::make_unique<SameModules>(
+                Configuration{platform::kernel::SchemaBuilder().build(), {}}));
     };
     // Клиент не доверяет чужому сертификату.
     const RunningServer server(manager());
@@ -580,7 +586,8 @@ TEST(NetworkServer, ClosesWrongConnections) {
     // Текст ошибки СУБД клиенту не уходит.
     ServerConnection connection(server.address());
     EXPECT_EQ(refusal([&] {
-                  connection.openInfobase("demo", platform::kernel::SchemaBuilder().build());
+                  connection.openInfobase("demo",
+                                          sameSchema(platform::kernel::SchemaBuilder().build()));
               }),
               ErrorCode::Internal);
 

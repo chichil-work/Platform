@@ -114,11 +114,8 @@ public:
     // То же, что у ServerConnection, но без ожидания. Запрос больше предельного размера сообщения -
     // сразу protocol::ProtocolError, соединение остаётся рабочим.
     //
-    // Следующий запрос - после удачного ответа на openInfobase, а login - до остальных. Ответ
-    // openInfobase - номер открытия базы: другой номер значит, что её за это время закрывали, и
-    // прежняя версия записи может означать другие данные (D-093).
-    void openInfobase(const std::string& name, const kernel::Schema& schema,
-                      Callback<kernel::Uuid> done);
+    // Следующий запрос - после удачного ответа на openInfobase, а login - до остальных.
+    void openInfobase(const std::string& name, SchemaOf schemaOf, Callback<OpenedInfobase> done);
     void login(const std::string& login, const std::string& password, Callback<User> done);
     void fetch(std::vector<protocol::FetchItem> items,
                Callback<std::vector<protocol::FetchResult>> done);

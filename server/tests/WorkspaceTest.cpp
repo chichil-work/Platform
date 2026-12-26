@@ -1,5 +1,6 @@
 #include "InfobaseTest.hpp"
 #include "RunningServer.hpp"
+#include "SameSchema.hpp"
 #include "SampleModules.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
@@ -51,9 +52,11 @@ using platform::client::User;
 using platform::client::waitReply;
 using platform::client::Workspace;
 using platform::client::WorkspaceError;
+using platform::client::test::sameSchema;
 using platform::client::test::TestFolder;
 using platform::kernel::Comparison;
 using platform::kernel::Decimal;
+using platform::kernel::FieldType;
 using platform::kernel::ListPage;
 using platform::kernel::ListQuery;
 using platform::kernel::ListRow;
@@ -66,7 +69,10 @@ using platform::protocol::Form;
 using platform::protocol::FormChanges;
 using platform::protocol::FormKind;
 using platform::protocol::SavedRecord;
+using platform::server::configurationOf;
+using platform::server::DataLossPolicy;
 using platform::server::InfobaseManager;
+using platform::server::InfobaseState;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
@@ -100,7 +106,7 @@ class Desk {
 public:
     Desk(const ServerAddress& address, const std::string& infobase, const Schema& schema,
          const std::filesystem::path& drafts = {}, const std::string& user = "admin")
-        : workspace(address, infobase, schema, drafts, queue.executor(),
+        : workspace(address, infobase, sameSchema(schema), drafts, queue.executor(),
                     {.updated = [this](const RecordKey& key,
                                        RecordUpdate update) { updates.emplace_back(key, update); },
                      .formUpdated = [this](const RecordKey& key,
@@ -425,6 +431,18 @@ TEST_F(InfobaseTest, WorkspaceRestoresConnection) {
         EXPECT_EQ(desk.save(nut), 4);
         EXPECT_EQ(stored("title", nut), "Гайка М10");
     }
+    {
+        SCOPED_TRACE("у базы другие модули");
+        const auto certificate = server->certificate();
+        server.reset();
+        const Schema other = productSchema({{"title", FieldType::text()}});
+        ASSERT_EQ(manager(other).update(name_, DataLossPolicy::Allow).state, InfobaseState::Ready);
+        server = std::make_unique<RunningServer>(manager(other), OpenedInfobases{},
+                                                 platform::server::NetworkTimeouts{}, nullptr,
+                                                 certificate);
+        proxy.connectTo(server->port());
+        EXPECT_TRUE(desk.waitUntil([&desk] { return desk.refusal == ErrorCode::SchemaMismatch; }));
+    }
 }
 
 // Несохранённое переживает выход и сбой программы (D-092): черновики пишутся сами, прочитать их
@@ -640,7 +658,7 @@ TEST_F(InfobaseTest, DevicesShareWorkspace) {
         SCOPED_TRACE("списки, права и предел");
         const auto connect = [&](const std::string& user) {
             auto connection = std::make_unique<ServerConnection>(server->address());
-            connection->openInfobase(name_, schema);
+            connection->openInfobase(name_, sameSchema(schema));
             EXPECT_THROW(connection->changeForms({}), ServerError);
             connection->login(user, "секрет");
             return connection;
@@ -783,7 +801,7 @@ TEST_F(InfobaseTest, PostponedRecordContinuesElsewhere) {
         SCOPED_TRACE("чужое отложенное не найти и не удалить");
         const auto connect = [&](const std::string& user) {
             auto connection = std::make_unique<ServerConnection>(server.address());
-            connection->openInfobase(name_, schema);
+            connection->openInfobase(name_, sameSchema(schema));
             connection->login(user, "секрет");
             return connection;
         };
@@ -831,12 +849,13 @@ TEST_F(InfobaseTest, PostponedRecordContinuesElsewhere) {
 // Список с сервера по частям (D-097, D-102) и открытые списки, одни на всех устройствах (D-095).
 // Порядок, условия и неверные запросы проверяет RecordListTest.
 TEST_F(InfobaseTest, WorkspaceReadsLists) {
-    const Schema schema = sampleModules().configuration.schema;
-    InfobaseManager databases = manager(sampleModules().configuration);
+    const Schema schema = configurationOf(sampleModules().modules).schema;
+    InfobaseManager databases = manager(configurationOf(sampleModules().modules));
     databases.create(name_);
     databases.setPassword(name_, "admin", "секрет");
     databases.setPassword(name_, "user", "секрет");
-    auto server = std::make_unique<RunningServer>(manager(sampleModules().configuration));
+    auto server =
+        std::make_unique<RunningServer>(manager(configurationOf(sampleModules().modules)));
     TestProxy proxy(server->port());
     using Lists = std::vector<std::string>;
 
@@ -948,7 +967,7 @@ TEST_F(InfobaseTest, WorkspaceReadsLists) {
         desk.workspace.openList("sample_note");
         const int restored = desk.restored;
         server = std::make_unique<RunningServer>(
-            manager(sampleModules().configuration), OpenedInfobases{},
+            manager(configurationOf(sampleModules().modules)), OpenedInfobases{},
             platform::server::NetworkTimeouts{}, nullptr, certificate);
         proxy.connectTo(server->port());
         EXPECT_TRUE(desk.waitUntil([&] { return desk.restored > restored; }));

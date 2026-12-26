@@ -38,11 +38,6 @@ struct SessionContext {
     InfobaseRegistry& registry;
     NetworkServer::Log log;
     NetworkTimeouts timeouts;
-    // Своя копия: конфигурация, переданная в конструктор сервера, может жить меньше него.
-    kernel::Schema schema;
-    std::string fingerprint;
-    // "platform 1, trade 2" - для отказа клиенту с другими модулями.
-    std::string modules;
     // Базы, у которых сейчас есть сессии.
     ServedInfobases served = {};
     // Общие потоки: открытие закрытой базы и проверка пароля (D-083). Создаёт start.

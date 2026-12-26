@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iosfwd>
 #include <stdexcept>
 #include <string>
@@ -67,6 +68,9 @@ SettingsFile takeSettingsFile(std::vector<std::string>& arguments);
 // и пароль в адресе PostgreSQL -
 // SettingsError с путём и номером строки: "server.conf:3: ...".
 Settings parseSettings(std::istream& text, const std::string& path);
+
+// Каталог файлов настроек баз: infobases рядом с файлом настроек сервера (D-116). Путь полный.
+std::filesystem::path infobasesFolder(const Settings& settings);
 
 // Читает файл. Файла по умолчанию может не быть: тогда значения по умолчанию.
 Settings loadSettings(const SettingsFile& file);

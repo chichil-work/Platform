@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <exception>
 #include <istream>
+#include <map>
 #include <memory>
 #include <ostream>
 #include <thread>
@@ -138,24 +139,31 @@ std::string joined(const std::vector<std::string>& names) {
     return text;
 }
 
-// Модуль platform и модули клиента. Отпечаток такой схемы должен совпасть с серверным.
-kernel::Schema clientSchema(const std::vector<const kernel::Module*>& clientModules) {
+// Собирает схему базы из модулей клиента (D-116).
+SchemaOf schemaFrom(const std::vector<const kernel::Module*>& clientModules) {
     static const kernel::PlatformModule platformModule{};
-    std::vector<const kernel::Module*> modules = {&platformModule};
+    std::map<std::string, const kernel::Module*> known = {
+        {platformModule.descriptor().name, &platformModule}};
     for (const kernel::Module* module : clientModules) {
-        modules.push_back(module);
+        known.emplace(module->descriptor().name, module);
     }
-    std::vector<kernel::ModuleDescriptor> descriptors;
-    descriptors.reserve(modules.size());
-    for (const kernel::Module* module : modules) {
-        descriptors.push_back(module->descriptor());
-    }
-    std::vector<const kernel::Module*> ordered;
-    ordered.reserve(modules.size());
-    for (const std::size_t index : kernel::dependencyOrder(descriptors)) {
-        ordered.push_back(modules[index]);
-    }
-    return kernel::buildSchema(ordered);
+    return [known = std::move(known)](const std::vector<std::string>& names) {
+        std::vector<const kernel::Module*> modules;
+        std::string missing;
+        for (const std::string& name : names) {
+            if (const auto found = known.find(name); found != known.end()) {
+                modules.push_back(found->second);
+            } else {
+                missing += (missing.empty() ? "" : ", ") + name;
+            }
+        }
+        if (!missing.empty()) {
+            throw ServerError(protocol::ErrorCode::SchemaMismatch,
+                              "У клиента нет модулей этой базы: " + missing +
+                                  ". Нужен клиент из поставки этого сервера");
+        }
+        return kernel::buildSchema(modules);
+    };
 }
 
 } // namespace
@@ -163,7 +171,7 @@ kernel::Schema clientSchema(const std::vector<const kernel::Module*>& clientModu
 Console::Console(const ConsoleOptions& options, const std::string& password, std::ostream& output)
     : output_(output), prompt_(options.prompt),
       workspace_(
-          options.address, options.infobase, clientSchema(options.modules), options.drafts,
+          options.address, options.infobase, schemaFrom(options.modules), options.drafts,
           queue_.executor(),
           {.changed =
                [this](const std::vector<protocol::ChangedRecord>& changes) {

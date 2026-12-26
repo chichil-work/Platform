@@ -36,12 +36,15 @@ add_library(platform_server_core STATIC
     src/CommandLine.hpp
     src/CommitChanges.cpp
     src/CommitChanges.hpp
+    src/ConfiguredModules.cpp
+    src/ConfiguredModules.hpp
     src/ConnectionPool.cpp
     src/ConnectionPool.hpp
     src/Fetch.cpp
     src/Fetch.hpp
     src/InfobaseManager.cpp
     src/InfobaseManager.hpp
+    src/InfobaseModules.hpp
     src/InfobaseRegistry.cpp
     src/InfobaseRegistry.hpp
     src/InstalledModules.cpp

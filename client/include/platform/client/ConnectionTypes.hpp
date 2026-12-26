@@ -1,10 +1,12 @@
 #pragma once
 
 #include <platform/kernel/Record.hpp>
+#include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -20,13 +22,28 @@ struct ServerAddress {
     std::string trustedCertificates;
 };
 
+// Собирает схему из модулей базы: имена - от сервера, зависимости раньше зависящих. Какого-то из
+// них у клиента нет - ServerError с кодом SchemaMismatch. Зовётся и из сетевого потока.
+using SchemaOf = std::function<kernel::Schema(const std::vector<std::string>& modules)>;
+
+// Открытая сервером база.
+struct OpenedInfobase {
+    // Номер открытия: другой значит, что базу за это время закрывали, и прежняя версия записи
+    // может означать другие данные (D-093).
+    kernel::Uuid opening;
+    // Схема модулей этой базы (D-116), та же, что у сервера.
+    kernel::Schema schema;
+    std::string fingerprint;
+};
+
 // Нет связи: сервер недоступен, сертификат не принят, ответ не пришёл в срок. Соединение закрыто.
 class ConnectionError : public std::runtime_error {
 public:
     using std::runtime_error::runtime_error;
 };
 
-// Сервер ответил отказом. Соединение остаётся открытым.
+// Сервер ответил отказом или клиент ему не подходит: другая версия, другие модули. Соединение
+// остаётся открытым.
 class ServerError : public std::runtime_error {
 public:
     ServerError(protocol::ErrorCode code, const std::string& message)

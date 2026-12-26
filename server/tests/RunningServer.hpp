@@ -27,7 +27,7 @@ public:
                     [](const std::string&) {}),
           server_(
               {"127.0.0.1", 0, certificate_->certificateFile(), certificate_->keyFile()}, registry_,
-              manager_.configuration(), [](const std::string&) {}, timeouts) {
+              [](const std::string&) {}, timeouts) {
         server_.start();
     }
 

@@ -1,5 +1,6 @@
 #include "Requests.hpp"
 
+#include <platform/kernel/Error.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/RecordMessages.hpp>
@@ -76,19 +77,36 @@ void requireSameVersion(const ServerInfo& server) {
     }
 }
 
-v1::Envelope handshakeRequest(const std::string& infobase, const kernel::Schema& schema) {
+v1::Envelope handshakeRequest(const std::string& infobase) {
     v1::Envelope message;
     v1::Handshake& handshake = *message.mutable_handshake();
     handshake.set_protocol_version(protocol::kProtocolVersion);
     handshake.set_platform_version(std::string(kernel::version()));
     handshake.set_infobase(infobase);
-    handshake.set_schema_fingerprint(protocol::schemaFingerprint(schema));
     return message;
 }
 
-kernel::Uuid readHandshakeAccepted(const v1::Envelope& reply) {
+OpenedInfobase readHandshakeAccepted(const v1::Envelope& reply, const SchemaOf& schemaOf) {
     require(reply.has_handshake_accepted());
-    return readUuid(reply.handshake_accepted().opening());
+    const v1::HandshakeAccepted& accepted = reply.handshake_accepted();
+    const std::vector<std::string> modules(accepted.modules().begin(), accepted.modules().end());
+    try {
+        kernel::Schema schema = schemaOf(modules);
+        std::string fingerprint = protocol::schemaFingerprint(schema);
+        if (fingerprint == accepted.schema_fingerprint()) {
+            return {readUuid(accepted.opening()), std::move(schema), std::move(fingerprint)};
+        }
+    } catch (const kernel::KernelError&) {
+        // Модули клиента не подходят друг к другу: у базы их сборки другие.
+    }
+    std::string names;
+    for (const std::string& module : modules) {
+        names += (names.empty() ? "" : ", ") + module;
+    }
+    throw ServerError(protocol::ErrorCode::SchemaMismatch,
+                      "Модули клиента не такие, как на сервере: нужен клиент из поставки этого "
+                      "сервера. Модули базы: " +
+                          names);
 }
 
 v1::Envelope authRequest(const std::string& login, const std::string& password) {

@@ -12,6 +12,7 @@ enum ErrorCode {
   ERROR_CODE_UNSPECIFIED = 0;
   ERROR_CODE_BAD_REQUEST = 1;
   ERROR_CODE_VERSION_MISMATCH = 2;
+  // Сервер его не присылает: схемы сверяет клиент.
   ERROR_CODE_SCHEMA_MISMATCH = 3;
   ERROR_CODE_INFOBASE_NOT_FOUND = 4;
   ERROR_CODE_INFOBASE_NOT_UPDATED = 5;
@@ -42,14 +43,19 @@ message Handshake {
   uint32 protocol_version = 1;
   string platform_version = 2;
   string infobase = 3;
-  // Отпечаток схемы клиента, 32 байта (D-064).
-  bytes schema_fingerprint = 4;
+  // В версии протокола 1 клиент присылал отпечаток своей схемы.
+  reserved 4;
 }
 
 message HandshakeAccepted {
   // Номер открытия базы, 16 байт: сервер создаёт его, когда открывает базу (D-093). Номер другой -
   // базу за это время закрывали, и прежняя версия записи может означать другие данные.
   bytes opening = 1;
+  // Модули базы, platform первым, зависимости раньше зависящих (D-116). Из них и в этом порядке
+  // клиент собирает схему.
+  repeated string modules = 2;
+  // Отпечаток этой схемы на сервере, 32 байта (D-064). У клиента вышел другой - он не продолжает.
+  bytes schema_fingerprint = 3;
 }
 
 // Вход пользователя (D-065), после HandshakeAccepted.

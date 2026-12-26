@@ -29,9 +29,11 @@ public:
 
     // Можно до Handshake.
     ServerInfo serverInfo();
-    // Сверяет версии и схемы и выбирает информационную базу, один раз на соединение. Клиент другой
-    // версии не работает: ServerError с кодом VersionMismatch (D-071).
-    void openInfobase(const std::string& name, const kernel::Schema& schema);
+    // Сверяет версии, выбирает информационную базу и собирает её схему, один раз на соединение.
+    // Клиент другой версии не работает: ServerError с кодом VersionMismatch (D-071). Нет модуля
+    // базы или его описание другое - ServerError с кодом SchemaMismatch (D-064), соединение больше
+    // не нужно.
+    OpenedInfobase openInfobase(const std::string& name, const SchemaOf& schemaOf);
     // Вход после openInfobase (D-065), один раз на соединение. Неверный логин или пароль -
     // ServerError с кодом AuthFailed; после него сервер отвечает с растущей задержкой. До входа у
     // соединения 10 секунд с подключения, поэтому пароль нужно спросить до него.

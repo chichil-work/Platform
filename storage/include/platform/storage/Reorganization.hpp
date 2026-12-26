@@ -63,7 +63,7 @@ struct Target {
     // Зависимости раньше зависящих. Таблица принадлежит модулю по префиксу имени: таблицы модулей,
     // которых нет в tables, лишние.
     std::vector<ModuleUpdates> modules = {};
-    // Модули, которые реорганизация убирает из базы (D-089): их таблицы становятся лишними.
+    // Модули, которые реорганизация выключает (D-116): их таблицы становятся лишними.
     std::vector<std::string> removedModules = {};
 };
 
@@ -76,10 +76,9 @@ PLATFORM_STORAGE_EXPORT std::vector<RenameHint> renameHints(const kernel::Schema
 PLATFORM_STORAGE_EXPORT Target targetOf(const kernel::Schema& schema,
                                         std::vector<ModuleUpdates> updates);
 
-// Модули, которые записаны в базе, но которых нет ни в target.modules, ни в
-// target.removedModules (D-089). По алфавиту. Базу не меняет.
-PLATFORM_STORAGE_EXPORT std::vector<std::string>
-missingModules(Transaction& transaction, const SqlDialect& dialect, const Target& target);
+// Модули, которые записаны в базе, по алфавиту. Базу не меняет.
+PLATFORM_STORAGE_EXPORT std::vector<std::string> storedModules(Transaction& transaction,
+                                                               const SqlDialect& dialect);
 
 // Значения колонки, которые изменит смена типа или новая ссылка (D-052).
 struct DataLoss {

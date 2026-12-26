@@ -116,6 +116,10 @@ Settings parseSettings(std::istream& text, const std::string& path) {
     return settings;
 }
 
+std::filesystem::path infobasesFolder(const Settings& settings) {
+    return std::filesystem::absolute(settings.path).parent_path() / "infobases";
+}
+
 Settings loadSettings(const SettingsFile& file) {
     if (!file.required && !std::filesystem::exists(file.path)) {
         Settings settings;

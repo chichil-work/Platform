@@ -1,5 +1,6 @@
 #include "InfobaseTest.hpp"
 #include "RunningServer.hpp"
+#include "SameSchema.hpp"
 #include <platform/client/AsyncConnection.hpp>
 #include <platform/client/ServerConnection.hpp>
 #include <platform/client/TaskQueue.hpp>
@@ -18,6 +19,7 @@ using namespace std::chrono_literals;
 using platform::client::AsyncConnection;
 using platform::client::CommitConflict;
 using platform::client::ConnectionEvents;
+using platform::client::OpenedInfobase;
 using platform::client::Result;
 using platform::client::ServerConnection;
 using platform::client::ServerError;
@@ -25,6 +27,7 @@ using platform::client::TaskQueue;
 using platform::client::Traffic;
 using platform::client::User;
 using platform::client::waitReply;
+using platform::client::test::sameSchema;
 using platform::kernel::kAdministratorUserId;
 using platform::kernel::Record;
 using platform::kernel::Schema;
@@ -66,20 +69,23 @@ TEST_F(InfobaseTest, AsyncClientWorks) {
         [&closed](const std::string& reason) { closed = reason; }};
     AsyncConnection client(server.address(), queue.executor(), events, {10s, 200ms, 10s});
 
-    // После отказа можно попробовать ещё раз на том же соединении.
     try {
-        waitReply<Uuid>(queue, [&](auto done) { client.openInfobase(name_, emptySchema(), done); });
+        AsyncConnection stranger(server.address(), queue.executor(), {});
+        waitReply<OpenedInfobase>(queue, [&](auto done) {
+            stranger.openInfobase(name_, sameSchema(emptySchema()), done);
+        });
         ADD_FAILURE() << "отказа нет";
     } catch (const ServerError& error) {
         EXPECT_EQ(error.code(), ErrorCode::SchemaMismatch);
     }
-    const Uuid opening =
-        waitReply<Uuid>(queue, [&](auto done) { client.openInfobase(name_, schema, done); });
+    const OpenedInfobase opening = waitReply<OpenedInfobase>(
+        queue, [&](auto done) { client.openInfobase(name_, sameSchema(schema), done); });
     {
         // Пока база открыта, её номер у всех один.
         AsyncConnection other(server.address(), queue.executor(), {});
-        EXPECT_EQ(opening, waitReply<Uuid>(
-                               queue, [&](auto done) { other.openInfobase(name_, schema, done); }));
+        const OpenedInfobase same = waitReply<OpenedInfobase>(
+            queue, [&](auto done) { other.openInfobase(name_, sameSchema(schema), done); });
+        EXPECT_EQ(opening.opening, same.opening);
     }
     const User user =
         waitReply<User>(queue, [&](auto done) { client.login("admin", "секрет", done); });
@@ -109,7 +115,7 @@ TEST_F(InfobaseTest, AsyncClientWorks) {
     changed.set("title", std::string("Гайка"));
     {
         ServerConnection author(server.address());
-        author.openInfobase(name_, schema);
+        author.openInfobase(name_, sameSchema(schema));
         author.login("admin", "секрет");
         author.commit({Uuid::generateV7(), {changed.collectChanges()}});
     }

@@ -2,6 +2,7 @@
 
 #include "BackupFile.hpp"
 #include "ConnectionPool.hpp"
+#include "InfobaseModules.hpp"
 #include "LoginAttempts.hpp"
 #include "ServerProcess.hpp"
 #include <platform/kernel/Schema.hpp>
@@ -15,7 +16,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -24,16 +24,6 @@
 #include <vector>
 
 namespace platform::server {
-
-// Всё, что модули дают серверу.
-struct Configuration {
-    kernel::Schema schema;
-    // Версии и обработчики обновления. Модулю без них достаётся версия 1.
-    std::vector<storage::ModuleUpdates> modules;
-    // Демо-данные модулей для команды add-demo-data: пакеты в порядке сохранения. Строятся
-    // только этой командой, чтобы ошибка в них не мешала запуску сервера. Пусто - их нет.
-    std::function<std::vector<storage::AuthoredCommit>(const kernel::Schema&)> demoData = {};
-};
 
 // Информационная база: отдельная база данных со своими пользователями и данными.
 struct Infobase {
@@ -52,7 +42,8 @@ constexpr const char* kDefaultLocale = "ru-RU";
 enum class InfobaseState {
     // Таблицы в порядке, с базой можно работать.
     Ready,
-    // Смена типа изменит значения и ждёт подтверждения (D-052). База не изменена.
+    // Смена типа изменит значения (D-052) или выключаются модули (D-116), и это ждёт
+    // подтверждения. База не изменена.
     NeedsConfirmation,
     // После реорганизации таблицы не совпали с описанием Record: ошибка платформы.
     // База не изменена.
@@ -66,8 +57,9 @@ enum class InfobaseState {
     // администратор командой update-infobase (D-072). В отчёте - что она сделает. База не
     // изменена.
     NeedsUpdate,
-    // На сервере нет модулей, которые записаны в базе (D-089). База не изменена.
-    MissingModules
+    // Набор модулей базы не собрать (D-089, D-116), причины - в modules.problems. База не
+    // изменена.
+    WrongModules
 };
 
 struct InfobaseStatus {
@@ -79,8 +71,10 @@ struct InfobaseStatus {
     std::vector<std::string> differences = {};
     // Только при Failed.
     std::string error = {};
-    // Только при MissingModules.
-    std::vector<std::string> missingModules = {};
+    // Набор модулей базы. Пуст, если до него не дошло.
+    ModuleSet modules = {};
+    // Модули, которые записаны в базе, но в наборе их нет: реорганизация их выключает.
+    std::vector<std::string> disabledModules = {};
 };
 
 // Что сделала команда add-demo-data.
@@ -117,12 +111,15 @@ struct RestoreReport {
 // отказывают (D-062).
 class OpenInfobase {
 public:
-    OpenInfobase(Infobase infobase, std::unique_ptr<storage::Connection> lock,
-                 ConnectionPool::Connect connect, std::size_t poolSize)
-        : infobase_(std::move(infobase)), lock_(std::move(lock)),
-          pool_(std::move(connect), poolSize) {}
+    OpenInfobase(Infobase infobase, std::shared_ptr<const Configuration> configuration,
+                 std::unique_ptr<storage::Connection> lock, ConnectionPool::Connect connect,
+                 std::size_t poolSize);
 
     const Infobase& infobase() const noexcept { return infobase_; }
+    // Схема модулей базы. Пока база открыта, набор не меняется (D-116).
+    const kernel::Schema& schema() const noexcept { return configuration_->schema; }
+    // Её отпечаток (D-064).
+    const std::string& fingerprint() const noexcept { return fingerprint_; }
     // Номер этого открытия (D-093): у каждого следующего он другой и нигде не хранится.
     const kernel::Uuid& opening() const noexcept { return opening_; }
     ConnectionPool& pool() noexcept { return pool_; }
@@ -140,6 +137,8 @@ public:
 
 private:
     Infobase infobase_;
+    std::shared_ptr<const Configuration> configuration_;
+    std::string fingerprint_;
     const kernel::Uuid opening_ = kernel::Uuid::generateV7();
     LoginAttempts loginAttempts_;
     // Держит блокировку таблиц. Закрывается после пула.
@@ -170,16 +169,15 @@ struct OpenedInfobase {
 // Любая неудача - storage::StorageError.
 class InfobaseManager {
 public:
-    InfobaseManager(std::unique_ptr<storage::DatabaseServer> server, Configuration configuration,
+    InfobaseManager(std::unique_ptr<storage::DatabaseServer> server,
+                    std::unique_ptr<const InfobaseModules> modules,
                     std::string catalogDatabase = "platform_catalog");
-
-    const Configuration& configuration() const noexcept { return configuration_; }
 
     // По алфавиту.
     std::vector<Infobase> list();
 
-    // Новая база с готовыми таблицами и языком сортировки ICU, например "en-US" (D-069). Если
-    // что-то не удалось, от неё ничего не остаётся.
+    // Новая база с таблицами своих модулей (D-116) и языком сортировки ICU, например "en-US"
+    // (D-069). Если что-то не удалось, от неё ничего не остаётся.
     void create(const std::string& name, const std::string& locale = kDefaultLocale);
 
     // Размер базы в СУБД, байт. nullopt - самой базы в СУБД уже нет, в списке осталось только
@@ -200,7 +198,8 @@ public:
     RestoreReport restore(const std::string& name, const std::filesystem::path& file,
                           DataLossPolicy policy);
 
-    // Реорганизует таблицы. Ошибка самой реорганизации - это состояние Failed, а не исключение.
+    // Реорганизует таблицы под нынешний набор модулей базы. Ошибка самой реорганизации - это
+    // состояние Failed, а не исключение.
     InfobaseStatus update(const std::string& name, DataLossPolicy policy);
     // Все базы. Неудача одной не мешает остальным.
     std::vector<InfobaseStatus> updateAll();
@@ -208,13 +207,7 @@ public:
     // другое закрытое состояние (D-084). Блокировку таблиц после себя не оставляет. StorageError,
     // если такой базы нет.
     InfobaseStatus check(const std::string& name);
-    // Убирает из базы модули, которых нет на сервере (D-089): их таблицы и поля с данными
-    // становятся удалёнными (D-050). Ask - только показать: NeedsUpdate и отчёт. Allow - выполнить.
-    // StorageError, если modules - не все модули базы, которых нет на сервере, или среди них есть
-    // лишние.
-    InfobaseStatus removeModules(const std::string& name, const std::vector<std::string>& modules,
-                                 DataLossPolicy policy);
-    // Проверяет все базы, ничего в них не меняя, и открывает те, чьи таблицы совпадают с кодом:
+    // Проверяет все базы, ничего в них не меняя, и открывает те, чьи таблицы совпадают с набором:
     // блокирует их таблицы и создаёт пул из poolSize подключений (D-072). Остальные - NeedsUpdate
     // или другое закрытое состояние. Открытые базы могут пережить InfobaseManager.
     OpenedInfobases openAll(std::size_t poolSize);
@@ -248,8 +241,8 @@ public:
     storage::MoveCounts moveColumn(const std::string& name, const storage::ColumnMove& move,
                                    DataLossPolicy policy);
 
-    // Сохраняет демо-данные модулей обычным сохранением, все вместе или ничего. Уже есть ли они,
-    // узнаёт по первой записи. Таблицы должны быть приведены к описанию, см. update.
+    // Сохраняет демо-данные модулей базы обычным сохранением, все вместе или ничего. Уже есть ли
+    // они, узнаёт по первой записи. Таблицы должны быть приведены к описанию, см. update.
     // StorageError, если у модулей нет демо-данных или сохранить не удалось.
     DemoDataReport addDemoData(const std::string& name);
 
@@ -277,12 +270,15 @@ private:
     void replaceWith(Infobase& infobase, const std::string& loaded, bool& previousDropped);
     // Добавляет в список новую базу, уже развёрнутую из копии.
     void addRestored(const Infobase& infobase);
-    Updated updateTables(const Infobase& infobase, DataLossPolicy policy, Mode mode,
-                         const std::vector<std::string>& removedModules = {});
+    Updated updateTables(const Infobase& infobase, DataLossPolicy policy, Mode mode);
+    // Модули, с которыми работает база. StorageError, если набор не собрать.
+    std::shared_ptr<const Configuration> configurationOf(const std::string& name,
+                                                         storage::Transaction& transaction,
+                                                         const storage::SqlDialect& dialect) const;
 
     // Общий с пулами открытых баз.
     std::shared_ptr<storage::DatabaseServer> server_;
-    Configuration configuration_;
+    std::unique_ptr<const InfobaseModules> modules_;
     std::string catalogDatabase_;
 };
 

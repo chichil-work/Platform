@@ -4,7 +4,6 @@
 
 #include <gtest/gtest.h>
 
-#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -27,21 +26,11 @@ public:
 
 } // namespace
 
-// Списки модулей собирает CMake в любом порядке, зависимости раньше зависящих они ставят сами
-// (D-058).
-TEST(Module, BuildsSchemaInDependencyOrder) {
-    // acme, trade, platform, reports.
-    EXPECT_EQ(dependencyOrder({{"acme", {"trade", "platform"}},
-                               {"trade", {"platform"}},
-                               {"platform"},
-                               {"reports", {"platform"}}}),
-              (std::vector<std::size_t>{2, 1, 0, 3}));
-    EXPECT_THROW(dependencyOrder({{"platform"}, {"lonely", {"missing"}}}), KernelError);
-    EXPECT_THROW(dependencyOrder({{"platform"}, {"first", {"second"}}, {"second", {"first"}}}),
-                 KernelError);
-
+// Модуль добавляет поля в чужой Record, поэтому зависимости идут раньше зависящих.
+TEST(Module, BuildsSchemaWithExtensions) {
     const PlatformModule platformModule{};
     const AcmeModule acmeModule{};
     const Schema schema = buildSchema({&platformModule, &acmeModule});
     EXPECT_NE(schema.get(PlatformUser::kRecordName)->fields.find("acme_phone"), nullptr);
+    EXPECT_THROW(buildSchema({&acmeModule, &platformModule}), KernelError);
 }

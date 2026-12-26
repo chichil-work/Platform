@@ -1,10 +1,10 @@
+#include "SameSchema.hpp"
 #include "StubServer.hpp"
 #include "TestCertificate.hpp"
 #include <platform/client/AsyncConnection.hpp>
 #include <platform/client/TaskQueue.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
-#include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 
 #include <boost/asio/io_context.hpp>
@@ -26,16 +26,17 @@ using platform::client::AsyncConnection;
 using platform::client::ConnectionError;
 using platform::client::ConnectionEvents;
 using platform::client::ConnectionTimeouts;
+using platform::client::OpenedInfobase;
 using platform::client::Result;
 using platform::client::ServerAddress;
 using platform::client::ServerError;
 using platform::client::TaskQueue;
 using platform::client::waitReply;
+using platform::client::test::sameSchema;
 using platform::client::test::StubReply;
 using platform::client::test::StubServer;
 using platform::client::test::TestCertificate;
 using platform::kernel::Schema;
-using platform::kernel::Uuid;
 using platform::protocol::ErrorCode;
 
 namespace {
@@ -75,10 +76,11 @@ TEST(AsyncConnection, ReportsLostServer) {
             {.closed = [&order](const std::string&) { order.push_back("closed"); }},
             {2s, 60s, 60s});
         const auto request = [&] {
-            client.openInfobase("demo", emptySchema(), [&order](Result<Uuid> result) {
-                EXPECT_THROW(result.get(), ConnectionError);
-                order.push_back("refused");
-            });
+            client.openInfobase("demo", sameSchema(emptySchema()),
+                                [&order](Result<OpenedInfobase> result) {
+                                    EXPECT_THROW(result.get(), ConnectionError);
+                                    order.push_back("refused");
+                                });
         };
         request();
         request();
@@ -97,10 +99,11 @@ TEST(AsyncConnection, ReportsLostServer) {
             server.address(), queue.executor(),
             {.closed = [&closed](const std::string& reason) { closed = reason; }});
         bool refused = false;
-        client.openInfobase("demo", emptySchema(), [&refused](Result<Uuid> result) {
-            EXPECT_THROW(result.get(), ConnectionError);
-            refused = true;
-        });
+        client.openInfobase("demo", sameSchema(emptySchema()),
+                            [&refused](Result<OpenedInfobase> result) {
+                                EXPECT_THROW(result.get(), ConnectionError);
+                                refused = true;
+                            });
         EXPECT_TRUE(queue.runUntil([&] { return !closed.empty(); }, 10s));
         EXPECT_TRUE(refused);
         EXPECT_NE(closed.find("Нет связи с сервером"), std::string::npos) << closed;
@@ -140,8 +143,9 @@ TEST(AsyncConnection, RefusesOtherVersion) {
     AsyncConnection client(server.address(), queue.executor(), {});
     for (int attempt = 0; attempt < 2; ++attempt) {
         try {
-            waitReply<Uuid>(queue,
-                            [&](auto done) { client.openInfobase("demo", emptySchema(), done); });
+            waitReply<OpenedInfobase>(queue, [&](auto done) {
+                client.openInfobase("demo", sameSchema(emptySchema()), done);
+            });
             ADD_FAILURE() << "отказа нет";
         } catch (const ServerError& error) {
             EXPECT_EQ(error.code(), ErrorCode::VersionMismatch) << error.what();
@@ -154,7 +158,7 @@ TEST(AsyncConnection, DestroyedConnectionIsSilent) {
     const StubServer server(StubReply::Refuse);
     TaskQueue queue;
     int called = 0;
-    const auto count = [&called](const Result<Uuid>&) { ++called; };
+    const auto count = [&called](const Result<OpenedInfobase>&) { ++called; };
     {
         SCOPED_TRACE("ответ уже в очереди");
         std::promise<void> posted;
@@ -165,7 +169,7 @@ TEST(AsyncConnection, DestroyedConnectionIsSilent) {
                                        posted.set_value();
                                    },
                                    {});
-            client.openInfobase("demo", emptySchema(), count);
+            client.openInfobase("demo", sameSchema(emptySchema()), count);
             ASSERT_EQ(posted.get_future().wait_for(10s), std::future_status::ready);
         }
         EXPECT_FALSE(queue.runUntil([&] { return called > 0; }, 0ms));
@@ -174,7 +178,7 @@ TEST(AsyncConnection, DestroyedConnectionIsSilent) {
         SCOPED_TRACE("запрос без ответа");
         {
             AsyncConnection client(server.address(), queue.executor(), {});
-            client.openInfobase("demo", emptySchema(), count);
+            client.openInfobase("demo", sameSchema(emptySchema()), count);
         }
         EXPECT_FALSE(queue.runUntil([&] { return called > 0; }, 0ms));
     }
@@ -182,7 +186,7 @@ TEST(AsyncConnection, DestroyedConnectionIsSilent) {
         SCOPED_TRACE("уничтожено из своего же ответа");
         auto client = std::make_unique<AsyncConnection>(server.address(), queue.executor(),
                                                         ConnectionEvents{});
-        client->openInfobase("demo", emptySchema(), [&](Result<Uuid> result) {
+        client->openInfobase("demo", sameSchema(emptySchema()), [&](Result<OpenedInfobase> result) {
             client.reset();
             EXPECT_THROW(result.get(), ServerError);
             ++called;

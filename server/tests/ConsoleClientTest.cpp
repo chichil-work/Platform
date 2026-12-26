@@ -20,6 +20,7 @@ using platform::client::ConsoleOptions;
 using platform::client::runConsole;
 using platform::client::test::TestFolder;
 using platform::kernel::kRegularUserId;
+using platform::server::configurationOf;
 using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
@@ -82,12 +83,13 @@ std::string createIn(Dialog& dialog, const std::string& record) {
 // Список, конфликт, несколько открытых записей, в том числе на двух терминалах, обрыв связи,
 // уведомление и отказ в правах - через команды консольного клиента.
 TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
-    InfobaseManager databases = manager(sampleModules().configuration);
+    InfobaseManager databases = manager(configurationOf(sampleModules().modules));
     databases.create(name_);
     databases.setPassword(name_, "admin", "секрет");
     databases.setPassword(name_, "user", "пароль");
     OpenedInfobases opened = databases.openAll(1);
-    const RunningServer server(manager(sampleModules().configuration), std::move(opened));
+    const RunningServer server(manager(configurationOf(sampleModules().modules)),
+                               std::move(opened));
     const ConsoleOptions admin{.address = server.address(),
                                .infobase = name_,
                                .login = "admin",

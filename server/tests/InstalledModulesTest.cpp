@@ -25,6 +25,7 @@ using platform::kernel::kAdministratorUserId;
 using platform::kernel::kInfobaseAdministratorRoleId;
 using platform::kernel::kSystemUserId;
 using platform::server::checkModules;
+using platform::server::configurationOf;
 using platform::server::InfobaseManager;
 using platform::server::InstalledModules;
 using platform::server::loadInstalledModules;
@@ -101,7 +102,7 @@ TEST(InstalledModules, ReleasedFormatStays) {
 // В новой базе только встроенные пользователи. Демо-данные сохраняются обычным сохранением:
 // с версиями и журналом от двух пользователей.
 TEST_F(InfobaseTest, NewInfobaseHasUsersAndDemoDataOnce) {
-    manager(sampleModules().configuration).create(name_);
+    manager(configurationOf(sampleModules().modules)).create(name_);
     EXPECT_EQ(query(name_, "SELECT count(*) FROM platform_user"), "3");
     for (const BuiltinUser& user : builtinUsers()) {
         const std::string condition = " FROM platform_user WHERE id = '" + user.id.toString() + "'";
@@ -121,7 +122,7 @@ TEST_F(InfobaseTest, NewInfobaseHasUsersAndDemoDataOnce) {
     const auto addDemoData = [this] {
         std::ostringstream output;
         std::ostringstream errors;
-        InfobaseManager infobases = manager(sampleModules().configuration);
+        InfobaseManager infobases = manager(configurationOf(sampleModules().modules));
         EXPECT_EQ(runCommand({"add-demo-data", name_}, infobases, output, errors), 0)
             << errors.str();
         return output.str();
@@ -152,7 +153,7 @@ TEST(InstalledModules, BrokenModuleIsLeftOut) {
         }
     }
     const InstalledModules installed = loadInstalledModules(folder.path());
-    EXPECT_NE(installed.configuration.schema.find("sample_product"), nullptr);
+    EXPECT_NE(configurationOf(installed.modules).schema.find("sample_product"), nullptr);
     EXPECT_EQ(installed.modules.size(), 2U);
     std::ostringstream output;
     EXPECT_EQ(checkModules(installed, output), 1);

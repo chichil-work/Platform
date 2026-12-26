@@ -1,6 +1,6 @@
 #pragma once
 
-#include "InfobaseManager.hpp"
+#include "InfobaseModules.hpp"
 #include <platform/storage/ServerModule.hpp>
 
 #include <filesystem>
@@ -28,8 +28,6 @@ struct InstalledModules {
     std::vector<ModuleReport> reports;
     // platform и загруженные модули, зависимости раньше зависящих.
     std::vector<const storage::ServerModule*> modules;
-    // Схема, обновления и демо-данные этих модулей.
-    Configuration configuration;
 };
 
 // Каталог модулей рядом с программой: ../lib/modules.
@@ -39,5 +37,8 @@ std::filesystem::path defaultModulesFolder();
 // подошедших (D-088). Негодный модуль, а с ним и те, что от него зависят, остаётся незагруженным,
 // остальные работают: базы, которым он нужен, сервер не откроет (D-089).
 InstalledModules loadInstalledModules(const std::filesystem::path& folder);
+
+// Схема, обновления и демо-данные этих модулей. Зависимости раньше зависящих.
+Configuration configurationOf(const std::vector<const storage::ServerModule*>& modules);
 
 } // namespace platform::server

@@ -40,6 +40,15 @@ std::vector<kernel::Uuid> readPostponedIds(const Ids& ids, std::size_t limit) {
 
 } // namespace
 
+void setHandshakeAccepted(v1::Envelope& reply, const OpenInfobase& infobase) {
+    v1::HandshakeAccepted& accepted = *reply.mutable_handshake_accepted();
+    accepted.set_opening(protocol::uuidToBytes(infobase.opening()));
+    for (const kernel::ModuleDescriptor& module : infobase.schema().modules()) {
+        accepted.add_modules(module.name);
+    }
+    accepted.set_schema_fingerprint(infobase.fingerprint());
+}
+
 void setError(v1::Envelope& reply, ErrorCode code, const std::string& message) {
     v1::Error& error = *reply.mutable_error();
     error.set_code(static_cast<v1::ErrorCode>(code));

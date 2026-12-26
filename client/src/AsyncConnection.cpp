@@ -351,28 +351,32 @@ AsyncConnection::AsyncConnection(ServerAddress address, Executor executor, Conne
 
 AsyncConnection::~AsyncConnection() = default;
 
-void AsyncConnection::openInfobase(const std::string& name, const kernel::Schema& schema,
-                                   Callback<kernel::Uuid> done) {
+void AsyncConnection::openInfobase(const std::string& name, SchemaOf schemaOf,
+                                   Callback<OpenedInfobase> done) {
     // Сервер другой версии может не понять Handshake, поэтому сначала ServerInfo.
     State& state = *state_;
-    state.send(serverInfoRequest(),
-               [&state, handshake = handshakeRequest(name, schema),
-                opened = state.finishWith<kernel::Uuid>(&readHandshakeAccepted, std::move(done))](
-                   const v1::Envelope* reply, std::exception_ptr failure) mutable {
-                   if (reply != nullptr) {
-                       try {
-                           throwIfRefused(*reply);
-                           requireSameVersion(readServerInfo(*reply));
-                       } catch (const ServerError&) {
-                           failure = std::current_exception();
-                       }
-                   }
-                   if (failure) {
-                       opened(nullptr, std::move(failure));
-                   } else {
-                       state.start(std::move(handshake), state.timeouts.request, std::move(opened));
-                   }
-               });
+    state.send(
+        serverInfoRequest(),
+        [&state, handshake = handshakeRequest(name),
+         opened = state.finishWith<OpenedInfobase>(
+             [schemaOf = std::move(schemaOf)](const v1::Envelope& reply) {
+                 return readHandshakeAccepted(reply, schemaOf);
+             },
+             std::move(done))](const v1::Envelope* reply, std::exception_ptr failure) mutable {
+            if (reply != nullptr) {
+                try {
+                    throwIfRefused(*reply);
+                    requireSameVersion(readServerInfo(*reply));
+                } catch (const ServerError&) {
+                    failure = std::current_exception();
+                }
+            }
+            if (failure) {
+                opened(nullptr, std::move(failure));
+            } else {
+                state.start(std::move(handshake), state.timeouts.request, std::move(opened));
+            }
+        });
 }
 
 void AsyncConnection::login(const std::string& login, const std::string& password,

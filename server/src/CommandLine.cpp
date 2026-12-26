@@ -46,7 +46,8 @@ constexpr const char* kHelp =
     "      --force                             завершить сразу, если он не отвечает\n"
     "  platform_server check-modules           показать модули сервера и чем не подходят те,\n"
     "                                          которые он не загрузил\n"
-    "  platform_server create-infobase ИМЯ     создать информационную базу\n"
+    "  platform_server create-infobase ИМЯ     создать информационную базу; её модули задаёт\n"
+    "                                          файл infobases/ИМЯ.conf рядом с файлом настроек\n"
     "      --locale ЯЗЫК                       язык сортировки, по умолчанию ru-RU\n"
     "  platform_server list-infobases          показать информационные базы\n"
     "  platform_server drop-infobase ИМЯ       показать, что будет удалено\n"
@@ -58,16 +59,13 @@ constexpr const char* kHelp =
     "                                          восстановить базу из копии; если база ИМЯ\n"
     "                                          есть - показать, что будет заменено\n"
     "      --allow-data-loss                   заменить данные базы копией\n"
-    "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы\n"
-    "      --allow-data-loss                   разрешить изменение значений, о котором\n"
-    "                                          предупредил сервер\n"
+    "  platform_server update-infobase ИМЯ     реорганизовать таблицы базы, включить и\n"
+    "                                          выключить модули по её файлу настроек\n"
+    "      --allow-data-loss                   разрешить изменение значений и выключение\n"
+    "                                          модулей, о которых предупредил сервер\n"
     "  platform_server update-infobase --all   реорганизовать все базы\n"
     "  platform_server purge-deleted ИМЯ       показать удалённые колонки и таблицы\n"
     "      --allow-data-loss                   удалить их окончательно\n"
-    "  platform_server remove-module ИМЯ МОДУЛЬ [МОДУЛЬ...]\n"
-    "                                          показать, что станет с данными модулей,\n"
-    "                                          которых нет на сервере\n"
-    "      --allow-data-loss                   убрать эти модули из базы\n"
     "  platform_server deleted-columns ИМЯ     показать удалённые колонки и поля для переноса\n"
     "  platform_server move-column ИМЯ ТАБЛИЦА КОЛОНКА ПОЛЕ\n"
     "                                          показать, что перенесётся из колонки в поле\n"
@@ -114,11 +112,48 @@ std::string joined(const std::vector<std::string>& names, const char* separator)
     return text;
 }
 
+// "platform, trade"
+std::string moduleNames(const Configuration& configuration) {
+    std::vector<std::string> names;
+    for (const kernel::ModuleDescriptor& module : configuration.schema.modules()) {
+        names.push_back(module.name);
+    }
+    return joined(names, ", ");
+}
+
+// Что ждёт подтверждения: выключение модулей, изменение значений или всё сразу.
+void printQuestion(const InfobaseStatus& status, std::ostream& output) {
+    const std::string& name = status.infobase.name;
+    if (status.disabledModules.empty()) {
+        output << name << ": закрыта, реорганизация изменит значения\n";
+        printLosses(status, output);
+        output << "  База пока не изменена. Прежние значения сохранятся в удалённых колонках.\n";
+        return;
+    }
+    output << name << ": закрыта, модули будут выключены: " << joined(status.disabledModules, ", ")
+           << '\n';
+    for (const std::string& action : status.report.actions) {
+        output << "    " << action << '\n';
+    }
+    if (!status.report.losses.empty()) {
+        output << "  Изменятся значения:\n";
+        printLosses(status, output);
+    }
+    output
+        << "  База пока не изменена. Данные этих модулей останутся в ней удалёнными и вернутся,\n"
+        << "  если включить модули снова. Окончательно их удаляет purge-deleted.\n";
+}
+
 void printStatus(const InfobaseStatus& status, std::ostream& output) {
     const std::string& name = status.infobase.name;
     switch (status.state) {
     case InfobaseState::Ready:
         output << name << ": готова\n";
+        if (status.modules.fromInfobase) {
+            output << "    файла " << status.modules.file
+                   << " нет, модули прежние: " << moduleNames(*status.modules.configuration)
+                   << '\n';
+        }
         for (const std::string& action : status.report.actions) {
             output << "    " << action << '\n';
         }
@@ -128,10 +163,8 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
         }
         return;
     case InfobaseState::NeedsConfirmation:
-        output << name << ": закрыта, реорганизация изменит значения\n";
-        printLosses(status, output);
-        output << "  База пока не изменена. Прежние значения сохранятся в удалённых колонках.\n"
-               << "  Сделайте резервную копию и подтвердите:\n"
+        printQuestion(status, output);
+        output << "  Сделайте резервную копию и подтвердите:\n"
                << "    platform_server update-infobase " << name << ' ' << kAllowDataLoss << '\n';
         return;
     case InfobaseState::TablesDiffer:
@@ -161,14 +194,13 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
         output << "  Сделайте резервную копию и обновите: platform_server update-infobase " << name
                << '\n';
         return;
-    case InfobaseState::MissingModules:
-        output << name
-               << ": закрыта, на сервере нет её модулей: " << joined(status.missingModules, ", ")
-               << '\n'
-               << "  База не изменена. Положите эти модули в каталог модулей сервера, проверить:\n"
-               << "    platform_server check-modules\n"
-               << "  Если они больше не нужны: platform_server remove-module " << name << ' '
-               << joined(status.missingModules, " ") << '\n';
+    case InfobaseState::WrongModules:
+        output << name << ": закрыта, набор её модулей не собрать, база не изменена\n";
+        for (const std::string& problem : status.modules.problems) {
+            output << "    " << problem << '\n';
+        }
+        output << "  Модули сервера покажет platform_server check-modules\n"
+               << "  Модули базы задаёт строка modules в файле " << status.modules.file << '\n';
         return;
     }
 }
@@ -246,8 +278,7 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
                               std::move(serverLock), log);
     std::unique_ptr<NetworkServer> network;
     if (settings.network.enabled()) {
-        network = std::make_unique<NetworkServer>(settings.network, registry,
-                                                  manager.configuration(), log);
+        network = std::make_unique<NetworkServer>(settings.network, registry, log);
     }
     const std::string started = "Сервер работает, открыто баз: " + std::to_string(openCount) +
                                 ", " + processText(parseConnectionName(processConnectionName()));
@@ -393,7 +424,7 @@ int restoreInfobase(const std::string& name, const std::string& file, DataLossPo
     printStatus(report.status, output);
     const bool usable = report.status.state == InfobaseState::Ready ||
                         report.status.state == InfobaseState::NeedsUpdate ||
-                        report.status.state == InfobaseState::MissingModules;
+                        report.status.state == InfobaseState::WrongModules;
     return usable ? 0 : 1;
 }
 
@@ -451,60 +482,6 @@ int purgeDeleted(const std::string& name, DataLossPolicy policy, InfobaseManager
     output << "  Удалить окончательно. Сделайте резервную копию и подтвердите:\n"
            << "    platform_server purge-deleted " << name << ' ' << kAllowDataLoss << '\n';
     return 0;
-}
-
-struct RemoveOptions {
-    // Без повторов, в порядке команды.
-    std::vector<std::string> modules;
-    bool confirmed = false;
-};
-
-// Модули remove-module после имени базы и флаг --allow-data-loss, только последним. nullopt - нет
-// ни одного модуля или вместо имени стоит флаг.
-std::optional<RemoveOptions> removeOptions(const std::vector<std::string>& arguments) {
-    if (arguments.size() < 3) {
-        return std::nullopt;
-    }
-    RemoveOptions options;
-    options.confirmed = arguments.back() == kAllowDataLoss;
-    const std::size_t end = arguments.size() - (options.confirmed ? 1U : 0U);
-    for (std::size_t i = 1; i < end; ++i) {
-        if (arguments[i].starts_with("--")) {
-            return std::nullopt;
-        }
-        if (i > 1 && std::find(options.modules.begin(), options.modules.end(), arguments[i]) ==
-                         options.modules.end()) {
-            options.modules.push_back(arguments[i]);
-        }
-    }
-    if (options.modules.empty()) {
-        return std::nullopt;
-    }
-    return options;
-}
-
-int removeModule(const std::string& name, const RemoveOptions& options, InfobaseManager& manager,
-                 std::ostream& output) {
-    const DataLossPolicy policy = options.confirmed ? DataLossPolicy::Allow : DataLossPolicy::Ask;
-    const InfobaseStatus status = manager.removeModules(name, options.modules, policy);
-    if (policy == DataLossPolicy::Ask && status.state == InfobaseState::NeedsUpdate) {
-        output << name << ": модули будут убраны из базы: " << joined(options.modules, ", ")
-               << '\n';
-        for (const std::string& action : status.report.actions) {
-            output << "    " << action << '\n';
-        }
-        if (!status.report.losses.empty()) {
-            output << "  Изменятся значения:\n";
-            printLosses(status, output);
-        }
-        output << "  Данные сохранятся как удалённые, окончательно их удаляет purge-deleted.\n"
-               << "  Сделайте резервную копию и подтвердите:\n"
-               << "    platform_server remove-module " << name << ' '
-               << joined(options.modules, " ") << ' ' << kAllowDataLoss << '\n';
-        return 0;
-    }
-    printStatus(status, output);
-    return status.state == InfobaseState::Ready ? 0 : 1;
 }
 
 std::string moveCommand(const std::string& name, const storage::ColumnMove& move) {
@@ -711,10 +688,6 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         }
         if (command == "purge-deleted" && arguments.size() == 3 && arguments[2] == kAllowDataLoss) {
             return purgeDeleted(arguments[1], DataLossPolicy::Allow, manager, output);
-        }
-        if (const std::optional<RemoveOptions> options = removeOptions(arguments);
-            command == "remove-module" && options) {
-            return removeModule(arguments[1], *options, manager, output);
         }
         if (command == "deleted-columns" && arguments.size() == 2) {
             return deletedColumns(arguments[1], manager, output);

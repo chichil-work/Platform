@@ -143,10 +143,10 @@ PostponeConflict::PostponeConflict(protocol::Postponed existing)
     : WorkspaceError("Эту запись уже отложили на другом устройстве"),
       existing_(std::move(existing)) {}
 
-Workspace::Workspace(ServerAddress address, std::string infobase, kernel::Schema schema,
+Workspace::Workspace(ServerAddress address, std::string infobase, SchemaOf schemaOf,
                      std::filesystem::path drafts, Executor executor, WorkspaceEvents events,
                      ConnectionTimeouts timeouts)
-    : address_(std::move(address)), infobase_(std::move(infobase)), schema_(std::move(schema)),
+    : address_(std::move(address)), infobase_(std::move(infobase)), schemaOf_(std::move(schemaOf)),
       draftsFolder_(std::move(drafts)), executor_(std::move(executor)),
       events_(std::make_shared<const WorkspaceEvents>(std::move(events))), timeouts_(timeouts),
       pause_(kFirstPause) {}
@@ -679,15 +679,25 @@ void Workspace::connect(std::chrono::milliseconds pause) {
             [this](const std::vector<protocol::ChangedRecord>& changes) { hear(changes); },
             [this](const std::string& reason) { lose(reason); }, [this] { shareForms(); }},
         timeouts);
-    connection_->openInfobase(infobase_, schema_, [this](Result<kernel::Uuid> opened) {
-        if (opened.failure()) {
-            refuse(opened.failure());
+    connection_->openInfobase(infobase_, schemaOf_, [this](Result<OpenedInfobase> answer) {
+        if (answer.failure()) {
+            refuse(answer.failure());
             return;
         }
-        const kernel::Uuid opening = opened.get();
-        if (opening_ != opening) {
+        OpenedInfobase opened = answer.get();
+        if (fingerprint_.empty()) {
+            schema_ = std::move(opened.schema);
+            fingerprint_ = std::move(opened.fingerprint);
+        } else if (fingerprint_ != opened.fingerprint) {
+            // Открытые записи - по прежнему описанию.
+            refuse(std::make_exception_ptr(
+                ServerError(protocol::ErrorCode::SchemaMismatch,
+                            "Модули базы изменились, запустите клиент заново")));
+            return;
+        }
+        if (opening_ != opened.opening) {
             // Базу закрывали: прежние версии могут означать другие данные.
-            opening_ = opening;
+            opening_ = opened.opening;
             cache_.clear();
             for (auto& [key, version] : heard_) {
                 version = 0;

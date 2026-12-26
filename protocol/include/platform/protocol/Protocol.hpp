@@ -15,7 +15,7 @@
 namespace platform::protocol {
 
 // Растёт, когда старый клиент перестаёт понимать сервер.
-inline constexpr std::uint32_t kProtocolVersion = 1;
+inline constexpr std::uint32_t kProtocolVersion = 2;
 
 inline constexpr std::uint16_t kDefaultPort = 7430;
 
@@ -50,7 +50,7 @@ enum class ErrorCode : int {
     BadRequest = 1,
     // Клиент и сервер разных версий (D-071).
     VersionMismatch = 2,
-    // Разные описания Record (D-064).
+    // У клиента не те модули, что у базы (D-064). Это решает клиент, сервер так не отвечает.
     SchemaMismatch = 3,
     InfobaseNotFound = 4,
     // Таблицы базы ещё не обновлены под версию сервера (D-072).

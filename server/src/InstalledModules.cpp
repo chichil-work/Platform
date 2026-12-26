@@ -126,6 +126,13 @@ InstalledModules loadInstalledModules(const std::filesystem::path& folder) {
         reports.push_back(std::move(report));
     }
 
+    return {.folder = folder,
+            .error = std::move(catalogError),
+            .reports = std::move(reports),
+            .modules = std::move(modules)};
+}
+
+Configuration configurationOf(const std::vector<const storage::ServerModule*>& modules) {
     std::vector<storage::ModuleUpdates> updates;
     updates.reserve(modules.size());
     for (const storage::ServerModule* module : modules) {
@@ -139,13 +146,7 @@ InstalledModules loadInstalledModules(const std::filesystem::path& folder) {
         }
         return commits;
     };
-    Configuration configuration{
-        .schema = schemaOf(modules), .modules = std::move(updates), .demoData = demoData};
-    return {.folder = folder,
-            .error = std::move(catalogError),
-            .reports = std::move(reports),
-            .modules = std::move(modules),
-            .configuration = std::move(configuration)};
+    return {.schema = schemaOf(modules), .modules = std::move(updates), .demoData = demoData};
 }
 
 } // namespace platform::server

@@ -20,7 +20,6 @@
 #include <boost/system/error_code.hpp>
 #include <boost/system/system_error.hpp>
 
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <exception>
@@ -57,24 +56,11 @@ void loadCertificate(asio::ssl::context& tls, const NetworkSettings& settings) {
     }
 }
 
-// "platform 1, trade 2"
-std::string moduleVersions(const Configuration& configuration) {
-    std::string text;
-    for (const kernel::ModuleDescriptor& descriptor : configuration.schema.modules()) {
-        const auto updates = std::find_if(
-            configuration.modules.begin(), configuration.modules.end(),
-            [&](const storage::ModuleUpdates& item) { return item.module == descriptor.name; });
-        const int version = updates == configuration.modules.end() ? 1 : updates->version;
-        text += (text.empty() ? "" : ", ") + descriptor.name + " " + std::to_string(version);
-    }
-    return text;
-}
-
 } // namespace
 
 struct NetworkServer::State {
-    State(const NetworkSettings& settings, InfobaseRegistry& infobases,
-          const Configuration& configuration, Log logLine, NetworkTimeouts limits);
+    State(const NetworkSettings& settings, InfobaseRegistry& infobases, Log logLine,
+          NetworkTimeouts limits);
 
     asio::awaitable<void> accept();
     asio::awaitable<void> watch();
@@ -92,13 +78,8 @@ struct NetworkServer::State {
 };
 
 NetworkServer::State::State(const NetworkSettings& settings, InfobaseRegistry& infobases,
-                            const Configuration& configuration, Log logLine, NetworkTimeouts limits)
-    : shared{infobases,
-             std::move(logLine),
-             limits,
-             configuration.schema,
-             protocol::schemaFingerprint(configuration.schema),
-             moduleVersions(configuration)} {
+                            Log logLine, NetworkTimeouts limits)
+    : shared{infobases, std::move(logLine), limits} {
     shared.closeLost = [this] { closeLost(); };
     protocol::requireModernTls(tls);
     loadCertificate(tls, settings);
@@ -170,10 +151,9 @@ void NetworkServer::State::closeLost() {
     }
 }
 
-NetworkServer::NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry,
-                             const Configuration& configuration, Log log, NetworkTimeouts timeouts)
-    : state_(std::make_unique<State>(settings, registry, configuration, std::move(log), timeouts)) {
-}
+NetworkServer::NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry, Log log,
+                             NetworkTimeouts timeouts)
+    : state_(std::make_unique<State>(settings, registry, std::move(log), timeouts)) {}
 
 NetworkServer::~NetworkServer() {
     stop();

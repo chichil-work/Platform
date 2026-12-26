@@ -1,5 +1,6 @@
 #include "BackgroundRun.hpp"
 #include "CommandLine.hpp"
+#include "ConfiguredModules.hpp"
 #include "InfobaseManager.hpp"
 #include "InstalledModules.hpp"
 #include "Settings.hpp"
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -104,8 +106,10 @@ int main(int argc, char* argv[]) {
             std::cout << "Platform server " << platform::kernel::version() << '\n'
                       << database->version() << '\n';
         }
-        platform::server::InfobaseManager manager(std::move(database),
-                                                  std::move(installed.configuration));
+        platform::server::InfobaseManager manager(
+            std::move(database),
+            std::make_unique<platform::server::ConfiguredModules>(
+                platform::server::infobasesFolder(settings), std::move(installed)));
         const std::string configuredLog = settings.log;
         platform::server::RunEnvironment environment{.settings = std::move(settings),
                                                      .waitForStop = waitForTerminationSignal,

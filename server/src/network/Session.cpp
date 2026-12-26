@@ -297,11 +297,6 @@ asio::awaitable<void> Session::handshake(const v1::Handshake& request, v1::Envel
                  "Клиент другой версии. Версия сервера: " + std::string(kernel::version()));
         co_return;
     }
-    if (request.schema_fingerprint() != server_.fingerprint) {
-        setError(reply, ErrorCode::SchemaMismatch,
-                 "Модули клиента не такие, как на сервере. Модули сервера: " + server_.modules);
-        co_return;
-    }
 
     InfobaseRegistry::Attempt attempt;
     std::string failure;
@@ -324,8 +319,7 @@ asio::awaitable<void> Session::handshake(const v1::Handshake& request, v1::Envel
     }
     switch (attempt.refusal) {
     case InfobaseRegistry::Refusal::None:
-        reply.mutable_handshake_accepted()->set_opening(
-            protocol::uuidToBytes(infobase_->opened()->opening()));
+        setHandshakeAccepted(reply, *infobase_->opened());
         break;
     case InfobaseRegistry::Refusal::NotFound:
         setError(reply, ErrorCode::InfobaseNotFound, "Такой информационной базы на сервере нет");
@@ -427,7 +421,7 @@ asio::awaitable<void> Session::fetch(const v1::Fetch& request, v1::Envelope& rep
     }
     std::vector<protocol::FetchItem> items;
     try {
-        items = readFetch(request, server_.schema);
+        items = readFetch(request, infobase_->opened()->schema());
     } catch (const InvalidRequest& invalid) {
         setError(reply, ErrorCode::BadRequest, invalid.what());
         co_return;
@@ -437,7 +431,8 @@ asio::awaitable<void> Session::fetch(const v1::Fetch& request, v1::Envelope& rep
     std::string failure;
     try {
         auto job = [&registry = server_.registry, opened = infobase_->opened(),
-                    &schema = server_.schema, user = user_->id, items = std::move(items)] {
+                    &schema = infobase_->opened()->schema(), user = user_->id,
+                    items = std::move(items)] {
             return onInfobase(registry, opened,
                               [&] { return fetchRecords(opened->pool(), schema, user, items); });
         };
@@ -464,7 +459,7 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
     kernel::Commit changes;
     std::vector<kernel::Uuid> postponed;
     try {
-        changes = readCommit(request, server_.schema);
+        changes = readCommit(request, infobase_->opened()->schema());
         postponed = readPostponedOf(request);
     } catch (const InvalidRequest& invalid) {
         setError(reply, ErrorCode::BadRequest, invalid.what());
@@ -479,8 +474,8 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
     bool refused = false;
     try {
         auto job = [&registry = server_.registry, opened = infobase_->opened(),
-                    &schema = server_.schema, user = user_->id, changes = std::move(changes),
-                    postponed = std::move(postponed)] {
+                    &schema = infobase_->opened()->schema(), user = user_->id,
+                    changes = std::move(changes), postponed = std::move(postponed)] {
             return onInfobase(registry, opened, [&] {
                 const auto save = [&] {
                     return commitChanges(opened->pool(), schema, user, changes, postponed);
@@ -549,7 +544,7 @@ void Session::subscribe(const v1::Subscribe& request, v1::Envelope& reply) {
     }
     std::set<std::string> records;
     try {
-        records = readSubscribe(request, server_.schema);
+        records = readSubscribe(request, infobase_->opened()->schema());
     } catch (const InvalidRequest& invalid) {
         setError(reply, ErrorCode::BadRequest, invalid.what());
         return;
@@ -567,13 +562,13 @@ asio::awaitable<void> Session::changeForms(const v1::ChangeForms& request, v1::E
     }
     protocol::FormChanges changes;
     try {
-        changes = readChangeForms(request, server_.schema);
+        changes = readChangeForms(request, infobase_->opened()->schema());
     } catch (const InvalidRequest& invalid) {
         setError(reply, ErrorCode::BadRequest, invalid.what());
         co_return;
     }
 
-    auto action = [&schema = server_.schema, user = user_->id,
+    auto action = [&schema = infobase_->opened()->schema(), user = user_->id,
                    changes = std::move(changes)](ConnectionPool& pool) {
         return changeOpenForms(pool, schema, user, changes);
     };
@@ -595,12 +590,12 @@ asio::awaitable<void> Session::postpone(const v1::Postpone& request, v1::Envelop
     }
     PostponeRequest asked;
     try {
-        asked = readPostpone(request, server_.schema);
+        asked = readPostpone(request, infobase_->opened()->schema());
     } catch (const InvalidRequest& invalid) {
         setError(reply, ErrorCode::BadRequest, invalid.what());
         co_return;
     }
-    auto action = [&schema = server_.schema, user = user_->id,
+    auto action = [&schema = infobase_->opened()->schema(), user = user_->id,
                    asked = std::move(asked)](ConnectionPool& pool) {
         return server::postpone(pool, schema, user, asked.id, asked.draft, asked.replaces);
     };
@@ -627,9 +622,8 @@ asio::awaitable<void> Session::fetchPostponed(const v1::FetchPostponed& request,
         setError(reply, ErrorCode::BadRequest, invalid.what());
         co_return;
     }
-    auto action = [&schema = server_.schema, user = user_->id, id](ConnectionPool& pool) {
-        return readPostponed(pool, schema, user, id);
-    };
+    auto action = [&schema = infobase_->opened()->schema(), user = user_->id,
+                   id](ConnectionPool& pool) { return readPostponed(pool, schema, user, id); };
     const auto found =
         co_await perform(std::move(action), "Не удалось прочитать отложенную запись: ", reply);
     if (found) {
@@ -644,12 +638,12 @@ asio::awaitable<void> Session::list(const v1::List& request, v1::Envelope& reply
     }
     kernel::ListQuery query;
     try {
-        query = readListQuery(request, server_.schema);
+        query = readListQuery(request, infobase_->opened()->schema());
     } catch (const InvalidRequest& invalid) {
         setError(reply, ErrorCode::BadRequest, invalid.what());
         co_return;
     }
-    auto action = [&schema = server_.schema, user = user_->id,
+    auto action = [&schema = infobase_->opened()->schema(), user = user_->id,
                    query = std::move(query)](ConnectionPool& pool) {
         try {
             return listRecords(pool, schema, user, query);

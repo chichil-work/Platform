@@ -6,6 +6,7 @@
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/Version.hpp>
+#include <platform/protocol/Protocol.hpp>
 #include <platform/storage/Accounts.hpp>
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/DatabaseServer.hpp>
@@ -17,8 +18,8 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -189,16 +190,13 @@ void insertInfobase(storage::Transaction& transaction, const storage::SqlDialect
 // Копию, сделанную более новой версией модуля, эта сборка не поймёт (D-075). Копию с модулем,
 // которого у сборки нет, восстановить можно, но база будет закрыта, пока его нет на сервере
 // (D-089).
-void requireKnownModuleVersions(const BackupHeader& header, const storage::Target& target) {
+void requireKnownModuleVersions(const BackupHeader& header, const InfobaseModules& modules) {
     for (const BackupModule& saved : header.modules) {
-        const auto found = std::find_if(
-            target.modules.begin(), target.modules.end(),
-            [&](const storage::ModuleUpdates& updates) { return updates.module == saved.name; });
-        if (found != target.modules.end() && saved.version > found->version) {
+        const std::optional<int> version = modules.version(saved.name);
+        if (version && saved.version > *version) {
             throw StorageError("Копия сделана более новой версией модуля " + saved.name +
                                " (версия " + std::to_string(saved.version) + ", у сервера " +
-                               std::to_string(found->version) +
-                               "). Восстановите её сервером новее");
+                               std::to_string(*version) + "). Восстановите её сервером новее");
         }
     }
 }
@@ -241,7 +239,18 @@ Infobase newInfobase(const std::string& name, const std::string& locale) {
     return infobase;
 }
 
+std::string describeProblems(const ModuleSet& modules) {
+    std::string text;
+    for (const std::string& problem : modules.problems) {
+        text += (text.empty() ? "" : "\n") + problem;
+    }
+    return text;
+}
+
 std::string describeFailure(const InfobaseStatus& status) {
+    if (status.state == InfobaseState::WrongModules) {
+        return describeProblems(status.modules);
+    }
     if (status.state != InfobaseState::TablesDiffer) {
         return status.error;
     }
@@ -256,8 +265,9 @@ std::string describeFailure(const InfobaseStatus& status) {
 } // namespace
 
 InfobaseManager::InfobaseManager(std::unique_ptr<storage::DatabaseServer> server,
-                                 Configuration configuration, std::string catalogDatabase)
-    : server_(std::move(server)), configuration_(std::move(configuration)),
+                                 std::unique_ptr<const InfobaseModules> modules,
+                                 std::string catalogDatabase)
+    : server_(std::move(server)), modules_(std::move(modules)),
       catalogDatabase_(std::move(catalogDatabase)) {}
 
 std::vector<Infobase> InfobaseManager::list() {
@@ -267,13 +277,16 @@ std::vector<Infobase> InfobaseManager::list() {
 
 void InfobaseManager::create(const std::string& name, const std::string& locale) {
     const Infobase infobase = newInfobase(name, locale);
-
     const auto catalog = openCatalog();
     const auto transaction = catalog->begin();
     // Чтобы два администратора не создали одну и ту же базу одновременно.
     transaction->lockDatabase();
     if (findInfobase(readInfobases(*transaction, catalog->dialect()), name) != nullptr) {
         throw StorageError("Информационная база \"" + name + "\" уже есть");
+    }
+    // У новой базы файла настроек может ещё не быть: об этом - до её создания в СУБД.
+    if (const ModuleSet modules = modules_->select(name, {}); !modules.configuration) {
+        throw StorageError(describeProblems(modules));
     }
     if (server_->databaseExists(infobase.database)) {
         throw StorageError("В СУБД уже есть база \"" + infobase.database +
@@ -386,8 +399,7 @@ RestoreReport InfobaseManager::restore(const std::string& name, const std::files
     RestoreReport report;
     report.backup = readBackup(file);
     const BackupHeader& header = report.backup.header;
-    requireKnownModuleVersions(header,
-                               storage::targetOf(configuration_.schema, configuration_.modules));
+    requireKnownModuleVersions(header, *modules_);
     report.replaces = current.has_value();
     if (current && policy == DataLossPolicy::Ask) {
         report.needsConfirmation = true;
@@ -441,50 +453,6 @@ InfobaseStatus InfobaseManager::check(const std::string& name) {
     return updateTables(existing(name), DataLossPolicy::Ask, Mode::Check).status;
 }
 
-InfobaseStatus InfobaseManager::removeModules(const std::string& name,
-                                              const std::vector<std::string>& modules,
-                                              DataLossPolicy policy) {
-    const Infobase infobase = existing(name);
-    std::vector<std::string> missing;
-    // Проверки вне updateTables: ошибка в именах - исключение, а не состояние Failed.
-    {
-        const auto connection = server_->connect(infobase.database);
-        const auto transaction = connection->begin();
-        const storage::Target target =
-            storage::targetOf(configuration_.schema, configuration_.modules);
-        missing = storage::missingModules(*transaction, connection->dialect(), target);
-        for (const std::string& module : modules) {
-            if (std::find(missing.begin(), missing.end(), module) != missing.end()) {
-                continue;
-            }
-            const bool onServer = std::any_of(
-                target.modules.begin(), target.modules.end(),
-                [&module](const storage::ModuleUpdates& item) { return item.module == module; });
-            if (onServer) {
-                throw StorageError("Модуль " + module +
-                                   " есть на сервере, убрать его из базы нельзя");
-            }
-            throw StorageError("В базе " + name + " нет модуля " + module);
-        }
-    }
-    const std::set<std::string> named(modules.begin(), modules.end());
-    std::string unnamed;
-    for (const std::string& module : missing) {
-        if (named.count(module) == 0) {
-            unnamed += (unnamed.empty() ? "" : ", ") + module;
-        }
-    }
-    // Иначе вместе с названными пропали бы поля и этих модулей.
-    if (!unnamed.empty()) {
-        throw StorageError("На сервере нет и других модулей базы " + name + ": " + unnamed +
-                           ". Верните их на сервер или назовите в этой же команде");
-    }
-    // Названы ровно отсутствующие модули, а в missing нет повторов.
-    return updateTables(infobase, policy,
-                        policy == DataLossPolicy::Ask ? Mode::Check : Mode::Update, missing)
-        .status;
-}
-
 std::vector<InfobaseStatus> InfobaseManager::updateAll() {
     std::vector<InfobaseStatus> statuses;
     for (const Infobase& infobase : list()) {
@@ -504,6 +472,13 @@ OpenedInfobases InfobaseManager::openAll(std::size_t poolSize) {
     }
     return opened;
 }
+
+OpenInfobase::OpenInfobase(Infobase infobase, std::shared_ptr<const Configuration> configuration,
+                           std::unique_ptr<storage::Connection> lock,
+                           ConnectionPool::Connect connect, std::size_t poolSize)
+    : infobase_(std::move(infobase)), configuration_(std::move(configuration)),
+      fingerprint_(protocol::schemaFingerprint(configuration_->schema)), lock_(std::move(lock)),
+      pool_(std::move(connect), poolSize) {}
 
 bool OpenInfobase::checkLock() noexcept {
     const std::lock_guard guard(lockMutex_);
@@ -535,8 +510,9 @@ OpenedInfobase InfobaseManager::openOne(const Infobase& infobase, std::size_t po
         auto connect = [server = server_, database = infobase.database] {
             return server->connect(database);
         };
-        opened.infobase = std::make_unique<OpenInfobase>(infobase, std::move(updated.connection),
-                                                         std::move(connect), poolSize);
+        opened.infobase = std::make_unique<OpenInfobase>(
+            infobase, opened.status.modules.configuration, std::move(updated.connection),
+            std::move(connect), poolSize);
     }
     return opened;
 }
@@ -622,8 +598,9 @@ std::string InfobaseManager::setPassword(const std::string& name, const std::str
 
 std::vector<storage::DeletedColumn> InfobaseManager::deletedColumns(const std::string& name) {
     const auto connection = server_->connect(existing(name).database);
-    return storage::deletedColumns(*connection->begin(), connection->dialect(),
-                                   configuration_.schema);
+    const auto transaction = connection->begin();
+    const auto configuration = configurationOf(name, *transaction, connection->dialect());
+    return storage::deletedColumns(*transaction, connection->dialect(), configuration->schema);
 }
 
 storage::MoveCounts InfobaseManager::moveColumn(const std::string& name,
@@ -631,31 +608,33 @@ storage::MoveCounts InfobaseManager::moveColumn(const std::string& name,
                                                 DataLossPolicy policy) {
     const auto connection = server_->connect(existing(name).database);
     const auto transaction = connection->begin();
+    const auto configuration = configurationOf(name, *transaction, connection->dialect());
     if (policy == DataLossPolicy::Ask) {
-        return storage::planMove(*transaction, connection->dialect(), configuration_.schema, move);
+        return storage::planMove(*transaction, connection->dialect(), configuration->schema, move);
     }
     requireTablesLock(*transaction, name);
     // Чтобы два администратора не переносили одновременно.
     transaction->lockDatabase();
     const storage::MoveCounts counts = storage::moveColumn(
-        *transaction, connection->dialect(), configuration_.schema, move, kernel::kSystemUserId);
+        *transaction, connection->dialect(), configuration->schema, move, kernel::kSystemUserId);
     transaction->commit();
     return counts;
 }
 
 DemoDataReport InfobaseManager::addDemoData(const std::string& name) {
-    const std::vector<storage::AuthoredCommit> steps =
-        configuration_.demoData ? configuration_.demoData(configuration_.schema)
-                                : std::vector<storage::AuthoredCommit>{};
-    if (steps.empty() || steps.front().commit.changes.empty()) {
-        throw StorageError("У установленных модулей нет демо-данных");
-    }
     const auto connection = server_->connect(existing(name).database);
     const auto transaction = connection->begin();
     requireTablesLock(*transaction, name);
+    const auto configuration = configurationOf(name, *transaction, connection->dialect());
+    const std::vector<storage::AuthoredCommit> steps =
+        configuration->demoData ? configuration->demoData(configuration->schema)
+                                : std::vector<storage::AuthoredCommit>{};
+    if (steps.empty() || steps.front().commit.changes.empty()) {
+        throw StorageError("У модулей базы " + name + " нет демо-данных");
+    }
     // Чтобы два администратора не добавили демо-данные одновременно.
     transaction->lockDatabase();
-    storage::RecordStorage records(*transaction, connection->dialect(), configuration_.schema);
+    storage::RecordStorage records(*transaction, connection->dialect(), configuration->schema);
 
     DemoDataReport report;
     const kernel::ChangeSet& first = steps.front().commit.changes.front();
@@ -772,9 +751,18 @@ void InfobaseManager::addRestored(const Infobase& infobase) {
     transaction->commit();
 }
 
-InfobaseManager::Updated
-InfobaseManager::updateTables(const Infobase& infobase, DataLossPolicy policy, Mode mode,
-                              const std::vector<std::string>& removedModules) {
+std::shared_ptr<const Configuration>
+InfobaseManager::configurationOf(const std::string& name, storage::Transaction& transaction,
+                                 const storage::SqlDialect& dialect) const {
+    ModuleSet modules = modules_->select(name, storage::storedModules(transaction, dialect));
+    if (!modules.configuration) {
+        throw StorageError(describeProblems(modules));
+    }
+    return std::move(modules.configuration);
+}
+
+InfobaseManager::Updated InfobaseManager::updateTables(const Infobase& infobase,
+                                                       DataLossPolicy policy, Mode mode) {
     Updated updated{InfobaseStatus{infobase}, nullptr};
     InfobaseStatus& status = updated.status;
     try {
@@ -790,13 +778,23 @@ InfobaseManager::updateTables(const Infobase& infobase, DataLossPolicy policy, M
             status.state = InfobaseState::Busy;
             return updated;
         }
-        storage::Target target = storage::targetOf(configuration_.schema, configuration_.modules);
-        target.removedModules = removedModules;
-        status.missingModules = storage::missingModules(*transaction, connection.dialect(), target);
-        if (!status.missingModules.empty()) {
-            status.state = InfobaseState::MissingModules;
+        const std::vector<std::string> stored =
+            storage::storedModules(*transaction, connection.dialect());
+        status.modules = modules_->select(infobase.name, stored);
+        if (!status.modules.configuration) {
+            status.state = InfobaseState::WrongModules;
             return updated;
         }
+        const Configuration& configuration = *status.modules.configuration;
+        storage::Target target = storage::targetOf(configuration.schema, configuration.modules);
+        std::copy_if(stored.begin(), stored.end(), std::back_inserter(target.removedModules),
+                     [&target](const std::string& module) {
+                         return std::none_of(target.modules.begin(), target.modules.end(),
+                                             [&module](const storage::ModuleUpdates& item) {
+                                                 return item.module == module;
+                                             });
+                     });
+        status.disabledModules = target.removedModules;
         status.report = storage::reorganize(*transaction, connection.dialect(), target);
         for (const storage::TableDifference& difference : status.report.differences) {
             status.differences.push_back(storage::describeDifference(difference));
@@ -811,7 +809,8 @@ InfobaseManager::updateTables(const Infobase& infobase, DataLossPolicy policy, M
             status.state = InfobaseState::NeedsUpdate;
             return updated;
         }
-        if (!status.report.losses.empty() && policy == DataLossPolicy::Ask) {
+        const bool asks = !status.report.losses.empty() || !status.disabledModules.empty();
+        if (asks && policy == DataLossPolicy::Ask) {
             // Транзакция не зафиксирована: все изменения откатятся.
             status.state = InfobaseState::NeedsConfirmation;
             return updated;

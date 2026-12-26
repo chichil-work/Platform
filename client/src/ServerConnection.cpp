@@ -224,10 +224,10 @@ ServerInfo ServerConnection::serverInfo() {
     return readServerInfo(state_->request(serverInfoRequest()));
 }
 
-void ServerConnection::openInfobase(const std::string& name, const kernel::Schema& schema) {
+OpenedInfobase ServerConnection::openInfobase(const std::string& name, const SchemaOf& schemaOf) {
     // Сервер другой версии может не понять Handshake, а ServerInfo не меняется никогда.
     requireSameVersion(serverInfo());
-    readHandshakeAccepted(state_->request(handshakeRequest(name, schema)));
+    return readHandshakeAccepted(state_->request(handshakeRequest(name)), schemaOf);
 }
 
 User ServerConnection::login(const std::string& login, const std::string& password) {

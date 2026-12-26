@@ -25,9 +25,9 @@ ServerInfo readServerInfo(const protocol::v1::Envelope& reply);
 // Клиент другой версии не работает: ServerError с кодом VersionMismatch (D-071).
 void requireSameVersion(const ServerInfo& server);
 
-protocol::v1::Envelope handshakeRequest(const std::string& infobase, const kernel::Schema& schema);
-// Номер открытия базы (D-093).
-kernel::Uuid readHandshakeAccepted(const protocol::v1::Envelope& reply);
+protocol::v1::Envelope handshakeRequest(const std::string& infobase);
+// Собирает схему базы и сверяет её отпечаток: ServerError с кодом SchemaMismatch (D-064).
+OpenedInfobase readHandshakeAccepted(const protocol::v1::Envelope& reply, const SchemaOf& schemaOf);
 
 protocol::v1::Envelope authRequest(const std::string& login, const std::string& password);
 User readUser(const protocol::v1::Envelope& reply);

@@ -41,10 +41,9 @@ public:
     // Строка в вывод сервера. Вызывается из разных потоков.
     using Log = std::function<void(const std::string&)>;
 
-    // Занимает адрес и читает сертификат: NetworkError. registry и configuration должны жить
-    // дольше.
-    NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry,
-                  const Configuration& configuration, Log log, NetworkTimeouts timeouts = {});
+    // Занимает адрес и читает сертификат: NetworkError. registry должен жить дольше.
+    NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry, Log log,
+                  NetworkTimeouts timeouts = {});
     NetworkServer(const NetworkServer&) = delete;
     NetworkServer& operator=(const NetworkServer&) = delete;
     // Останавливает, если не остановлен.

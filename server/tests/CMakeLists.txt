@@ -3,6 +3,7 @@ platform_add_test(
     SOURCES
         AsyncConnectionTest.cpp
         CommandLineTest.cpp
+        ConfiguredModulesTest.cpp
         ConnectionPoolTest.cpp
         ConsoleClientTest.cpp
         InfobaseManagerTest.cpp
@@ -18,7 +19,7 @@ platform_add_test(
         platform::transport
 )
 
-platform_asio_sources(AsyncConnectionTest.cpp ConsoleClientTest.cpp NetworkServerTest.cpp
+platform_asio_sources(AsyncConnectionTest.cpp ConfiguredModulesTest.cpp ConsoleClientTest.cpp NetworkServerTest.cpp
     WorkspaceTest.cpp)
 
 # Серверная часть модуля для тестов, общая - в kernel/tests/sample.

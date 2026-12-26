@@ -6,6 +6,7 @@ platform_add_test(
         AsyncConnectionTest.cpp
         ConsoleInputTest.cpp
         DraftsTest.cpp
+        SameSchema.hpp
         StubServer.hpp
         TestCertificate.hpp
         TestFolder.hpp

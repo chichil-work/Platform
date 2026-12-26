@@ -45,6 +45,8 @@ sudo -u postgres createuser --createdb "$USER"
 
 ## Запуск
 
+У каждой базы свой набор модулей. Его задаёт файл `infobases/ИМЯ.conf` рядом с файлом настроек сервера, для базы `demo` — `/etc/platform/infobases/demo.conf` со строкой `modules = trade`. Без этого файла базу не создать, сервер напечатает его образец. Как держать настройки в своём каталоге — `docs/guide.html`, «Настройки, один раз».
+
 ```bash
 ./build/debug/bin/platform_server create-infobase demo   # один раз
 ./build/debug/bin/platform_server run        # уходит в фон, терминал свободен
@@ -54,7 +56,7 @@ sudo -u postgres createuser --createdb "$USER"
 ./build/debug/bin/platform_client connect АДРЕС ПОРТ СЕРТИФИКАТ demo admin   # работать с записями
 ```
 
-Клиентов по сети сервер принимает, если в файле настроек есть `certificate` и `key`; как их создать — `docs/guide.html`, «Проверить подключение по сети».
+Клиентов по сети сервер принимает, если в файле настроек есть `certificate` и `key`; как их создать — там же.
 
 Все команды сервера: `platform_server help`, подробно — `docs/admin.html`.
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "InfobaseManager.hpp"
 #include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
@@ -29,6 +30,7 @@ public:
 // Неотправленные уведомления соединения: (Record, id) и самая новая версия.
 using ChangeQueue = std::map<std::pair<std::string, kernel::Uuid>, std::int64_t>;
 
+void setHandshakeAccepted(protocol::v1::Envelope& reply, const OpenInfobase& infobase);
 void setError(protocol::v1::Envelope& reply, protocol::ErrorCode code, const std::string& message);
 
 // InvalidRequest: записей больше предела, неверный id или Record не из schema.

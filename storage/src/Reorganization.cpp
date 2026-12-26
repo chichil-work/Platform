@@ -86,7 +86,7 @@ void validate(const Target& target) {
     }
     for (const std::string& module : target.removedModules) {
         if (!kernel::isValidModuleName(module) || !modules.insert(module).second) {
-            throw StorageError("Убираемый модуль \"" + module +
+            throw StorageError("Выключаемый модуль \"" + module +
                                "\": неверное или повторное имя, или модуль есть в описании");
         }
     }
@@ -195,7 +195,7 @@ private:
     // Время записи в служебную таблицу: одно на всю реорганизацию.
     std::optional<std::string> now() const { return dialect_.toText(startedAt_); }
 
-    // Таблица модулей target, в том числе убираемых, кроме служебных: только такие реорганизация
+    // Таблица модулей target, в том числе выключаемых, кроме служебных: только такие реорганизация
     // трогает.
     bool isOwned(const std::string& table) const {
         return !isServiceTable(table) &&
@@ -764,7 +764,7 @@ private:
         }
     }
 
-    // Без строки в platform__module база снова открывается без убранного модуля (D-089).
+    // Модуля нет в platform__module - его нет и в наборе базы (D-116).
     void forgetModules() {
         std::set<std::string> stored;
         for (const Transaction::Row& row :
@@ -774,7 +774,7 @@ private:
         for (const std::string& module : target_.removedModules) {
             if (stored.count(module) > 0) {
                 transaction_.query(dialect_.deleteByKeys(kModuleTable, {"module"}), {module});
-                act("модуль " + module + " убран из базы");
+                act("модуль " + module + " выключен");
             }
         }
     }
@@ -880,24 +880,15 @@ Target targetOf(const kernel::Schema& schema, std::vector<ModuleUpdates> updates
     return target;
 }
 
-std::vector<std::string> missingModules(Transaction& transaction, const SqlDialect& dialect,
-                                        const Target& target) {
-    if (!transaction.tableExists(kModuleTable)) {
-        return {};
-    }
-    std::set<std::string> known(target.removedModules.begin(), target.removedModules.end());
-    for (const ModuleUpdates& module : target.modules) {
-        known.insert(module.module);
-    }
-    std::vector<std::string> missing;
-    for (const Transaction::Row& row :
-         transaction.query(dialect.selectRows(kModuleTable, {"module"}, {"module"}))) {
-        std::string module = row.at(0).value();
-        if (known.count(module) == 0) {
-            missing.push_back(std::move(module));
+std::vector<std::string> storedModules(Transaction& transaction, const SqlDialect& dialect) {
+    std::vector<std::string> modules;
+    if (transaction.tableExists(kModuleTable)) {
+        for (const Transaction::Row& row :
+             transaction.query(dialect.selectRows(kModuleTable, {"module"}, {"module"}))) {
+            modules.push_back(row.at(0).value());
         }
     }
-    return missing;
+    return modules;
 }
 
 // Новые колонки добавлять без notNull: в строках, записанных старой сборкой, значений нет.

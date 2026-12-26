@@ -2,6 +2,7 @@
 
 #include "InfobaseManager.hpp"
 #include "PlatformUpdates.hpp"
+#include "SameModules.hpp"
 #include "TestDatabase.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <exception>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -36,12 +38,17 @@ protected:
             std::move(updates.begin(), updates.end(), all.begin() + 1);
             updates = std::move(all);
         }
-        return InfobaseManager(server(), {std::move(schema), std::move(updates)}, catalog_);
+        return manager(Configuration{std::move(schema), std::move(updates)});
     }
 
-    // Готовая конфигурация, например из loadInstalledModules().
+    // Готовая конфигурация, например из configurationOf().
     InfobaseManager manager(Configuration configuration) {
-        return InfobaseManager(server(), std::move(configuration), catalog_);
+        return manager(std::make_unique<SameModules>(std::move(configuration)));
+    }
+
+    // У каждой базы свой набор модулей.
+    InfobaseManager manager(std::unique_ptr<const InfobaseModules> modules) {
+        return InfobaseManager(server(), std::move(modules), catalog_);
     }
 
     std::string query(const std::string& infobase, const std::string& sql) {
