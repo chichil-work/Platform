@@ -6,7 +6,7 @@
 #include <string>
 #include <system_error>
 
-namespace platform::server::test {
+namespace platform::client::test {
 
 // Пустой временный каталог. Деструктор удаляет его вместе с содержимым.
 class TestFolder {
@@ -26,4 +26,4 @@ private:
                                         ("platform_test_" + kernel::Uuid::generateV7().toString());
 };
 
-} // namespace platform::server::test
+} // namespace platform::client::test

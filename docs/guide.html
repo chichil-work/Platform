@@ -220,7 +220,7 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <p>Ничего не напечаталось — установка не закончена или чего-то не хватает. Недостающее добавляется к готовой установке, например Clang:</p>
   <pre>Start-Process -Verb RunAs "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" -ArgumentList 'modify --installPath "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools" --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --passive --norestart'</pre>
   <h3 id="windows-build">4. Сборка и тесты</h3>
-  <p>Собираются клиент, ядро, протокол и описания модулей. Сервер — только на Linux, тестов клиента под Windows пока нет: они появятся в подзадаче 5.5.</p>
+  <p>Собираются клиент, ядро, протокол и описания модулей. Сервер — только на Linux, поэтому из тестов клиента здесь идут те, которым он не нужен: соединение, черновики, разбор команд.</p>
   <p>В меню «Пуск» откройте <code>x64 Native Tools Command Prompt for VS</code>: в этом окне уже настроены компилятор, CMake, Ninja и vcpkg. В обычном PowerShell пресеты не работают. Перейдите в каталог проекта и соберите:</p>
   <pre>cd /d Z:\путь\к\Platform
 cmake --preset windows-debug &amp;&amp; cmake --build --preset windows-debug &amp;&amp; ctest --preset windows-debug</pre>

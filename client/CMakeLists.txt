@@ -60,3 +60,7 @@ target_link_libraries(platform_client PRIVATE platform::client_console)
 platform_use_utf8(platform_client)
 platform_set_warnings(platform_client)
 platform_enable_sanitizers(platform_client)
+
+if(PLATFORM_BUILD_TESTS)
+    add_subdirectory(tests)
+endif()

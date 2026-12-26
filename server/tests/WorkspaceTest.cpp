@@ -23,9 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <functional>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -53,6 +51,7 @@ using platform::client::User;
 using platform::client::waitReply;
 using platform::client::Workspace;
 using platform::client::WorkspaceError;
+using platform::client::test::TestFolder;
 using platform::kernel::Comparison;
 using platform::kernel::Decimal;
 using platform::kernel::ListPage;
@@ -72,7 +71,6 @@ using platform::server::installedModules;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
-using platform::server::test::TestFolder;
 using platform::server::test::TestProxy;
 
 namespace {
@@ -459,16 +457,8 @@ TEST_F(InfobaseTest, WorkspaceKeepsDrafts) {
     const RecordKey nut = desk->workspace.create("trade_product");
     desk->set(nut, "title", text("Гайка М8"));
     {
-        SCOPED_TRACE("черновики пишутся сами, в файлах ничего не прочитать");
+        SCOPED_TRACE("черновики пишутся сами");
         EXPECT_TRUE(desk->waitUntil([&folder] { return draftsIn(folder).size() == 2; }));
-        for (const std::filesystem::path& file : draftsIn(folder)) {
-            std::ifstream input(file, std::ios::binary);
-            const std::string bytes{std::istreambuf_iterator<char>(input),
-                                    std::istreambuf_iterator<char>()};
-            EXPECT_FALSE(bytes.empty());
-            EXPECT_EQ(bytes.find("Гайка"), std::string::npos);
-            EXPECT_EQ(bytes.find("trade_product"), std::string::npos);
-        }
     }
     {
         SCOPED_TRACE("черновики работающей программы и другого пользователя не открываются");

@@ -1,12 +1,10 @@
 #include "Console.hpp"
-#include "ConsoleInput.hpp"
 #include "InfobaseTest.hpp"
 #include "InstalledModules.hpp"
 #include "RunningServer.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
 #include <platform/kernel/PlatformModule.hpp>
-#include <platform/kernel/RecordList.hpp>
 
 #include <gtest/gtest.h>
 
@@ -19,20 +17,14 @@
 
 using platform::client::Console;
 using platform::client::ConsoleOptions;
-using platform::client::parseList;
 using platform::client::runConsole;
-using platform::client::UsageError;
-using platform::client::words;
-using platform::kernel::Comparison;
+using platform::client::test::TestFolder;
 using platform::kernel::kRegularUserId;
-using platform::kernel::ListQuery;
-using platform::kernel::Value;
 using platform::server::InfobaseManager;
 using platform::server::installedModules;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
-using platform::server::test::TestFolder;
 using platform::server::test::TestProxy;
 
 namespace {
@@ -85,48 +77,6 @@ std::string createIn(Dialog& dialog, const std::string& record) {
 }
 
 } // namespace
-
-// Как набранное в команде list становится запросом.
-TEST(ConsoleInput, ParsesList) {
-    const platform::kernel::Schema schema = installedModules().schema;
-    const auto parse = [&schema](const std::string& line) {
-        return parseList(words(line), schema);
-    };
-    const ListQuery usual = parse("list trade_product");
-    EXPECT_EQ(usual.fields, (std::vector<std::string>{"title", "unit"}));
-    EXPECT_EQ(usual.sort.field, "created_at");
-    EXPECT_TRUE(usual.sort.descending);
-    EXPECT_FALSE(usual.withDeleted);
-    EXPECT_TRUE(usual.conditions.empty());
-
-    const ListQuery query = parse("list trade_receipt date>2026-12-01 date<2026-12-31 "
-                                  "comment~\"два слова\" comment!=а=б warehouse= warehouse!= "
-                                  "sort:-date fields:date,comment rows:5 deleted");
-    const std::vector<std::pair<std::string, Comparison>> expected = {
-        {"date", Comparison::Greater},     {"date", Comparison::Less},
-        {"comment", Comparison::Contains}, {"comment", Comparison::NotEqual},
-        {"warehouse", Comparison::Empty},  {"warehouse", Comparison::NotEmpty},
-    };
-    ASSERT_EQ(query.conditions.size(), expected.size());
-    for (std::size_t i = 0; i < expected.size(); ++i) {
-        EXPECT_EQ(query.conditions[i].field, expected[i].first);
-        EXPECT_EQ(query.conditions[i].comparison, expected[i].second) << i;
-    }
-    EXPECT_EQ(query.conditions[2].value, Value(std::string("два слова")));
-    EXPECT_EQ(query.conditions[3].value, Value(std::string("а=б")));
-    EXPECT_EQ(query.sort.field, "date");
-    EXPECT_TRUE(query.sort.descending);
-    EXPECT_FALSE(parse("list trade_receipt sort:date").sort.descending);
-    EXPECT_EQ(query.fields, (std::vector<std::string>{"date", "comment"}));
-    EXPECT_EQ(query.limit, 5U);
-    EXPECT_TRUE(query.withDeleted);
-
-    for (const char* wrong : {"list", "list trade_receipt date", "list trade_receipt =1",
-                              "list trade_receipt date!1", "list trade_receipt date>",
-                              "list trade_receipt weight=1", "list trade_receipt rows:501"}) {
-        EXPECT_THROW(parse(wrong), UsageError) << wrong;
-    }
-}
 
 // Список, конфликт, несколько открытых записей, в том числе на двух терминалах, обрыв связи,
 // уведомление и отказ в правах - через команды консольного клиента.

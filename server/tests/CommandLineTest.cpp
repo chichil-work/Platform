@@ -26,6 +26,7 @@
 #include <variant>
 #include <vector>
 
+using platform::client::test::TestFolder;
 using platform::kernel::FieldSet;
 using platform::kernel::FieldType;
 using platform::server::BackupContents;
@@ -37,7 +38,6 @@ using platform::server::runCommand;
 using platform::server::RunEnvironment;
 using platform::server::runInBackground;
 using platform::server::test::InfobaseTest;
-using platform::server::test::TestFolder;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
 

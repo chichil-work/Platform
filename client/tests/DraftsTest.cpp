@@ -1,5 +1,6 @@
 #include "Drafts.hpp"
 
+#include "TestFolder.hpp"
 #include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/Record.hpp>
@@ -12,13 +13,19 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 using platform::client::Draft;
+using platform::client::DraftStore;
 using platform::client::RestoredDraft;
 using platform::client::restoreDraft;
+using platform::client::test::TestFolder;
 using platform::kernel::DateTime;
 using platform::kernel::FieldSet;
 using platform::kernel::FieldType;
@@ -47,6 +54,16 @@ Value text(const std::string& value) {
 
 Value integer(std::int64_t value) {
     return Value(value);
+}
+
+std::vector<std::filesystem::path> filesIn(const std::filesystem::path& root) {
+    std::vector<std::filesystem::path> files;
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(root)) {
+        if (entry.path().extension() == ".draft") {
+            files.push_back(entry.path());
+        }
+    }
+    return files;
 }
 
 } // namespace
@@ -116,5 +133,66 @@ TEST(Drafts, FollowSchemaChanges) {
         SCOPED_TRACE("Record убрали");
         const Schema other = schemaOf({"trade_unit", FieldSet({{"title", FieldType::text()}})});
         EXPECT_THROW(restoreDraft(other, draft), KernelError);
+    }
+}
+
+// Черновики зашифрованы и принадлежат одной программе, пока она работает (D-092).
+TEST(Drafts, FilesPassToNextProgram) {
+    const Schema schema = schemaOf({"trade_product", FieldSet({{"title", FieldType::text()}})});
+    Record record = Record::create(schema.get("trade_product"));
+    const auto titled = [&record](const std::string& title) {
+        record.set("title", text(title));
+        Draft draft;
+        draft.changes = record.collectChanges();
+        return draft;
+    };
+    const TestFolder folder;
+    const std::filesystem::path root = folder.path() / "черновики";
+    const std::string key(32, 'k');
+    const std::string place = "127.0.0.1:7430/demo";
+    const Uuid file = Uuid::generateV7();
+    const Draft bolt = titled("Болт");
+    const Draft nut = titled("Гайка");
+
+    std::optional<DraftStore> store(std::in_place, root, key, place);
+    store->write(file, bolt);
+    {
+        SCOPED_TRACE("в файле ничего не прочитать");
+        const std::vector<std::filesystem::path> files = filesIn(root);
+        ASSERT_EQ(files.size(), 1U);
+        std::ifstream input(files[0], std::ios::binary);
+        const std::string bytes{std::istreambuf_iterator<char>(input),
+                                std::istreambuf_iterator<char>()};
+        EXPECT_FALSE(bytes.empty());
+        EXPECT_EQ(bytes.find("Болт"), std::string::npos);
+        EXPECT_EQ(bytes.find("trade_product"), std::string::npos);
+    }
+    {
+        SCOPED_TRACE("программа работает: другая её черновики не забирает");
+        EXPECT_TRUE(DraftStore(root, key, place).load().empty());
+        store->write(file, nut);
+        ASSERT_EQ(store->load().size(), 1U);
+    }
+    {
+        SCOPED_TRACE("завершилась: забирает следующая, но не у другого пользователя");
+        store.reset();
+        EXPECT_TRUE(DraftStore(root, std::string(32, 'x'), place).load().empty());
+        store.emplace(root, key, place);
+        const std::vector<DraftStore::Stored> stored = store->load();
+        ASSERT_EQ(stored.size(), 1U);
+        EXPECT_EQ(stored[0].file, file);
+        ASSERT_TRUE(stored[0].draft.has_value());
+        EXPECT_EQ(stored[0].draft->changes, nut.changes);
+    }
+    {
+        SCOPED_TRACE("файл повреждён");
+        const std::vector<std::filesystem::path> files = filesIn(root);
+        ASSERT_EQ(files.size(), 1U);
+        std::filesystem::resize_file(files[0], std::filesystem::file_size(files[0]) - 1);
+        const std::vector<DraftStore::Stored> stored = store->load();
+        ASSERT_EQ(stored.size(), 1U);
+        EXPECT_FALSE(stored[0].draft.has_value());
+        EXPECT_TRUE(std::filesystem::exists(store->reject(file)));
+        EXPECT_TRUE(store->load().empty());
     }
 }

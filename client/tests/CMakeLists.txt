@@ -1,0 +1,18 @@
+# Тесты без сервера и PostgreSQL, одни и те же для Linux и Windows (D-111). Остальные тесты клиента -
+# в server/tests.
+platform_add_test(
+    NAME platform_client_tests
+    SOURCES
+        AsyncConnectionTest.cpp
+        ConsoleInputTest.cpp
+        DraftsTest.cpp
+        StubServer.hpp
+        TestCertificate.hpp
+        TestFolder.hpp
+    LIBS
+        platform::client_console
+        platform::client_core
+        platform::transport
+)
+
+platform_asio_sources(AsyncConnectionTest.cpp)

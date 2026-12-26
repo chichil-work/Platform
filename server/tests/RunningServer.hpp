@@ -12,6 +12,8 @@
 
 namespace platform::server::test {
 
+using client::test::TestCertificate;
+
 // Сервер на свободном порту 127.0.0.1. Чтобы клиент узнал сервер после перезапуска, новому передают
 // сертификат прежнего.
 class RunningServer {

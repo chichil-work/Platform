@@ -15,7 +15,7 @@
 #include <string>
 #include <system_error>
 
-namespace platform::server::test {
+namespace platform::client::test {
 
 // Самоподписанный сертификат для 127.0.0.1 и его ключ во временном каталоге. Он же - файл
 // доверенных сертификатов клиента. Деструктор удаляет каталог.
@@ -84,4 +84,4 @@ private:
         ("platform_test_" + kernel::Uuid::generateV7().toString());
 };
 
-} // namespace platform::server::test
+} // namespace platform::client::test
