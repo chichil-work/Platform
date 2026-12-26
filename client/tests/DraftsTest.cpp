@@ -12,10 +12,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <optional>
 #include <string>
 #include <utility>
@@ -160,9 +160,10 @@ TEST(Drafts, FilesPassToNextProgram) {
         SCOPED_TRACE("в файле ничего не прочитать");
         const std::vector<std::filesystem::path> files = filesIn(root);
         ASSERT_EQ(files.size(), 1U);
+        std::string bytes(static_cast<std::size_t>(std::filesystem::file_size(files[0])), '\0');
         std::ifstream input(files[0], std::ios::binary);
-        const std::string bytes{std::istreambuf_iterator<char>(input),
-                                std::istreambuf_iterator<char>()};
+        input.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        ASSERT_TRUE(input);
         EXPECT_FALSE(bytes.empty());
         EXPECT_EQ(bytes.find("Болт"), std::string::npos);
         EXPECT_EQ(bytes.find("trade_product"), std::string::npos);
