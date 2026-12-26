@@ -10,13 +10,11 @@ platform_add_test(
         NetworkServerTest.cpp
         PasswordTest.cpp
         SettingsTest.cpp
-        TradeUpgradeTest.cpp
         WorkspaceTest.cpp
     LIBS
         platform::client_console
         platform::client_core
         platform::server_core
-        platform::trade
         platform::transport
 )
 

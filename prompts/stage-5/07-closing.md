@@ -23,7 +23,7 @@
 
 ### Шаг 1. Служебные поля
 
-- `bool isServiceField(std::string_view name) noexcept` в `kernel/RecordDescriptor.hpp` вместо закрытой функции ядра.
+- `bool isServiceField(std::string_view name) noexcept` в `kernel/include/platform/kernel/RecordDescriptor.hpp` вместо закрытой функции ядра.
 - `set` и `add`: «Поле id служебное, его заполняет платформа, изменить нельзя», для `deleted` — ещё и подсказка про `mark` и `unmark`.
 - Условие `list` по служебному полю, кроме `created_at`, и служебное поле в `fields:` и `sort:` (кроме `sort:id` и `sort:created_at`) — тоже «служебное». «Нет поля X» остаётся только для несуществующих.
 

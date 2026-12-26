@@ -115,6 +115,7 @@
   <a href="#infobases">Информационные базы</a>
   <a href="#new-step">Изменить Record</a>
   <a href="#new-module">Новый модуль</a>
+  <a href="#modules-repository">Репозиторий модулей</a>
   <a href="#commit">Перед коммитом</a>
   <a href="#browse-db">Посмотреть базу теста</a>
   <a href="#troubles">Если что-то не так</a>
@@ -138,6 +139,8 @@
   <pre>sudo apt install build-essential cmake git pkg-config clang-format clang-tidy \
   libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
   libboost-dev libssl-dev postgresql libpqxx-dev</pre>
+  <p>Исходники скачиваются вместе с <a href="#modules-repository">модулями</a>, они в отдельном репозитории:</p>
+  <pre>git clone --recurse-submodules АДРЕС_РЕПОЗИТОРИЯ_ПЛАТФОРМЫ</pre>
   <h3>2. Право создавать базы</h3>
   <p>Базы создаёт сам сервер платформы, но разрешение на это даёт администратор PostgreSQL:</p>
   <pre>sudo -u postgres createuser --createdb "$USER"</pre>
@@ -498,7 +501,7 @@ $S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код
   <pre>cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server update-infobase demo</pre>
   <p>Сервер напишет «demo: готова» и «добавлена колонка trade_product.weight». Потом верните файл, соберите сервер и обновите базу снова: он напишет «удалена пустая колонка trade_product.weight» — данных в ней нет, откладывать нечего.</p>
-  <pre>git restore modules/trade/shared/src/records/Product.cpp
+  <pre>git -C modules restore trade/shared/src/records/Product.cpp
 cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server update-infobase demo</pre>
 
@@ -619,6 +622,40 @@ cmake --build --preset release
 </section>
 <!-- END:new-module -->
 
+<!-- BEGIN:modules-repository -->
+<section id="modules-repository">
+  <h2>Репозиторий модулей</h2>
+  <p>Каталог <code>modules/</code> — отдельный репозиторий <code>platform-modules</code>, в платформу он входит сабмодулем (D-101, D-114). Платформа хранит не файлы модулей, а номер их коммита: с ним она собирается у всех и в CI. Собираются модули только вместе с платформой.</p>
+  <h3 id="modules-setup">Один раз в каждой копии</h3>
+  <p>Первая строка скачивает модули, если копию сделали без них. Вторая — чтобы <code>git pull</code> и <code>git switch</code> сами обновляли <code>modules/</code>. Третья не даёт отправить платформу раньше модулей.</p>
+  <pre>git submodule update --init
+git config submodule.recurse true
+git config push.recurseSubmodules check</pre>
+  <h3 id="modules-edit">Изменить модули</h3>
+  <p>После <code>git pull</code> в платформе <code>modules/</code> стоит на коммите, а не на ветке. Перед правкой перейдите на ветку и возьмите свежее:</p>
+  <pre>git -C modules switch main
+git -C modules pull</pre>
+  <p>Правка и сборка — как обычно, из корня платформы. Коммитов два: сначала в модулях, потом в платформе, даже если её файлы не менялись. Так платформа узнаёт о новой версии модулей:</p>
+  <pre>git -C modules add -A
+git -C modules commit -m "Что сделано"
+git -C modules push</pre>
+  <pre>git add -A
+git commit -m "Что сделано"
+git push</pre>
+  <p>Правка только платформы идёт как раньше, одним коммитом. Своего CI у модулей нет: их проверяет CI платформы после второго push.</p>
+  <h3 id="modules-look">Посмотреть, что изменилось</h3>
+  <pre>git -C modules status --short
+git submodule status</pre>
+  <p>Первая команда показывает правки в модулях, вторая — их коммит. Знак <code>+</code> перед номером значит, что в <code>modules/</code> не тот коммит, который записан в платформе: идёт правка модулей или его не обновили.</p>
+  <h3 id="modules-ci">Закрытый репозиторий и CI</h3>
+  <p>Если <code>platform-modules</code> закрытый, обычный токен GitHub Actions его не читает. Нужен отдельный:</p>
+  <ol>
+    <li>GitHub → Settings вашей учётной записи → Developer settings → Fine-grained tokens. Доступ — только к двум репозиториям, платформы и модулей, право одно: Contents, Read-only.</li>
+    <li>В репозитории платформы: Settings → Secrets and variables → Actions → New repository secret, имя <code>MODULES_TOKEN</code>. Больше токен нигде не хранится и никому не передаётся.</li>
+    <li>Запишите, когда кончается его срок: после этого CI будет падать на шаге checkout, пока токен не заменить.</li>
+  </ol>
+</section>
+<!-- END:modules-repository -->
 
 <!-- BEGIN:commit -->
 <section id="commit">
@@ -628,10 +665,10 @@ cmake --build --preset release
 find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 git status --short</pre>
   <p>В <code>git status</code>: <code>M</code> — файл изменён, <code>??</code> — новый файл, git его ещё не отслеживает.</p>
-  <p>Закоммитить и отправить:</p>
+  <p>Строка <code>modules</code> в нём — изменились модули: их коммит и push делаются <a href="#modules-edit">первыми</a>. Потом закоммитить и отправить платформу:</p>
   <pre>git add -A
 git commit -m "Что сделано"
-git push origin dev</pre>
+git push</pre>
   <p>После push проверьте на GitHub, во вкладке Actions, что CI зелёный. Задание <code>windows-2025</code> обычно идёт несколько минут. Когда готовых библиотек в кэше GitHub нет — в первый раз, после смены их версий или после обновления образа, — около часа.</p>
 </section>
 <!-- END:commit -->
@@ -661,6 +698,9 @@ git push origin dev</pre>
     <tr><td><code>permission denied to create database</code></td><td>У учётной записи нет права создавать базы</td><td>Команда <code>ALTER ROLE</code> там же</td></tr>
     <tr><td><code>connection to server on socket ... failed</code></td><td>PostgreSQL не запущен</td><td><code>sudo systemctl start postgresql</code></td></tr>
     <tr><td><code>PLATFORM_PQXX_HEADERS_MATCH_LIBRARY - Failed</code></td><td>Особенность пакета libpqxx в Ubuntu 24.04</td><td>Ничего, это не ошибка: включается режим совместимости</td></tr>
+    <tr><td><code>Каталог modules пуст</code> при <code>cmake --preset</code></td><td>Копию сделали без модулей</td><td><code>git submodule update --init</code>, см. <a href="#modules-repository">репозиторий модулей</a></td></tr>
+    <tr><td><code>git push</code>: <code>fatal: process for submodule 'modules' failed</code>, иногда с <code>remote '…' not configured</code></td><td>Платформу отправляют раньше модулей</td><td>Сначала <code>git -C modules push</code>, потом повторить</td></tr>
+    <tr><td><code>git switch</code> на старую ветку: <code>untracked working tree files would be overwritten</code>, в списке файлы <code>modules/</code></td><td>В той ветке <code>modules/</code> — ещё обычный каталог</td><td>Не переключаться: обновить ветку с сервера, например <code>git push УДАЛЁННЫЙ dev:main</code>, или через pull request</td></tr>
     <tr><td>Сборка ведёт себя странно после больших изменений</td><td>Устарел каталог сборки</td><td><code>rm -rf build</code> и собрать заново</td></tr>
   </table>
 </section>

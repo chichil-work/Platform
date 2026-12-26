@@ -10,6 +10,12 @@ endif()
 
 project(Platform VERSION 0.0.1 LANGUAGES CXX)
 
+if(NOT EXISTS "${CMAKE_SOURCE_DIR}/modules/CMakeLists.txt")
+    message(FATAL_ERROR
+        "Каталог modules пуст: это отдельный репозиторий, подключённый сабмодулем. "
+        "Выполните git submodule update --init")
+endif()
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)

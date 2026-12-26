@@ -30,6 +30,10 @@ jobs:
             tests: -R 'InfobaseTest|AsyncConnection|ConnectionPool|NetworkServer|LoginAttempts'
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
+          # Закрытый репозиторий модулей обычный токен задания не читает.
+          token: ${{ secrets.MODULES_TOKEN || github.token }}
 
       - name: Install dependencies
         run: |
@@ -69,6 +73,10 @@ jobs:
       VCPKG_BINARY_SOURCES: clear
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
+          # Закрытый репозиторий модулей обычный токен задания не читает.
+          token: ${{ secrets.MODULES_TOKEN || github.token }}
 
       # Дальше все шаги работают как в окне x64 Native Tools.
       - name: Set up Visual Studio environment
@@ -121,6 +129,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          submodules: true
+          # Закрытый репозиторий модулей обычный токен задания не читает.
+          token: ${{ secrets.MODULES_TOKEN || github.token }}
 
       - name: Install clang-format
         run: |
