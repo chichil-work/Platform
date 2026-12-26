@@ -54,6 +54,7 @@ target_include_directories(platform_kernel PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/i
 target_compile_definitions(platform_kernel PRIVATE PLATFORM_VERSION="${PROJECT_VERSION}")
 target_link_libraries(platform_kernel PRIVATE ${CMAKE_DL_LIBS})
 platform_export_header(platform_kernel kernel MODULE_EXPORT)
+platform_build_key(platform_kernel kernel)
 platform_hide_symbols(platform_kernel)
 if(MSVC)
     # Поля и базовые классы из std в экспортируемых классах. Предупреждение - о разных сборках std по

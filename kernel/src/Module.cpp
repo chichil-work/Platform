@@ -35,7 +35,7 @@ std::vector<std::size_t> dependencyOrder(const std::vector<ModuleDescriptor>& mo
         for (const std::string& dependency : module.dependencies) {
             if (known.count(dependency) == 0) {
                 throw KernelError("Модуль " + module.name + " зависит от модуля " + dependency +
-                                  ", которого нет на сервере");
+                                  ", а его нет");
             }
         }
     }

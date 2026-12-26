@@ -11,11 +11,24 @@ constexpr kernel::FieldKey<std::string> kTitle{"title"};
 
 class Implementation final : public SampleModule {
 public:
-    kernel::ModuleDescriptor descriptor() const override { return {"sample"}; }
+    kernel::ModuleDescriptor descriptor() const override { return {"sample", {"platform"}}; }
 
     std::vector<kernel::RecordDescriptor> records() const override {
-        return {{.name = "sample_note",
-                 .fields = kernel::FieldSet({{"title", kernel::FieldType::string(100), true}})}};
+        using kernel::FieldType;
+        const kernel::FieldDescriptor title{
+            .name = "title", .type = FieldType::string(200), .required = true, .sortable = true};
+        return {
+            {.name = "sample_note", .fields = kernel::FieldSet({title})},
+            {.name = "sample_unit",
+             .fields = kernel::FieldSet({title}),
+             .listFields = {"title"},
+             .presentation = "title"},
+            {.name = "sample_product",
+             .fields =
+                 kernel::FieldSet({title, {"unit", FieldType::reference("sample_unit"), true}}),
+             .listFields = {"title", "unit"},
+             .presentation = "title"},
+        };
     }
 
     kernel::Record create(const kernel::Schema& schema) const override {

@@ -2,6 +2,7 @@
 #include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/DynamicLibrary.hpp>
 #include <platform/kernel/Error.hpp>
+#include <platform/kernel/PlatformModule.hpp>
 
 #include <gtest/gtest.h>
 
@@ -39,7 +40,8 @@ TEST(DynamicLibrary, ModuleSharesKernelWithProgram) {
     const SampleModule& module = loadSample();
     {
         SCOPED_TRACE("записи: описание, создание, изменение и удаление - по разные стороны");
-        const Schema schema = buildSchema({&module});
+        const PlatformModule platformModule{};
+        const Schema schema = buildSchema({&platformModule, &module});
         std::vector<Record> notes;
         notes.push_back(module.create(schema));
         notes.push_back(Record::create(schema.get("sample_note")));

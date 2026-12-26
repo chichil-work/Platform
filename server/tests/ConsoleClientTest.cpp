@@ -1,7 +1,7 @@
 #include "Console.hpp"
 #include "InfobaseTest.hpp"
-#include "InstalledModules.hpp"
 #include "RunningServer.hpp"
+#include "SampleModules.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
 #include <platform/kernel/PlatformModule.hpp>
@@ -21,10 +21,11 @@ using platform::client::runConsole;
 using platform::client::test::TestFolder;
 using platform::kernel::kRegularUserId;
 using platform::server::InfobaseManager;
-using platform::server::installedModules;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
+using platform::server::test::sampleClientModules;
+using platform::server::test::sampleModules;
 using platform::server::test::TestProxy;
 
 namespace {
@@ -81,19 +82,29 @@ std::string createIn(Dialog& dialog, const std::string& record) {
 // Список, конфликт, несколько открытых записей, в том числе на двух терминалах, обрыв связи,
 // уведомление и отказ в правах - через команды консольного клиента.
 TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
-    InfobaseManager databases = manager(installedModules());
+    InfobaseManager databases = manager(sampleModules().configuration);
     databases.create(name_);
     databases.setPassword(name_, "admin", "секрет");
     databases.setPassword(name_, "user", "пароль");
     OpenedInfobases opened = databases.openAll(1);
-    const RunningServer server(manager(installedModules()), std::move(opened));
-    const ConsoleOptions admin{server.address(), name_, "admin"};
+    const RunningServer server(manager(sampleModules().configuration), std::move(opened));
+    const ConsoleOptions admin{.address = server.address(),
+                               .infobase = name_,
+                               .login = "admin",
+                               .modules = sampleClientModules()};
+    const auto optionsFor = [&admin](const platform::client::ServerAddress& address,
+                                     const std::string& login) {
+        ConsoleOptions options = admin;
+        options.address = address;
+        options.login = login;
+        return options;
+    };
 
     Dialog first(admin, "секрет");
-    const std::string unit = createIn(first, "trade_unit");
+    const std::string unit = createIn(first, "sample_unit");
     first.run("set title шт");
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
-    const std::string product = createIn(first, "trade_product");
+    const std::string product = createIn(first, "sample_product");
     // Обязательные поля не заполнены.
     EXPECT_TRUE(contains(first.run("save"), "title: "));
     // Без кавычек второе слово не теряется молча.
@@ -104,20 +115,20 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("save"), "Изменений нет, версия 1"));
 
     TestProxy proxy(server.port());
-    Dialog second({proxy.address(server.address()), name_, "admin"}, "секрет");
-    const std::string openProduct = "open trade_product " + product;
+    Dialog second(optionsFor(proxy.address(server.address()), "admin"), "секрет");
+    const std::string openProduct = "open sample_product " + product;
     // Запись находят в списке, ссылка видна представлением (D-102).
     EXPECT_TRUE(contains(first.run("open 1"), "Сначала list RECORD"));
     EXPECT_TRUE(
-        contains(first.run("list trade_product"), "  1. title=Болт М8  unit=шт  created_at="));
-    EXPECT_TRUE(contains(first.run("open 1"), "trade_product " + product + ", версия 1"));
-    EXPECT_TRUE(contains(first.run("list trade_product title~гайка"), "Записей нет"));
+        contains(first.run("list sample_product"), "  1. title=Болт М8  unit=шт  created_at="));
+    EXPECT_TRUE(contains(first.run("open 1"), "sample_product " + product + ", версия 1"));
+    EXPECT_TRUE(contains(first.run("list sample_product title~гайка"), "Записей нет"));
     const std::string users = first.run("list platform_user sort:login rows:2");
     EXPECT_TRUE(contains(users, "  2. ")) << users;
     EXPECT_TRUE(contains(users, "дальше - more")) << users;
     // Отказ сервера не отменяет показанный список: more ниже продолжает его.
-    EXPECT_TRUE(contains(first.run("list trade_product sort:unit"), "сортировать нельзя"));
-    EXPECT_TRUE(contains(first.run("open trade_product"), "Формат команды: open"));
+    EXPECT_TRUE(contains(first.run("list sample_product sort:unit"), "сортировать нельзя"));
+    EXPECT_TRUE(contains(first.run("open sample_product"), "Формат команды: open"));
     // Список закрыли на другом терминале: more показывает остаток, но снова его не открывает.
     EXPECT_TRUE(waitList(second, "platform_user", true));
     EXPECT_TRUE(contains(second.run("close platform_user"), "Список закрыт"));
@@ -129,27 +140,27 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("traffic"), "С прошлой команды"));
     // После закрытия здесь следующей части нет.
     first.run("list platform_user rows:1");
-    first.run("list trade_unit");
+    first.run("list sample_unit");
     first.run("list platform_role rows:1");
-    EXPECT_TRUE(contains(first.run("close lists except:trade_produkt"), "trade_produkt"));
-    EXPECT_TRUE(contains(first.run("close lists trade_unit"), "Формат команды"));
-    const std::string closed = first.run("close lists except:trade_product,trade_receipt");
-    for (const char* record : {"platform_user", "trade_unit", "platform_role"}) {
+    EXPECT_TRUE(contains(first.run("close lists except:sample_produkt"), "sample_produkt"));
+    EXPECT_TRUE(contains(first.run("close lists sample_unit"), "Формат команды"));
+    const std::string closed = first.run("close lists except:sample_product,sample_note");
+    for (const char* record : {"platform_user", "sample_unit", "platform_role"}) {
         EXPECT_TRUE(contains(closed, record)) << closed;
         EXPECT_TRUE(waitList(second, record, false)) << record;
     }
-    EXPECT_TRUE(contains(closed, "Остались открытыми списки: trade_product\n")) << closed;
+    EXPECT_TRUE(contains(closed, "Остались открытыми списки: sample_product\n")) << closed;
     EXPECT_TRUE(contains(first.run("more"), "Сначала list RECORD"));
-    EXPECT_TRUE(contains(first.run("close lists except:trade_product"), "Закрывать нечего"));
+    EXPECT_TRUE(contains(first.run("close lists except:sample_product"), "Закрывать нечего"));
     // Открытое на одном терминале есть и на другом (D-090).
     const std::string shared = second.run("opened");
-    EXPECT_TRUE(contains(shared, "1. trade_unit " + unit + ", здесь не загружена")) << shared;
-    EXPECT_TRUE(waitList(second, "trade_product", true));
+    EXPECT_TRUE(contains(shared, "1. sample_unit " + unit + ", здесь не загружена")) << shared;
+    EXPECT_TRUE(waitList(second, "sample_product", true));
     EXPECT_TRUE(contains(second.run("close 2"), "Формат команды"));
-    EXPECT_TRUE(contains(second.run("close trade_product"), "Список закрыт"));
-    EXPECT_FALSE(contains(second.run("opened"), "Список trade_product"));
-    EXPECT_TRUE(contains(second.run("use 2"), "trade_product " + product + ", версия 1"));
-    EXPECT_TRUE(contains(second.run("close trade_product"), "закрывает close без имени"));
+    EXPECT_TRUE(contains(second.run("close sample_product"), "Список закрыт"));
+    EXPECT_FALSE(contains(second.run("opened"), "Список sample_product"));
+    EXPECT_TRUE(contains(second.run("use 2"), "sample_product " + product + ", версия 1"));
+    EXPECT_TRUE(contains(second.run("close sample_product"), "закрывает close без имени"));
     // Раньше, чем сохранит первый: запись без своих правок обновилась бы сама.
     second.run("set title \"Болт М12\"");
     first.run("set title \"Болт М10\"");
@@ -166,21 +177,21 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     // Открыты две записи. Несохранённое не пропадает без подтверждения.
     const std::string both = first.run("opened");
     EXPECT_TRUE(contains(both, unit)) << both;
-    EXPECT_TRUE(contains(both, "* 2. trade_product " + product)) << both;
+    EXPECT_TRUE(contains(both, "* 2. sample_product " + product)) << both;
     first.run("set title Лишнее");
     EXPECT_TRUE(contains(first.run("reload"), "reload yes"));
     EXPECT_TRUE(contains(first.run("reload yes"), "title = Болт М12"));
     EXPECT_TRUE(contains(first.run("use 1"), "title = шт"));
-    EXPECT_TRUE(contains(first.run("close"), "Текущая запись: trade_product " + product));
+    EXPECT_TRUE(contains(first.run("close"), "Текущая запись: sample_product " + product));
 
     // Все записи сразу: остаются исключённые и с несохранёнными правками.
-    first.run("open trade_unit " + unit);
+    first.run("open sample_unit " + unit);
     first.run("set title штука");
-    EXPECT_TRUE(contains(first.run("close records trade_unit"), "Формат команды"));
-    const std::string untouched = first.run("close records except:trade_product");
+    EXPECT_TRUE(contains(first.run("close records sample_unit"), "Формат команды"));
+    const std::string untouched = first.run("close records except:sample_product");
     EXPECT_TRUE(contains(untouched, "Закрывать нечего\nОстались открытыми записи:\n")) << untouched;
     const std::string some = first.run("close records");
-    EXPECT_TRUE(contains(some, "Закрыто записей: 1\nОстались открытыми записи:\n  trade_unit " +
+    EXPECT_TRUE(contains(some, "Закрыто записей: 1\nОстались открытыми записи:\n  sample_unit " +
                                    unit + ", версия 1, есть несохранённые изменения"))
         << some;
     first.run("reload yes");
@@ -188,48 +199,48 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("close records"), "Открытых записей нет"));
     first.run(openProduct);
     EXPECT_TRUE(contains(first.run("close lists"), "Записи закрывает close records"));
-    first.run("list trade_unit");
-    first.run("list trade_product");
-    const std::string all = first.run("close all except:trade_unit");
-    EXPECT_TRUE(contains(all, "Закрыты списки: trade_product\nЗакрыто записей: 1\n"
-                              "Остались открытыми списки: trade_unit\n"))
+    first.run("list sample_unit");
+    first.run("list sample_product");
+    const std::string all = first.run("close all except:sample_unit");
+    EXPECT_TRUE(contains(all, "Закрыты списки: sample_product\nЗакрыто записей: 1\n"
+                              "Остались открытыми списки: sample_unit\n"))
         << all;
-    EXPECT_TRUE(contains(first.run("close all"), "Закрыты списки: trade_unit\n"));
+    EXPECT_TRUE(contains(first.run("close all"), "Закрыты списки: sample_unit\n"));
     EXPECT_TRUE(contains(first.run("close all"), "Открытых записей и списков нет"));
     first.run(openProduct);
 
     // Первый watch подписывает, следующий печатает и то, что пришло между ними.
-    second.run("watch 1 trade_product");
+    second.run("watch 1 sample_product");
     first.run("set title \"Болт М16\"");
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 4"));
     // Обязательные поля не заполнены: отложить можно, сохранить - нет.
-    const std::string unfinishedProduct = createIn(first, "trade_product");
+    const std::string unfinishedProduct = createIn(first, "sample_product");
     first.run("set unit " + unit);
     EXPECT_TRUE(contains(first.run("postpone"), "Отложено"));
-    const std::string heard = second.run("watch 3 trade_product");
-    EXPECT_TRUE(contains(heard, "Изменена trade_product " + product + ": версия 4")) << heard;
+    const std::string heard = second.run("watch 3 sample_product");
+    EXPECT_TRUE(contains(heard, "Изменена sample_product " + product + ": версия 4")) << heard;
     // Единицу закрыл первый.
     EXPECT_FALSE(contains(second.run("opened"), unit));
     // Отложенное на одном терминале сохраняют на другом (D-091).
     EXPECT_TRUE(contains(second.run("resume 1"), "Сначала postponed"));
-    EXPECT_TRUE(contains(second.run("postponed"), "1. trade_product " + unfinishedProduct));
+    EXPECT_TRUE(contains(second.run("postponed"), "1. sample_product " + unfinishedProduct));
     EXPECT_TRUE(contains(second.run("drop 1"), "drop 1 yes"));
     EXPECT_TRUE(contains(second.run("resume 1"), "новая, ещё не сохранена"));
     second.run("set title Шуруп");
     EXPECT_TRUE(contains(second.run("save"), "Сохранено, версия 1"));
     EXPECT_TRUE(contains(second.run("postponed"), "Отложенного нет"));
 
-    Dialog user({server.address(), name_, "user"}, "пароль");
+    Dialog user(optionsFor(server.address(), "user"), "пароль");
     EXPECT_TRUE(contains(user.run(openProduct), "записи нет"));
 
     const std::string role = createIn(first, "platform_role");
     first.run("set name Кладовщик");
-    first.run("add rights record=trade_product read=true");
-    first.run("add rights record=trade_unit read=true");
+    first.run("add rights record=sample_product read=true");
+    first.run("add rights record=sample_unit read=true");
     // Ошибка во втором поле не оставляет половину строки.
-    first.run("add rights record=trade_unit read=yes");
+    first.run("add rights record=sample_unit read=yes");
     first.run("remove rights 2");
-    EXPECT_FALSE(contains(first.run("show"), "record=trade_unit"));
+    EXPECT_FALSE(contains(first.run("show"), "record=sample_unit"));
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
     first.run("open platform_user " + kRegularUserId.toString());
     first.run("add roles role=" + role);
@@ -252,12 +263,13 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
 
     // Несохранённое ждёт следующего запуска (D-092).
     const TestFolder folder;
-    const ConsoleOptions withDrafts{server.address(), name_, "admin", false, folder.path()};
-    std::istringstream unfinished("new trade_unit\nset title кг\nquit\n");
+    ConsoleOptions withDrafts = admin;
+    withDrafts.drafts = folder.path();
+    std::istringstream unfinished("new sample_unit\nset title кг\nquit\n");
     EXPECT_EQ(runConsole(withDrafts, "секрет", unfinished, output, errors), 0);
     output.str({});
     std::istringstream finished("save\nquit\n");
     EXPECT_EQ(runConsole(withDrafts, "секрет", finished, output, errors), 0);
-    EXPECT_TRUE(contains(output.str(), "Осталось с прошлого запуска: trade_unit"));
+    EXPECT_TRUE(contains(output.str(), "Осталось с прошлого запуска: sample_unit"));
     EXPECT_TRUE(contains(output.str(), "Сохранено, версия 1")) << output.str();
 }

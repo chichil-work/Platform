@@ -1,6 +1,5 @@
 #include "Console.hpp"
 
-#include "ClientModules.hpp"
 #include "ConsoleInput.hpp"
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/PlatformModule.hpp>
@@ -139,12 +138,11 @@ std::string joined(const std::vector<std::string>& names) {
     return text;
 }
 
-// Модуль platform и общие части модулей, с которыми собран клиент. Отпечаток такой схемы должен
-// совпасть с серверным.
-kernel::Schema clientSchema() {
+// Модуль platform и модули клиента. Отпечаток такой схемы должен совпасть с серверным.
+kernel::Schema clientSchema(const std::vector<const kernel::Module*>& clientModules) {
     static const kernel::PlatformModule platformModule{};
     std::vector<const kernel::Module*> modules = {&platformModule};
-    for (const kernel::Module* module : clientModules()) {
+    for (const kernel::Module* module : clientModules) {
         modules.push_back(module);
     }
     std::vector<kernel::ModuleDescriptor> descriptors;
@@ -165,7 +163,8 @@ kernel::Schema clientSchema() {
 Console::Console(const ConsoleOptions& options, const std::string& password, std::ostream& output)
     : output_(output), prompt_(options.prompt),
       workspace_(
-          options.address, options.infobase, clientSchema(), options.drafts, queue_.executor(),
+          options.address, options.infobase, clientSchema(options.modules), options.drafts,
+          queue_.executor(),
           {.changed =
                [this](const std::vector<protocol::ChangedRecord>& changes) {
                    heard_.insert(heard_.end(), changes.begin(), changes.end());

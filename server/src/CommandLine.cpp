@@ -4,6 +4,7 @@
 #include "NetworkServer.hpp"
 #include "ServerProcess.hpp"
 #include <platform/kernel/Version.hpp>
+#include <platform/storage/BuildKey.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -43,6 +44,8 @@ constexpr const char* kHelp =
     "  platform_server status                  показать, работает ли сервер\n"
     "  platform_server stop                    остановить работающий сервер\n"
     "      --force                             завершить сразу, если он не отвечает\n"
+    "  platform_server check-modules           показать модули сервера и чем не подходят те,\n"
+    "                                          которые он не загрузил\n"
     "  platform_server create-infobase ИМЯ     создать информационную базу\n"
     "      --locale ЯЗЫК                       язык сортировки, по умолчанию ru-RU\n"
     "  platform_server list-infobases          показать информационные базы\n"
@@ -162,7 +165,8 @@ void printStatus(const InfobaseStatus& status, std::ostream& output) {
         output << name
                << ": закрыта, на сервере нет её модулей: " << joined(status.missingModules, ", ")
                << '\n'
-               << "  База не изменена. Нужен сервер, собранный с этими модулями.\n"
+               << "  База не изменена. Положите эти модули в каталог модулей сервера, проверить:\n"
+               << "    platform_server check-modules\n"
                << "  Если они больше не нужны: platform_server remove-module " << name << ' '
                << joined(status.missingModules, " ") << '\n';
         return;
@@ -732,6 +736,42 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
         errors << error.what() << '\n';
     }
     return 1;
+}
+
+int checkModules(const InstalledModules& installed, std::ostream& output) {
+    output << "Каталог модулей: " << installed.folder.string() << '\n'
+           << "Платформа " << kernel::version() << ", ключ сборки: " << PLATFORM_STORAGE_BUILD_KEY
+           << '\n';
+    for (const ModuleReport& report : installed.reports) {
+        if (report.problems.empty()) {
+            output << report.name << ' ' << report.version << ": годен\n";
+        }
+    }
+    if (installed.error.empty() && installed.reports.empty()) {
+        output << "Модулей нет\n";
+    }
+    printModuleProblems(installed, output);
+    const bool usable =
+        installed.error.empty() &&
+        std::all_of(installed.reports.begin(), installed.reports.end(),
+                    [](const ModuleReport& report) { return report.problems.empty(); });
+    return usable ? 0 : 1;
+}
+
+void printModuleProblems(const InstalledModules& installed, std::ostream& errors) {
+    if (!installed.error.empty()) {
+        errors << installed.error << '\n';
+    }
+    for (const ModuleReport& report : installed.reports) {
+        if (report.problems.empty()) {
+            continue;
+        }
+        errors << report.name << (report.version.empty() ? "" : " ") << report.version
+               << ": не загружен\n";
+        for (const std::string& problem : report.problems) {
+            errors << "    " << problem << '\n';
+        }
+    }
 }
 
 } // namespace platform::server

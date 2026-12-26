@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InfobaseManager.hpp"
+#include "InstalledModules.hpp"
 #include "Settings.hpp"
 
 #include <chrono>
@@ -41,5 +42,11 @@ struct RunEnvironment {
 // завершиться.
 int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manager,
                std::ostream& output, std::ostream& errors, const RunEnvironment& environment = {});
+
+// Команда check-modules (D-088): какие модули сервер загрузит, а какие нет и почему. PostgreSQL ей
+// не нужен. Возвращает код завершения: 0 - годны все.
+int checkModules(const InstalledModules& installed, std::ostream& output);
+// Только негодные модули: предупреждение перед остальными командами.
+void printModuleProblems(const InstalledModules& installed, std::ostream& errors);
 
 } // namespace platform::server

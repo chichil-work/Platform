@@ -21,7 +21,8 @@ TEST(Settings, ReadsFileAndNamesWrongLine) {
                             "port = 7431\n"
                             "certificate = server.crt\n"
                             "key = server.key\n"
-                            "log = server.log\n");
+                            "log = server.log\n"
+                            "modules_dir = /opt/modules\n");
     const Settings settings = parseSettings(text, "server.conf");
     EXPECT_EQ(settings.postgres, "host=db.local user=platform");
     EXPECT_EQ(settings.poolSize, 8U);
@@ -31,6 +32,7 @@ TEST(Settings, ReadsFileAndNamesWrongLine) {
     EXPECT_TRUE(settings.network.enabled());
     EXPECT_EQ(settings.network.key, "server.key");
     EXPECT_EQ(settings.log, "server.log");
+    EXPECT_EQ(settings.modulesDir, "/opt/modules");
 
     const std::vector<std::pair<std::string, std::string>> wrong = {
         {"postgres\n", "server.conf:1: "},

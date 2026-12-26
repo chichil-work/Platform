@@ -39,7 +39,7 @@ protected:
         return InfobaseManager(server(), {std::move(schema), std::move(updates)}, catalog_);
     }
 
-    // Готовая конфигурация, например installedModules().
+    // Готовая конфигурация, например из loadInstalledModules().
     InfobaseManager manager(Configuration configuration) {
         return InfobaseManager(server(), std::move(configuration), catalog_);
     }

@@ -56,6 +56,7 @@ target_link_libraries(platform_storage_objects
     PRIVATE PkgConfig::libpqxx
 )
 platform_export_header(platform_storage_objects storage)
+platform_build_key(platform_storage_objects storage BASE kernel)
 platform_hide_symbols(platform_storage_objects)
 platform_set_warnings(platform_storage_objects)
 platform_enable_sanitizers(platform_storage_objects)

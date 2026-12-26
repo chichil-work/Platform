@@ -613,7 +613,11 @@ const kernel::Module&amp; AcmeServerModule::shared() const { return *platform_sh
 PLATFORM_SERVER_MODULE(acme, platform::acme::AcmeServerModule)</pre>
   <p>Кроме точки входа, из библиотеки модуля ничего не видно, поэтому макросы экспорта его классам не нужны. Другой модуль может пользоваться именами и ключами полей из его заголовков (<code>trade::Product::kTitle</code>), но не вызывать его функции: такая сборка остановится на <code>undefined reference</code>.</p>
   <p><b>3. CMakeLists.txt модуля</b> — как <code>modules/trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>. Обе цели — <code>add_library(… SHARED …)</code>. Модуль регистрируют два вызова:</p>
-  <pre>platform_add_module(acme SHARED_TARGET platform_acme)
+  <pre>platform_add_module(acme
+    VERSION 1.0.0
+    SHARED_TARGET platform_acme
+    REQUIRES "platform &gt;=0.0.1 &lt;1" "trade &gt;=2 &lt;3"
+)
 
 if(PLATFORM_BUILD_SERVER)
     # цель platform_acme_server
@@ -621,12 +625,16 @@ if(PLATFORM_BUILD_SERVER)
 endif()</pre>
   <p>Серверная часть — внутри <code>if</code>: клиент собирается и без сервера, тогда <code>platform::storage</code> нет (D-108).</p>
   <p><code>SHARED_TARGET</code> — цель общей части модуля. Только она попадает к клиенту (D-086), поэтому зависит лишь от <code>platform::kernel</code> и общих частей других модулей.</p>
+  <p><code>VERSION</code> — версия модуля, три числа. <code>REQUIRES</code> — с какими версиями платформы и других модулей он работает: <code>&gt;=</code> и <code>&lt;</code>, любую из границ можно не писать. Здесь должны быть все модули, которые названы в <code>descriptor()</code>, и <code>platform</code>. Версию меняют при каждом выпуске: третье число — исправление без изменения открытых заголовков, второе — новые возможности, первое — прежние модули с этим уже не работают (D-088).</p>
   <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиента собирают с теми же модулями, что и сервер, иначе он получит «Модули клиента не такие, как на сервере».</p>
   <p><b>4. Собрать платформу с модулем.</b> Путь — абсолютный, несколько каталогов — через <code>;</code>:</p>
   <pre>cmake --preset release -DPLATFORM_MODULE_DIRS=$HOME/Work/acme
 cmake --build --preset release
+./build/release/bin/platform_server check-modules
 ./build/release/bin/platform_server update-infobase demo</pre>
-  <p>Сервер создаст таблицы модуля и напишет «версия модуля acme: 1». Опция хранится в кэше сборки: при следующих сборках её повторять не нужно, убрать — <code>-DPLATFORM_MODULE_DIRS=</code>.</p>
+  <p>Библиотеки модуля и паспорт <code>module.conf</code> окажутся в <code>build/release/lib/modules/acme</code>, оттуда их загрузит сервер. <code>check-modules</code> должен написать «acme 1.0.0: годен»; если нет, причина в выводе, а что с ней делать — в <a href="admin.html#troubles">руководстве администратора</a>.</p>
+  <p>Сервер создаст таблицы модуля и напишет «версия модуля acme: 1» — это версия данных из <code>updates()</code>, а не <code>VERSION</code>. Опция хранится в кэше сборки: при следующих сборках её повторять не нужно, убрать — <code>-DPLATFORM_MODULE_DIRS=</code>. Каталог <code>lib/modules/acme</code> при этом останется, удалите его сами.</p>
+  <p><b>5. Когда пересобирать.</b> Паспорт хранит ключ сборки: хеши открытых заголовков <code>kernel</code> и <code>storage</code>, компилятор и санитайзеры. Изменился хотя бы один открытый заголовок платформы или модуля, от которого зависит ваш, — модуль надо собрать заново, старый сервер не загрузит. Правка в <code>.cpp</code> платформы этого не требует.</p>
 </section>
 <!-- END:new-module -->
 

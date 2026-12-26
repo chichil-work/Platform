@@ -35,7 +35,6 @@ platform_enable_sanitizers(platform_client_core)
 
 # Консоль отдельной библиотекой: её вызывает и тест.
 add_library(platform_client_console STATIC
-    src/ClientModules.hpp
     src/Console.cpp
     src/Console.hpp
     src/ConsoleInput.cpp
@@ -45,18 +44,19 @@ add_library(platform::client_console ALIAS platform_client_console)
 
 target_include_directories(platform_client_console PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(platform_client_console PUBLIC platform::client_core)
-# Общие части всех модулей, которые добавил platform_add_module (D-086).
-platform_link_client_modules(platform_client_console)
 platform_set_warnings(platform_client_console)
 platform_enable_sanitizers(platform_client_console)
 
 add_executable(platform_client
+    src/ClientModules.hpp
     src/main.cpp
     src/Terminal.hpp
     src/Terminal${CMAKE_SYSTEM_NAME}.cpp
 )
 
 target_link_libraries(platform_client PRIVATE platform::client_console)
+# Общие части всех модулей, которые добавил platform_add_module (D-086).
+platform_link_client_modules(platform_client)
 platform_use_utf8(platform_client)
 platform_set_warnings(platform_client)
 platform_enable_sanitizers(platform_client)

@@ -3,30 +3,38 @@
 #include "CommandLine.hpp"
 #include "InfobaseManager.hpp"
 #include "InfobaseTest.hpp"
+#include "SampleModules.hpp"
+#include "TestFolder.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/storage/Reorganization.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
+using platform::client::test::TestFolder;
 using platform::kernel::BuiltinUser;
 using platform::kernel::builtinUsers;
 using platform::kernel::kAdministratorUserId;
 using platform::kernel::kInfobaseAdministratorRoleId;
 using platform::kernel::kSystemUserId;
+using platform::server::checkModules;
 using platform::server::InfobaseManager;
-using platform::server::installedModules;
+using platform::server::InstalledModules;
+using platform::server::loadInstalledModules;
+using platform::server::printModuleProblems;
 using platform::server::runCommand;
 using platform::server::test::InfobaseTest;
+using platform::server::test::sampleModules;
 using platform::storage::ColumnDefinition;
 using platform::storage::ColumnKind;
 using platform::storage::ColumnType;
-using platform::storage::RenameHint;
 using platform::storage::TableDefinition;
 
 namespace {
@@ -40,7 +48,7 @@ ColumnDefinition required(std::string name, ColumnType type) {
 } // namespace
 
 // Базу, которую реорганизовала новая сборка, должна открыть и старая (D-049). Поэтому выпущенные
-// колонки служебных таблиц и прежние имена не меняются и не удаляются: новые добавляются сюда.
+// колонки служебных таблиц не меняются и не удаляются: новые добавляются сюда.
 TEST(InstalledModules, ReleasedFormatStays) {
     const ColumnType name{ColumnKind::String, 0, 0, 63};
     const ColumnType moment{ColumnKind::DateTime};
@@ -88,21 +96,12 @@ TEST(InstalledModules, ReleasedFormatStays) {
                 << table.name << "." << column.name;
         }
     }
-
-    const std::vector<RenameHint> releasedHints = {
-        {"trade_receipt__lines", "price", "purchase_price"},
-    };
-    const std::vector<RenameHint> hints = platform::storage::renameHints(installedModules().schema);
-    for (const RenameHint& hint : releasedHints) {
-        EXPECT_NE(std::find(hints.begin(), hints.end(), hint), hints.end())
-            << hint.scope << " " << hint.oldName << " -> " << hint.newName;
-    }
 }
 
 // В новой базе только встроенные пользователи. Демо-данные сохраняются обычным сохранением:
 // с версиями и журналом от двух пользователей.
 TEST_F(InfobaseTest, NewInfobaseHasUsersAndDemoDataOnce) {
-    manager(installedModules()).create(name_);
+    manager(sampleModules().configuration).create(name_);
     EXPECT_EQ(query(name_, "SELECT count(*) FROM platform_user"), "3");
     for (const BuiltinUser& user : builtinUsers()) {
         const std::string condition = " FROM platform_user WHERE id = '" + user.id.toString() + "'";
@@ -122,29 +121,51 @@ TEST_F(InfobaseTest, NewInfobaseHasUsersAndDemoDataOnce) {
     const auto addDemoData = [this] {
         std::ostringstream output;
         std::ostringstream errors;
-        InfobaseManager infobases = manager(installedModules());
+        InfobaseManager infobases = manager(sampleModules().configuration);
         EXPECT_EQ(runCommand({"add-demo-data", name_}, infobases, output, errors), 0)
             << errors.str();
         return output.str();
     };
 
     EXPECT_EQ(addDemoData(), name_ + ": готова\n" + name_ +
-                                 ": добавлены демо-данные, сохранений: 9\n"
-                                 "    trade_unit: 3\n    trade_warehouse: 2\n    trade_product: 5\n"
-                                 "    trade_receipt: 3\n");
-    EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_receipt__lines"), "6");
-    EXPECT_EQ(query(name_, "SELECT string_agg(version || ' ' || deleted, ', ' ORDER BY id) "
-                           "FROM trade_receipt"),
-              "3 false, 1 false, 2 true");
+                                 ": добавлены демо-данные, сохранений: 3\n"
+                                 "    sample_unit: 1\n    sample_product: 1\n");
+    EXPECT_EQ(query(name_, "SELECT version || ' ' || title FROM sample_product"), "2 Болт М8");
     EXPECT_EQ(query(name_, "SELECT count(DISTINCT changed_by) FROM platform_change "
-                           "WHERE record = 'trade_receipt' AND version > 1"),
-              "2");
-    // Цена удалённой строки и новая цена болта.
-    EXPECT_EQ(query(name_, "SELECT count(*) FROM platform_change_value "
-                           "WHERE table_name = 'trade_receipt__lines' "
-                           "AND column_name = 'purchase_price'"),
+                           "WHERE record = 'sample_product'"),
               "2");
 
     EXPECT_EQ(addDemoData(), name_ + ": готова\n" + name_ + ": демо-данные уже есть\n");
-    EXPECT_EQ(query(name_, "SELECT count(*) FROM trade_product"), "5");
+    EXPECT_EQ(query(name_, "SELECT count(*) FROM sample_product"), "1");
+}
+
+// Негодный модуль не мешает остальным. Без каталога сервер работает с одним модулем platform.
+TEST(InstalledModules, BrokenModuleIsLeftOut) {
+    const TestFolder folder;
+    const std::filesystem::path sample = std::filesystem::path(PLATFORM_TEST_MODULES) / "sample";
+    std::filesystem::copy(sample, folder.path() / "sample");
+    // Паспорт на месте, а библиотеку заменили.
+    std::filesystem::copy(sample, folder.path() / "broken");
+    for (const auto& entry : std::filesystem::directory_iterator(folder.path() / "broken")) {
+        if (entry.path().extension() == ".so") {
+            std::ofstream(entry.path()) << "не библиотека";
+        }
+    }
+    const InstalledModules installed = loadInstalledModules(folder.path());
+    EXPECT_NE(installed.configuration.schema.find("sample_product"), nullptr);
+    EXPECT_EQ(installed.modules.size(), 2U);
+    std::ostringstream output;
+    EXPECT_EQ(checkModules(installed, output), 1);
+    EXPECT_NE(output.str().find("sample 1.2.0: годен\nbroken 1.2.0: не загружен\n"),
+              std::string::npos)
+        << output.str();
+    EXPECT_NE(output.str().find("повреждён или заменён"), std::string::npos) << output.str();
+    std::ostringstream usable;
+    EXPECT_EQ(checkModules(sampleModules(), usable), 0) << usable.str();
+
+    const InstalledModules none = loadInstalledModules(folder.path() / "nothing");
+    EXPECT_EQ(none.modules.size(), 1U);
+    std::ostringstream problems;
+    printModuleProblems(none, problems);
+    EXPECT_NE(problems.str().find("Каталог модулей"), std::string::npos) << problems.str();
 }

@@ -52,7 +52,6 @@ add_library(platform_server_core STATIC
     src/Login.hpp
     src/LoginAttempts.cpp
     src/LoginAttempts.hpp
-    src/ModuleEntries.hpp
     src/NetworkServer.cpp
     src/NetworkServer.hpp
     src/network/Notifications.cpp
@@ -83,11 +82,10 @@ add_library(platform::server_core ALIAS platform_server_core)
 target_include_directories(platform_server_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 # Threads: пул подключений берут из разных потоков, main ждёт сигнала через pthread_sigmask.
 target_link_libraries(platform_server_core
-    PUBLIC platform::kernel platform::protocol platform::storage Threads::Threads
+    PUBLIC platform::kernel platform::passport platform::protocol platform::storage
+        Threads::Threads
     PRIVATE platform::transport platform_server_backup_proto OpenSSL::Crypto
 )
-# Серверные части всех модулей (D-058).
-platform_link_modules(platform_server_core)
 platform_set_warnings(platform_server_core)
 platform_asio_sources(src/NetworkServer.cpp src/network/Notifications.cpp
     src/network/ServedInfobase.cpp src/network/Session.cpp)
@@ -100,6 +98,8 @@ add_executable(platform_server
 target_link_libraries(platform_server PRIVATE platform::server_core)
 platform_set_warnings(platform_server)
 platform_enable_sanitizers(platform_server)
+# Программа с модулями не компонуется: она загружает их из lib/modules (D-058).
+add_dependencies(platform_server platform_module_passports)
 
 if(PLATFORM_BUILD_TESTS)
     add_subdirectory(tests)

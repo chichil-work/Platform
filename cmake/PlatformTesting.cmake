@@ -80,3 +80,13 @@ function(platform_test_loads test library macro)
     add_dependencies(${test} ${library})
     target_compile_definitions(${test} PRIVATE "${macro}=\"$<TARGET_FILE:${library}>\"")
 endfunction()
+
+# Тест загружает модули с их паспортами. Каталоги - в макросах: PLATFORM_TEST_MODULES - модуль для
+# тестов платформы, PLATFORM_MODULES - настоящие модули.
+function(platform_test_modules test)
+    add_dependencies(${test} platform_module_passports)
+    target_compile_definitions(${test} PRIVATE
+        "PLATFORM_TEST_MODULES=\"${CMAKE_BINARY_DIR}/test-modules\""
+        "PLATFORM_MODULES=\"${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/modules\""
+    )
+endfunction()

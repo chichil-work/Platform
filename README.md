@@ -93,13 +93,13 @@ setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|AsyncConnection|Co
 
 ```bash
 # отформатировать
-find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel passport protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
 
 # только проверить
-find kernel protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+find kernel passport protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
 # статический анализ, после сборки debug; файлы для Windows на Linux не собираются
-find kernel protocol storage modules server client -name '*.cpp' ! -name '*Windows.cpp' -print0 | xargs -0 clang-tidy -p build/debug
+find kernel passport protocol storage modules server client -name '*.cpp' ! -name '*Windows.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
 При каждом push GitHub Actions собирает на Ubuntu 24.04 и 26.04 пресеты `debug`, `release`, `asan` и `tsan`, под Windows — три пресета клиента, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`).

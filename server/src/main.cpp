@@ -90,6 +90,14 @@ int main(int argc, char* argv[]) {
             std::cerr << "Переменная PLATFORM_POSTGRES больше не читается: адрес PostgreSQL "
                          "задаётся строкой «postgres = …» в файле настроек\n";
         }
+        platform::server::InstalledModules installed = platform::server::loadInstalledModules(
+            settings.modulesDir.empty() ? platform::server::defaultModulesFolder()
+                                        : std::filesystem::path(settings.modulesDir));
+        // Без PostgreSQL: каталог проверяют и там, где базы ещё нет.
+        if (arguments == std::vector<std::string>{"check-modules"}) {
+            return platform::server::checkModules(installed, std::cout);
+        }
+        platform::server::printModuleProblems(installed, std::cerr);
         auto database = platform::storage::DatabaseServer::create(
             platform::storage::DatabaseEngine::PostgreSql, settings.postgres);
         if (arguments.empty()) {
@@ -97,7 +105,7 @@ int main(int argc, char* argv[]) {
                       << database->version() << '\n';
         }
         platform::server::InfobaseManager manager(std::move(database),
-                                                  platform::server::installedModules());
+                                                  std::move(installed.configuration));
         const std::string configuredLog = settings.log;
         platform::server::RunEnvironment environment{.settings = std::move(settings),
                                                      .waitForStop = waitForTerminationSignal,

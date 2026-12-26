@@ -1,3 +1,4 @@
+#include "ClientModules.hpp"
 #include "Console.hpp"
 #include "Terminal.hpp"
 #include <platform/client/ServerConnection.hpp>
@@ -68,7 +69,8 @@ int main(int argc, char* argv[]) {
                 arguments[4],
                 arguments[5],
                 terminal.isInteractive(),
-                platform::client::userDraftsFolder()};
+                platform::client::userDraftsFolder(),
+                platform::client::clientModules()};
             if (options.drafts.empty()) {
                 std::cerr << "Домашний каталог неизвестен: несохранённое при выходе пропадёт\n";
             }

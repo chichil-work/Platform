@@ -1,6 +1,6 @@
 #include "InfobaseTest.hpp"
-#include "InstalledModules.hpp"
 #include "RunningServer.hpp"
+#include "SampleModules.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
 #include <platform/client/ServerConnection.hpp>
@@ -67,10 +67,10 @@ using platform::protocol::FormChanges;
 using platform::protocol::FormKind;
 using platform::protocol::SavedRecord;
 using platform::server::InfobaseManager;
-using platform::server::installedModules;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
+using platform::server::test::sampleModules;
 using platform::server::test::TestProxy;
 
 namespace {
@@ -831,12 +831,12 @@ TEST_F(InfobaseTest, PostponedRecordContinuesElsewhere) {
 // Список с сервера по частям (D-097, D-102) и открытые списки, одни на всех устройствах (D-095).
 // Порядок, условия и неверные запросы проверяет RecordListTest.
 TEST_F(InfobaseTest, WorkspaceReadsLists) {
-    const Schema schema = installedModules().schema;
-    InfobaseManager databases = manager(installedModules());
+    const Schema schema = sampleModules().configuration.schema;
+    InfobaseManager databases = manager(sampleModules().configuration);
     databases.create(name_);
     databases.setPassword(name_, "admin", "секрет");
     databases.setPassword(name_, "user", "секрет");
-    auto server = std::make_unique<RunningServer>(manager(installedModules()));
+    auto server = std::make_unique<RunningServer>(manager(sampleModules().configuration));
     TestProxy proxy(server->port());
     using Lists = std::vector<std::string>;
 
@@ -849,14 +849,14 @@ TEST_F(InfobaseTest, WorkspaceReadsLists) {
         return key;
     };
     const RecordKey unit =
-        create("trade_unit", [](Record& record) { record.set("title", text("шт")); });
+        create("sample_unit", [](Record& record) { record.set("title", text("шт")); });
     for (const char* title : {"Болт", "Гайка", "Шайба"}) {
-        create("trade_product", [&](Record& record) {
+        create("sample_product", [&](Record& record) {
             record.set("title", text(title));
             record.set("unit", Value(unit.id));
         });
     }
-    const ListQuery products{.record = "trade_product", .fields = {"title", "unit"}, .limit = 2};
+    const ListQuery products{.record = "sample_product", .fields = {"title", "unit"}, .limit = 2};
     const auto titles = [](const ListPage& page) {
         std::vector<Value> read;
         for (const ListRow& row : page.rows) {
@@ -904,12 +904,12 @@ TEST_F(InfobaseTest, WorkspaceReadsLists) {
         const ListPage hidden = user.list(products);
         EXPECT_TRUE(hidden.rows.empty());
         EXPECT_FALSE(hidden.next);
-        user.openList("trade_product");
+        user.openList("sample_product");
 
         const RecordKey role = create("platform_role", [](Record& record) {
             record.set("name", text("Кладовщик"));
             platform::kernel::Row& right = record.tablePart("rights").addRow();
-            right.set("record", text("trade_product"));
+            right.set("record", text("sample_product"));
             right.set("read", Value(true));
         });
         const RecordKey regular{"platform_user", platform::kernel::kRegularUserId};
@@ -928,32 +928,32 @@ TEST_F(InfobaseTest, WorkspaceReadsLists) {
         SCOPED_TRACE("открытые списки");
         auto second = std::make_unique<Desk>(server->address(), name_, schema);
         EXPECT_THROW(desk.workspace.openList("nothing"), platform::kernel::KernelError);
-        EXPECT_THROW(desk.workspace.closeList("trade_unit"), WorkspaceError);
-        desk.openList("trade_product");
-        desk.openList("trade_unit");
-        desk.openList("trade_product");
-        EXPECT_TRUE(second->waitLists({"trade_product", "trade_unit"}));
+        EXPECT_THROW(desk.workspace.closeList("sample_unit"), WorkspaceError);
+        desk.openList("sample_product");
+        desk.openList("sample_unit");
+        desk.openList("sample_product");
+        EXPECT_TRUE(second->waitLists({"sample_product", "sample_unit"}));
         EXPECT_TRUE(second->waitUntil([&second] { return second->listsChanged >= 1; }));
         EXPECT_EQ(desk.listsChanged, 0);
-        second->closeList("trade_product");
-        EXPECT_TRUE(desk.waitLists({"trade_unit"}));
-        EXPECT_EQ(second->workspace.lists(), Lists{"trade_unit"});
+        second->closeList("sample_product");
+        EXPECT_TRUE(desk.waitLists({"sample_unit"}));
+        EXPECT_EQ(second->workspace.lists(), Lists{"sample_unit"});
         second.reset();
 
         // Без связи: сервер узнаёт после подключения.
         const auto certificate = server->certificate();
         server.reset();
         EXPECT_TRUE(desk.waitUntil([&desk] { return !desk.workspace.isOnline(); }));
-        desk.workspace.closeList("trade_unit");
-        desk.workspace.openList("trade_receipt");
+        desk.workspace.closeList("sample_unit");
+        desk.workspace.openList("sample_note");
         const int restored = desk.restored;
-        server = std::make_unique<RunningServer>(manager(installedModules()), OpenedInfobases{},
-                                                 platform::server::NetworkTimeouts{}, nullptr,
-                                                 certificate);
+        server = std::make_unique<RunningServer>(
+            manager(sampleModules().configuration), OpenedInfobases{},
+            platform::server::NetworkTimeouts{}, nullptr, certificate);
         proxy.connectTo(server->port());
         EXPECT_TRUE(desk.waitUntil([&] { return desk.restored > restored; }));
         const Desk third(server->address(), name_, schema);
-        EXPECT_EQ(third.workspace.lists(), Lists{"trade_receipt"});
+        EXPECT_EQ(third.workspace.lists(), Lists{"sample_note"});
         EXPECT_EQ(third.listsChanged, 0);
     }
 }
