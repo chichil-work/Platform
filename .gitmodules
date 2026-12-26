@@ -1,0 +1,4 @@
+[submodule "modules"]
+	path = modules
+	url = ../platform-modules.git
+	branch = main
