@@ -66,8 +66,8 @@ private:
     void use(const std::string& number);
     void close(const Arguments& arguments);
     void closeList(const std::string& record);
-    // except:RECORD,RECORD - какие оставить. nullopt - закрыть все.
-    void closeLists(const std::optional<std::string>& except);
+    // close all, close records и close lists, except:RECORD,RECORD - какие оставить.
+    void closeMany(const Arguments& arguments);
     // Показанный список закрыт: номера его строк и more больше не действуют.
     void forgetShown(const std::string& record);
     void postpone(const Arguments& arguments);
@@ -94,8 +94,9 @@ private:
     void printNextStep();
     // Всё, что показывает opened: открытое здесь, за ним - ещё не загруженное.
     std::vector<RecordKey> listed() const;
-    // Ключ и состояние записи одной строкой.
+    // Ключ и состояние записи одной строкой. listedTitle - и для той, что здесь не загружена.
     std::string title(const RecordKey& key) const;
+    std::string listedTitle(const RecordKey& key) const;
     // Отложенное этой записи. nullptr - его нет.
     const protocol::Postponed* postponedOf(const RecordKey& key) const;
     // Отложенное по номеру из последнего показанного списка.

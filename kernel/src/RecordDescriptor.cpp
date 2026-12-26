@@ -10,7 +10,7 @@ namespace platform::kernel {
 namespace {
 
 // Служебные колонки, которые платформа добавляет в таблицы сама.
-constexpr std::array<std::string_view, 9> kReservedNames = {
+constexpr std::array<std::string_view, 9> kServiceFields = {
     "id",         "version",    "deleted",   "created_by",  "created_at",
     "updated_by", "updated_at", "record_id", "line_number",
 };
@@ -23,11 +23,11 @@ constexpr bool isNameSymbol(char symbol) noexcept {
     return isLowerLetter(symbol) || (symbol >= '0' && symbol <= '9') || symbol == '_';
 }
 
-bool isReserved(std::string_view name) noexcept {
-    return std::find(kReservedNames.begin(), kReservedNames.end(), name) != kReservedNames.end();
-}
-
 } // namespace
+
+bool isServiceField(std::string_view name) noexcept {
+    return std::find(kServiceFields.begin(), kServiceFields.end(), name) != kServiceFields.end();
+}
 
 bool isValidName(std::string_view name) noexcept {
     return !name.empty() && name.size() <= kMaxNameLength && isLowerLetter(name.front()) &&
@@ -61,7 +61,7 @@ void FieldSet::add(FieldDescriptor field) {
     if (!isValidName(field.name)) {
         throw KernelError("Неверное имя поля: \"" + field.name + "\"");
     }
-    if (isReserved(field.name)) {
+    if (isServiceField(field.name)) {
         throw KernelError("Имя поля зарезервировано платформой: \"" + field.name + "\"");
     }
     if (find(field.name) != nullptr || isPreviousName(field.name)) {
@@ -69,7 +69,7 @@ void FieldSet::add(FieldDescriptor field) {
     }
     for (const std::string& previous : field.previousNames) {
         const std::string place = "прежнее имя поля \"" + field.name + "\": \"" + previous + "\"";
-        if (!isValidName(previous) || isReserved(previous)) {
+        if (!isValidName(previous) || isServiceField(previous)) {
             throw KernelError("Неверное " + place);
         }
         if (previous == field.name || find(previous) != nullptr || isPreviousName(previous) ||

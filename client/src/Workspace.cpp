@@ -316,6 +316,36 @@ void Workspace::close(const RecordKey& key) {
     }
 }
 
+std::vector<RecordKey> Workspace::closeRecords(const std::vector<std::string>& except) {
+    const auto kept = [&except](const RecordKey& key) {
+        return std::find(except.begin(), except.end(), key.record) != except.end();
+    };
+    std::vector<RecordKey> closed;
+    for (const Entry& entry : entries_) {
+        if (!kept(entry.key) && !entry.busy && !entry.isModified()) {
+            closed.push_back(entry.key);
+        }
+    }
+    for (const RecordKey& key : closed) {
+        const Entry::Form form = entry(key).form;
+        forget(key);
+        if (form == Entry::Form::Sent || form == Entry::Form::Shared) {
+            closed_.insert(key);
+        }
+    }
+    for (const RecordKey& key : elsewhere_) {
+        if (!kept(key)) {
+            closed.push_back(key);
+            closed_.insert(key);
+        }
+    }
+    std::erase_if(elsewhere_, [&kept](const RecordKey& key) { return !kept(key); });
+    if (!closed.empty()) {
+        shareForms();
+    }
+    return closed;
+}
+
 void Workspace::shareOpened(Entry& entry) {
     std::erase(elsewhere_, entry.key);
     closed_.erase(entry.key);

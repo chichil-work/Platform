@@ -10,10 +10,12 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
 
+using platform::client::fieldValue;
 using platform::client::parseList;
 using platform::client::UsageError;
 using platform::client::words;
@@ -74,5 +76,26 @@ TEST(ConsoleInput, ParsesList) {
                               "list trade_receipt date!1", "list trade_receipt date>",
                               "list trade_receipt weight=1", "list trade_receipt rows:501"}) {
         EXPECT_THROW(parse(wrong), UsageError) << wrong;
+    }
+    {
+        SCOPED_TRACE("служебное поле не называют несуществующим");
+        const auto answer = [](const std::function<void()>& action) -> std::string {
+            try {
+                action();
+            } catch (const UsageError& error) {
+                return error.what();
+            }
+            return "ошибки нет";
+        };
+        const FieldSet fields({{"title", FieldType::string(100)}});
+        for (const char* name : {"id", "version", "created_at", "deleted"}) {
+            const std::string text = answer([&] { fieldValue(fields, name, "1"); });
+            EXPECT_NE(text.find("служебное"), std::string::npos) << text;
+        }
+        EXPECT_EQ(answer([&] { fieldValue(fields, "weight", "1"); }), "Нет поля weight");
+        const std::string text = answer([&] { parse("list trade_receipt version="); });
+        EXPECT_NE(text.find("служебное"), std::string::npos) << text;
+        EXPECT_EQ(parse("list trade_receipt created_at>2026-12-25T00:00:00Z").conditions.size(),
+                  1U);
     }
 }

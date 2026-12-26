@@ -1,6 +1,7 @@
 #include "ConsoleInput.hpp"
 
 #include <platform/kernel/FieldType.hpp>
+#include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/ValueText.hpp>
 
 #include <charconv>
@@ -45,6 +46,9 @@ kernel::ListCondition parseCondition(const std::string& text, const kernel::Fiel
         throw UsageError(kListUsage);
     }
     kernel::ListCondition condition{text.substr(0, sign)};
+    if (condition.field != kernel::kCreatedAt && kernel::isServiceField(condition.field)) {
+        throw UsageError("Поле " + condition.field + " служебное, условие по нему задать нельзя");
+    }
     const std::string value = text.substr(sign + (negative ? 2 : 1));
     if (value.empty() && (negative || text[sign] == '=')) {
         condition.comparison = negative ? kernel::Comparison::NotEmpty : kernel::Comparison::Empty;
@@ -131,6 +135,11 @@ std::size_t parseNumber(const std::string& text, std::size_t maximum) {
 kernel::Value fieldValue(const kernel::FieldSet& fields, const std::string& name,
                          const std::optional<std::string>& text) {
     const kernel::FieldDescriptor* field = fields.find(name);
+    if (kernel::isServiceField(name)) {
+        throw UsageError(
+            "Поле " + name + " служебное, его заполняет платформа, изменить нельзя" +
+            (name == "deleted" ? ". Пометку на удаление ставит mark, снимает unmark" : ""));
+    }
     if (field == nullptr) {
         throw UsageError("Нет поля " + name);
     }

@@ -28,7 +28,9 @@ const kernel::FieldDescriptor& requireField(const kernel::RecordDescriptor& reco
                                             const std::string& name) {
     const kernel::FieldDescriptor* field = record.fields.find(name);
     if (field == nullptr) {
-        fail(record.name, "нет поля " + name);
+        fail(record.name, kernel::isServiceField(name)
+                              ? "поле " + name + " служебное, указать его здесь нельзя"
+                              : "нет поля " + name);
     }
     return *field;
 }

@@ -35,7 +35,10 @@ constexpr const char* kHelp =
     "  use НОМЕР                     сделать текущей другую открытую запись\n"
     "  close [yes]                   закрыть запись, yes - вместе с несохранённым\n"
     "  close RECORD                  закрыть список\n"
-    "  close lists [except:RECORD,RECORD]  закрыть все списки, except - кроме этих\n"
+    "  close records                 закрыть все записи, кроме несохранённых\n"
+    "  close lists                   закрыть все списки\n"
+    "  close all                     закрыть и записи, и списки\n"
+    "У последних трёх except:RECORD,RECORD - что оставить открытым.\n"
     "Открытые записи и списки - одни на всех устройствах, где вы вошли, несохранённое - у каждого "
     "своё.\n"
     "Условия списка: ПОЛЕ=ЗНАЧЕНИЕ, также != > < и ~ (содержит), ПОЛЕ= - пусто, ПОЛЕ!= - не "
@@ -511,13 +514,11 @@ void Console::listOpened() {
     }
     const std::size_t loaded = workspace_.opened().size();
     for (std::size_t i = 0; i < keys.size(); ++i) {
-        output_ << (keys[i] == current_ ? "* " : "  ") << i + 1 << ". ";
-        if (i < loaded) {
-            output_ << title(keys[i]) << '\n';
-        } else {
-            output_ << keys[i].record << ' ' << keys[i].id.toString()
-                    << ", здесь не загружена: use " << i + 1 << '\n';
+        output_ << (keys[i] == current_ ? "* " : "  ") << i + 1 << ". " << listedTitle(keys[i]);
+        if (i >= loaded) {
+            output_ << ": use " << i + 1;
         }
+        output_ << '\n';
     }
     for (const std::string& record : workspace_.lists()) {
         output_ << "  Список " << record << ": list " << record << '\n';
@@ -543,8 +544,9 @@ void Console::close(const Arguments& arguments) {
         workspace_.close(confirmed(arguments));
         output_ << "Закрыто\n";
         leaveCurrent();
-    } else if (arguments[1] == "lists" && arguments.size() <= 3) {
-        closeLists(arguments.size() == 3 ? std::optional(arguments[2]) : std::nullopt);
+    } else if (arguments.size() <= 3 &&
+               (arguments[1] == "all" || arguments[1] == "records" || arguments[1] == "lists")) {
+        closeMany(arguments);
     } else if (arguments.size() == 2) {
         closeList(arguments[1]);
     } else {
@@ -567,15 +569,51 @@ void Console::closeList(const std::string& record) {
     output_ << "Список закрыт\n";
 }
 
-void Console::closeLists(const std::optional<std::string>& except) {
-    const std::vector<std::string> closed = workspace_.closeLists(
-        except ? parseExcept(*except, workspace_.schema()) : std::vector<std::string>{});
-    for (const std::string& record : closed) {
+void Console::closeMany(const Arguments& arguments) {
+    const bool lists = arguments[1] != "records";
+    const bool records = arguments[1] != "lists";
+    const std::vector<std::string> except = arguments.size() == 3
+                                                ? parseExcept(arguments[2], workspace_.schema())
+                                                : std::vector<std::string>{};
+    if ((!lists || workspace_.lists().empty()) && (!records || listed().empty())) {
+        if (lists && records) {
+            output_ << "Открытых записей и списков нет\n";
+        } else if (records) {
+            output_ << "Открытых записей нет\n";
+        } else {
+            output_ << "Открытых списков нет"
+                    << (listed().empty() ? "" : ". Записи закрывает close records") << '\n';
+        }
+        return;
+    }
+    const std::vector<std::string> closedLists =
+        lists ? workspace_.closeLists(except) : std::vector<std::string>{};
+    for (const std::string& record : closedLists) {
         forgetShown(record);
     }
-    output_ << (closed.empty() ? "Закрывать нечего" : "Закрыты списки: " + joined(closed)) << '\n';
-    if (!workspace_.lists().empty()) {
-        output_ << "Остались открытыми: " << joined(workspace_.lists()) << '\n';
+    const std::vector<RecordKey> closedRecords =
+        records ? workspace_.closeRecords(except) : std::vector<RecordKey>{};
+    if (!closedLists.empty()) {
+        output_ << "Закрыты списки: " << joined(closedLists) << '\n';
+    }
+    if (!closedRecords.empty()) {
+        output_ << "Закрыто записей: " << closedRecords.size() << '\n';
+    }
+    if (closedLists.empty() && closedRecords.empty()) {
+        output_ << "Закрывать нечего\n";
+    }
+    if (lists && !workspace_.lists().empty()) {
+        output_ << "Остались открытыми списки: " << joined(workspace_.lists()) << '\n';
+    }
+    if (records && !listed().empty()) {
+        output_ << "Остались открытыми записи:\n";
+        for (const RecordKey& key : listed()) {
+            output_ << "  " << listedTitle(key) << '\n';
+        }
+    }
+    if (current_ &&
+        std::find(closedRecords.begin(), closedRecords.end(), *current_) != closedRecords.end()) {
+        leaveCurrent();
     }
 }
 
@@ -881,6 +919,13 @@ std::vector<RecordKey> Console::listed() const {
         keys.push_back(key);
     }
     return keys;
+}
+
+std::string Console::listedTitle(const RecordKey& key) const {
+    const std::vector<RecordKey> loaded = workspace_.opened();
+    return std::find(loaded.begin(), loaded.end(), key) != loaded.end()
+               ? title(key)
+               : key.record + ' ' + key.id.toString() + ", здесь не загружена";
 }
 
 std::string Console::title(const RecordKey& key) const {

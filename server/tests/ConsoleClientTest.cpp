@@ -136,7 +136,7 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
         EXPECT_TRUE(contains(closed, record)) << closed;
         EXPECT_TRUE(waitList(second, record, false)) << record;
     }
-    EXPECT_TRUE(contains(closed, "Остались открытыми: trade_product\n")) << closed;
+    EXPECT_TRUE(contains(closed, "Остались открытыми списки: trade_product\n")) << closed;
     EXPECT_TRUE(contains(first.run("more"), "Сначала list RECORD"));
     EXPECT_TRUE(contains(first.run("close lists except:trade_product"), "Закрывать нечего"));
     // Открытое на одном терминале есть и на другом (D-090).
@@ -170,6 +170,31 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("reload yes"), "title = Болт М12"));
     EXPECT_TRUE(contains(first.run("use 1"), "title = шт"));
     EXPECT_TRUE(contains(first.run("close"), "Текущая запись: trade_product " + product));
+
+    // Все записи сразу: остаются исключённые и с несохранёнными правками.
+    first.run("open trade_unit " + unit);
+    first.run("set title штука");
+    EXPECT_TRUE(contains(first.run("close records trade_unit"), "Формат команды"));
+    const std::string untouched = first.run("close records except:trade_product");
+    EXPECT_TRUE(contains(untouched, "Закрывать нечего\nОстались открытыми записи:\n")) << untouched;
+    const std::string some = first.run("close records");
+    EXPECT_TRUE(contains(some, "Закрыто записей: 1\nОстались открытыми записи:\n  trade_unit " +
+                                   unit + ", версия 1, есть несохранённые изменения"))
+        << some;
+    first.run("reload yes");
+    EXPECT_TRUE(contains(first.run("close records"), "Закрыто записей: 1"));
+    EXPECT_TRUE(contains(first.run("close records"), "Открытых записей нет"));
+    first.run(openProduct);
+    EXPECT_TRUE(contains(first.run("close lists"), "Записи закрывает close records"));
+    first.run("list trade_unit");
+    first.run("list trade_product");
+    const std::string all = first.run("close all except:trade_unit");
+    EXPECT_TRUE(contains(all, "Закрыты списки: trade_product\nЗакрыто записей: 1\n"
+                              "Остались открытыми списки: trade_unit\n"))
+        << all;
+    EXPECT_TRUE(contains(first.run("close all"), "Закрыты списки: trade_unit\n"));
+    EXPECT_TRUE(contains(first.run("close all"), "Открытых записей и списков нет"));
+    first.run(openProduct);
 
     // Первый watch подписывает, следующий печатает и то, что пришло между ними.
     second.run("watch 1 trade_product");

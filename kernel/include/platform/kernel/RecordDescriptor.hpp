@@ -19,6 +19,10 @@ inline constexpr std::size_t kMaxSortableLength = 500;
 // Двойное подчёркивание отделяет части составных имён, см. tablePartTableName.
 bool isValidName(std::string_view name) noexcept;
 
+// Поле, которое платформа добавляет и заполняет сама: id, version, created_at и другие. Модуль так
+// своё поле назвать не может, поэтому в FieldSet таких нет.
+bool isServiceField(std::string_view name) noexcept;
+
 // Имя модуля: ^[a-z][a-z0-9]{0,15}$ - без подчёркиваний.
 bool isValidModuleName(std::string_view name) noexcept;
 

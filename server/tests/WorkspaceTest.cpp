@@ -603,6 +603,25 @@ TEST_F(InfobaseTest, DevicesShareWorkspace) {
     }
     const RecordKey washer = create("Шайба");
     {
+        SCOPED_TRACE("закрыли все сразу, кроме исключённых и записей с правками");
+        EXPECT_TRUE(second->waitForm(washer, FormUpdate::Opened));
+        second->open(bolt);
+        EXPECT_TRUE(second->workspace.closeRecords({"trade_product"}).empty());
+        second->set(bolt, "price", price(3));
+        EXPECT_EQ(second->workspace.closeRecords({}), Keys{washer});
+        EXPECT_EQ(second->workspace.opened(), Keys{bolt});
+        EXPECT_TRUE(first.waitForm(washer, FormUpdate::Closed));
+        EXPECT_FALSE(first.workspace.isClosedElsewhere(bolt));
+        first.open(washer);
+        EXPECT_TRUE(second->waitForm(washer, FormUpdate::Opened));
+        second->set(bolt, "price", price(2));
+        EXPECT_EQ(second->workspace.closeRecords({}), (Keys{bolt, washer}));
+        // Остаётся только новая, несохранённая.
+        EXPECT_TRUE(first.waitUntil([&first] { return first.workspace.opened().size() == 1; }));
+        first.open(bolt);
+        first.open(washer);
+    }
+    {
         SCOPED_TRACE("закрыли без связи, сервер перезапущен");
         second.reset();
         const auto certificate = server->certificate();

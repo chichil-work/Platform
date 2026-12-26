@@ -160,11 +160,11 @@
     <li>Исходники стенд читает из общей папки VirtualBox: диск <code>Z:</code>, имя <code>Z</code>, обязательно с отметкой «Только для чтения». На стенде она подключается в <code>/mnt/shared</code> строкой в <code>/etc/fstab</code>: <code>Z /mnt/shared vboxsf defaults,auto 0 0</code>. Нужны дополнения гостевой ОС. Пока идёт прогон, настройки папки не меняйте: сборка оборвётся.</li>
   </ul>
   <h3>2. Пакеты и пользователь на стенде</h3>
-  <p>Под своей учётной записью с sudo. Компиляторов два: GCC 15 — обычный для 26.04, GCC 13 — как в Ubuntu 24.04, где проект собираете вы и CI. <code>clang-format</code> 18 тоже как в CI. PostgreSQL на стенде 18.</p>
+  <p>Под своей учётной записью с sudo. GCC 15 и PostgreSQL 18 — обычные для 26.04, <code>clang-format</code> 18 — как в CI. <code>podman</code> нужен для <a href="#stand-24">проверки на Ubuntu 24.04</a>.</p>
   <pre>sudo apt update
-sudo apt install openssh-server g++ g++-13 make cmake git pkg-config clang-format-18 clang-tidy-18 \
+sudo apt install openssh-server g++ make cmake git pkg-config clang-format-18 clang-tidy-18 \
   libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
-  libboost-dev libssl-dev postgresql libpqxx-dev
+  libboost-dev libssl-dev postgresql libpqxx-dev podman
 sudo adduser --disabled-password --gecos "" cl
 sudo -u postgres createuser --createdb cl</pre>
   <p>Если пользователь <code>cl</code> уже есть, строку с <code>adduser</code> пропустите. Прав sudo у него быть не должно. Узнайте адрес стенда и отпечаток его ключа, они понадобятся дальше:</p>
@@ -185,8 +185,10 @@ sudo chown cl:cl /home/cl/.ssh/authorized_keys
 sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <h3>5. Проверка</h3>
   <p>Из Windows-ВМ. При первом входе <code>ssh</code> покажет отпечаток: сравните его с тем, что напечатал стенд, и ответьте <code>yes</code>.</p>
-  <pre>ssh platform-stand "whoami; nproc; g++-13 --version | head -1; cmake --version | head -1; psql -d postgres -Atc 'show server_version'"</pre>
-  <p>Должны напечататься <code>cl</code>, число ядер, GCC 13, версия CMake и PostgreSQL 18, без запроса пароля.</p>
+  <pre>ssh platform-stand "whoami; nproc; g++ --version | head -1; cmake --version | head -1; podman --version; psql -d postgres -Atc 'show server_version'"</pre>
+  <p>Должны напечататься <code>cl</code>, число ядер, GCC 15, версии CMake и podman и PostgreSQL 18, без запроса пароля.</p>
+  <h3 id="stand-24">Проверка на Ubuntu 24.04</h3>
+  <p>На этом же стенде архитектор собирает проект и в Ubuntu 24.04: GCC 13.3, libpqxx 7.8 и PostgreSQL 16, как у вас и в CI. Это контейнер <code>podman</code>, он работает под пользователем <code>cl</code>, без root. От вас нужен только пакет <code>podman</code>. Образ занимает около 1 ГБ, исходники видит только для чтения, базы держит в памяти.</p>
   <h3>Закрыть доступ</h3>
   <p>На стенде удалите ключ, вход прекратится сразу. Или просто выключите машину.</p>
   <pre>sudo rm /home/cl/.ssh/authorized_keys</pre>
@@ -396,9 +398,28 @@ find ~/.local/state/platform/drafts -name '*.draft'</pre>
       и запустите посредника той же командой, что в шаге 2.</li>
     <li>Не позже чем через полминуты А печатает «Связь восстановлена», «Не сохранено: запись уже изменили…» и «Обновлено с сервера…» о соседней записи. Порядок сообщений может быть другим.</li>
     <li>В А: <code>traffic</code> — с прошлой команды несколько тысяч байт, большая часть — новое подключение. <code>carry</code> — «у вас Из клиента А, на сервере Из клиента Б». Затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N», а Б печатает «Обновлено с сервера…».</li>
-    <li>В А: <code>close trade_product</code> — «Список закрыт», Б сообщает, что открытые списки изменились. Все списки сразу закрывает <code>close lists</code>.</li>
+    <li>В А: <code>close trade_product</code> — «Список закрыт», Б сообщает, что открытые списки изменились. Все списки сразу закрывает <code>close lists</code>, все записи — <code>close records</code>, всё вместе — <code>close all</code>.</li>
   </ol>
   <p>Если между шагами 7 и 9 прошло больше полминуты, А заметит обрыв раньше и напечатает «Нет связи…» сам: это правильно. Команды списка — в <a href="admin.html#list">руководстве администратора</a>.</p>
+  <h3 id="cross-check">Проверить клиентов на Linux и Windows вместе</h3>
+  <p>Сквозной сценарий этапа 5: один пользователь работает с одной базой с двух компьютеров с разными ОС. Нужны база <code>demo</code> с демо-данными и паролем <code>admin</code> из <a href="#console-check">проверки двух клиентов</a>, свежая сборка <code>windows-release</code> и связь Windows с сервером, как в разделе <a href="#windows-client">«Запустить клиент»</a>.</p>
+  <ol>
+    <li>На Linux запустите сервер, затем клиент Л:
+      <pre>./build/release/bin/platform_server --config ~/platform-dev/server.conf run</pre>
+      <pre>./build/release/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
+    <li>В Windows запустите клиент В. Если порт не проброшен, вместо <code>127.0.0.1</code> — имя сервера:
+      <pre>C:\platform-build\windows-release\bin\platform_client.exe connect 127.0.0.1 7430 "$env:USERPROFILE\server.crt" demo admin</pre></li>
+    <li>Русский текст. В обоих откройте один товар:
+      <pre>open trade_product 00000000-0000-7000-8000-00de00000201</pre>
+      В В: <code>set title "Болт из Windows ёжик"</code>, <code>save</code>. Л сам печатает «Обновлено с сервера…», <code>show</code> в нём показывает то же название. Повторите в другую сторону: в Л <code>set title "Болт из Linux ёжик"</code>, <code>save</code>, в В — <code>show</code>.</li>
+    <li>Конфликт. В В: <code>set title "Правка Windows"</code>, без <code>save</code>. В Л: <code>set title "Правка Linux"</code>, <code>save</code>. В печатает «Запись изменили на сервере, ваши изменения на месте…», а <code>save</code> в нём — «Не сохранено: запись уже изменили…». Там же <code>carry</code> — «title: у вас Правка Windows, на сервере Правка Linux», затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N». Л печатает «Обновлено с сервера…».</li>
+    <li>То же, поменяв клиенты местами: в Л <code>set title "Вторая правка Linux"</code>, в В <code>set title "Вторая правка Windows"</code> и <code>save</code>, дальше <code>save</code>, <code>carry</code>, <code>mine 1</code>, <code>save</code> в Л. Сообщения те же.</li>
+    <li>Открытое — общее. В Л: <code>list trade_unit</code>, <code>open 1</code>. В печатает «Открытые списки изменились на другом устройстве…» и «Открыта на другом устройстве: trade_unit …», в <code>opened</code> она с пометкой «здесь не загружена». В В: <code>use</code> с её номером показывает единицу измерения, <code>close</code> закрывает — Л печатает «Закрыта на другом устройстве: trade_unit …». Затем <code>close lists</code> в В — «Закрыты списки…», Л сообщает, что открытых списков нет.</li>
+    <li>Отложенное — общее. В В снова откройте товар командой из шага 3, <code>set title "Отложено в Windows"</code>, <code>postpone</code> — «Отложено…». Л печатает «Отложенное изменилось на другом устройстве». В Л: <code>postponed</code>, <code>resume 1</code> — «title = Отложено в Windows», <code>save</code>. В В <code>postponed</code> отвечает «Отложенного нет».</li>
+    <li>Закрытое окно в Windows. В В откройте товар, <code>set title "Черновик Windows"</code>, без <code>save</code>, подождите две секунды и закройте окно крестиком. В Л <code>show</code> показывает прежнее название: черновик остался на своём компьютере. В новом окне Windows повторите команду из шага 2 — «Осталось с прошлого запуска: trade_product …», <code>show</code> — «Черновик Windows». После <code>save</code> Л печатает «Обновлено с сервера…».</li>
+    <li>Закрытый терминал в Linux. То же для Л: <code>set title "Черновик Linux"</code>, две секунды, закрыть окно терминала, снова <code>connect</code>, <code>show</code>, <code>save</code>.</li>
+  </ol>
+  <p>Шаг 2 отвечает «Нет связи» — проверьте, что окно с <code>ssh -N -L</code> открыто, а <code>server.crt</code> в Windows не старше сертификата сервера.</p>
   <h3 id="drop-check">Удалить и снова создать базу</h3>
   <p>Проверяет <code>drop-infobase</code> (D-074) и работу сервера без баз. Все команды — из корня проекта, <code>S=./build/release/bin/platform_server</code>.</p>
   <ol>

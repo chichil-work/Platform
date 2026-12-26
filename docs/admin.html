@@ -465,9 +465,11 @@ platform_server move-column demo trade_product code__deleted code --overwrite --
     <tr><td><code>use НОМЕР</code></td><td>Делает текущей запись с этим номером из <code>opened</code>, при необходимости загружает её</td></tr>
     <tr><td><code>close</code></td><td>Закрывает текущую запись, в том числе на других устройствах. Если в ней есть несохранённые изменения, отказывает; закрыть вместе с ними — <code>close yes</code></td></tr>
     <tr><td><code>close RECORD</code></td><td>Закрывает список, в том числе на других устройствах. Открытые записи и несохранённое не трогает</td></tr>
-    <tr><td><code>close lists</code></td><td>Закрывает все списки сразу. Оставить некоторые — <code>close lists except:RECORD,RECORD</code>, через запятую без пробелов</td></tr>
+    <tr><td><code>close records</code></td><td>Закрывает все открытые записи, в том числе с пометкой «здесь не загружена». Записи с несохранёнными изменениями остаются открытыми, клиент их перечислит</td></tr>
+    <tr><td><code>close lists</code></td><td>Закрывает все списки. Записи не трогает</td></tr>
+    <tr><td><code>close all</code></td><td>И то и другое сразу. В любой из этих трёх команд можно указать, что оставить: <code>close all except:RECORD,RECORD</code>, через запятую без пробелов</td></tr>
     <tr><td><code>show</code></td><td>Показывает текущую запись: версию, поля, строки табличных частей с номерами</td></tr>
-    <tr><td><code>set ПОЛЕ ЗНАЧЕНИЕ</code></td><td>Меняет поле; <code>set ПОЛЕ</code> без значения очищает его</td></tr>
+    <tr><td><code>set ПОЛЕ ЗНАЧЕНИЕ</code></td><td>Меняет поле; <code>set ПОЛЕ</code> без значения очищает его. Служебные поля — <code>id</code>, <code>version</code>, <code>created_at</code> и другие — заполняет платформа, изменить их нельзя</td></tr>
     <tr><td><code>add ЧАСТЬ ПОЛЕ=ЗНАЧЕНИЕ …</code></td><td>Добавляет строку табличной части</td></tr>
     <tr><td><code>remove ЧАСТЬ НОМЕР</code></td><td>Удаляет строку с этим номером</td></tr>
     <tr><td><code>mark</code>, <code>unmark</code></td><td>Ставит и снимает пометку на удаление</td></tr>
