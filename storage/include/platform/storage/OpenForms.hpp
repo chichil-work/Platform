@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/Uuid.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/Transaction.hpp>
 
@@ -27,10 +28,11 @@ struct OpenForm {
 };
 
 // Формы пользователя в порядке открытия.
-std::vector<OpenForm> findOpenForms(Transaction& transaction, const SqlDialect& dialect,
-                                    const kernel::Uuid& user);
-void addOpenForm(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
-                 const OpenForm& form);
-void removeOpenForm(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& id);
+PLATFORM_STORAGE_EXPORT std::vector<OpenForm>
+findOpenForms(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user);
+PLATFORM_STORAGE_EXPORT void addOpenForm(Transaction& transaction, const SqlDialect& dialect,
+                                         const kernel::Uuid& user, const OpenForm& form);
+PLATFORM_STORAGE_EXPORT void removeOpenForm(Transaction& transaction, const SqlDialect& dialect,
+                                            const kernel::Uuid& id);
 
 } // namespace platform::storage

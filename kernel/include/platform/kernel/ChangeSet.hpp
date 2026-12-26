@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/Error.hpp>
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 
 #include <cstdint>
@@ -61,7 +62,7 @@ struct SaveStamp {
 };
 
 // Запись успел изменить кто-то другой.
-class VersionConflict : public KernelError {
+class PLATFORM_KERNEL_EXPORT VersionConflict : public KernelError {
 public:
     VersionConflict(std::int64_t expected, std::int64_t actual);
 

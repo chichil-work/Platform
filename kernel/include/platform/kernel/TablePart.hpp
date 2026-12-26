@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/FieldValues.hpp>
 
 #include <cstddef>
@@ -15,7 +16,7 @@
 namespace platform::kernel {
 
 // Строка табличной части. Доступ к полям - как у FieldValues.
-class Row {
+class PLATFORM_KERNEL_EXPORT Row {
 public:
     const Uuid& id() const noexcept;
 
@@ -41,7 +42,7 @@ private:
 
 // Строки табличной части одной записи. Помнит исходный состав и порядок строк.
 // Ссылки на Row действительны до следующего добавления, удаления или перемещения строк.
-class TablePart {
+class PLATFORM_KERNEL_EXPORT TablePart {
 public:
     const std::string& name() const noexcept;
     std::size_t size() const noexcept;

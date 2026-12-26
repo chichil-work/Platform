@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/Schema.hpp>
+#include <platform/storage/Export.hpp>
 
 #include <cstddef>
 #include <optional>
@@ -68,22 +69,22 @@ struct TableDefinition {
 };
 
 // Колонка поля Record: тип, у ссылки - внешний ключ и индекс, у сортируемого поля - индекс списка.
-ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
+PLATFORM_STORAGE_EXPORT ColumnDefinition fieldColumn(const kernel::FieldDescriptor& field);
 
 // Журнал изменений (D-045): строка на каждое сохранение записи и строки изменённых значений.
 inline constexpr const char* kChangeTable = "platform_change";
 inline constexpr const char* kChangeValueTable = "platform_change_value";
 // Таблицы журнала изменений. Входят в describeTables, если в схеме есть модуль platform.
-std::vector<TableDefinition> changeJournalTables();
+PLATFORM_STORAGE_EXPORT std::vector<TableDefinition> changeJournalTables();
 
 // Полные таблицы вида Plain для всех Record схемы: у каждого своя, у каждой табличной части тоже.
 // Если в схеме есть модуль platform, в конце идут таблицы журнала изменений.
 // StorageError, если Record есть, а модуля platform нет: на его пользователей ссылаются все записи.
-std::vector<TableDefinition> describeTables(const kernel::Schema& schema);
+PLATFORM_STORAGE_EXPORT std::vector<TableDefinition> describeTables(const kernel::Schema& schema);
 
 // Служебная таблица реорганизации: platform__module, platform__rename. Такие таблицы не сверяются
 // с описанием Record, не переименовываются и не удаляются. Двойное подчёркивание после имени
 // модуля не даёт им совпасть с таблицей Record.
-bool isServiceTable(std::string_view table) noexcept;
+PLATFORM_STORAGE_EXPORT bool isServiceTable(std::string_view table) noexcept;
 
 } // namespace platform::storage

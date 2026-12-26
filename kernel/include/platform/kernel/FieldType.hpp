@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/Value.hpp>
 
 #include <cstddef>
@@ -11,7 +12,7 @@ namespace platform::kernel {
 enum class FieldKind { Boolean, Integer, Decimal, String, Text, Date, DateTime, Reference };
 
 // Тип поля Record вместе с его ограничениями. Фабрики бросают KernelError на неверные параметры.
-class FieldType {
+class PLATFORM_KERNEL_EXPORT FieldType {
 public:
     static FieldType boolean();
     static FieldType integer();

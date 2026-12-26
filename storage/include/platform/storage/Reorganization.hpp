@@ -4,6 +4,7 @@
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/CompareTables.hpp>
 #include <platform/storage/DatabaseEngine.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/TableDefinition.hpp>
 #include <platform/storage/Transaction.hpp>
@@ -35,7 +36,8 @@ struct UpdateHandler {
 };
 
 // Обработчик из готового SQL. Если варианта для СУБД нет, при запуске - StorageError.
-UpdateHandler sqlHandler(int version, std::string name, std::vector<EngineSql> variants);
+PLATFORM_STORAGE_EXPORT UpdateHandler sqlHandler(int version, std::string name,
+                                                 std::vector<EngineSql> variants);
 
 struct ModuleUpdates {
     std::string module;
@@ -67,16 +69,17 @@ struct Target {
 
 // Подсказки из previousNames. Для табличной части - все сочетания прежних и текущих имён Record и
 // части.
-std::vector<RenameHint> renameHints(const kernel::Schema& schema);
+PLATFORM_STORAGE_EXPORT std::vector<RenameHint> renameHints(const kernel::Schema& schema);
 
 // Таблицы и подсказки схемы. Модулю схемы без ModuleUpdates достаётся версия 1 без обработчиков.
 // StorageError, если в updates есть модуль, которого нет в схеме.
-Target targetOf(const kernel::Schema& schema, std::vector<ModuleUpdates> updates);
+PLATFORM_STORAGE_EXPORT Target targetOf(const kernel::Schema& schema,
+                                        std::vector<ModuleUpdates> updates);
 
 // Модули, которые записаны в базе, но которых нет ни в target.modules, ни в
 // target.removedModules (D-089). По алфавиту. Базу не меняет.
-std::vector<std::string> missingModules(Transaction& transaction, const SqlDialect& dialect,
-                                        const Target& target);
+PLATFORM_STORAGE_EXPORT std::vector<std::string>
+missingModules(Transaction& transaction, const SqlDialect& dialect, const Target& target);
 
 // Значения колонки, которые изменит смена типа или новая ссылка (D-052).
 struct DataLoss {
@@ -108,18 +111,19 @@ struct ReorganizationReport {
 inline constexpr const char* kModuleTable = "platform__module";
 inline constexpr const char* kRenameTable = "platform__rename";
 inline constexpr const char* kDeletedTable = "platform__deleted";
-std::vector<TableDefinition> reorganizationTables();
+PLATFORM_STORAGE_EXPORT std::vector<TableDefinition> reorganizationTables();
 
 // Приводит базу к target. Лишнее с данными не удаляет, а переименовывает (D-050). Транзакцию
 // фиксирует вызывающий: если losses не пуст, можно сначала спросить администратора (D-040).
 // StorageError, если target составлен неверно или реорганизация невозможна.
-ReorganizationReport reorganize(Transaction& transaction, const SqlDialect& dialect,
-                                const Target& target);
+PLATFORM_STORAGE_EXPORT ReorganizationReport reorganize(Transaction& transaction,
+                                                        const SqlDialect& dialect,
+                                                        const Target& target);
 
 // Имя удалённой колонки или таблицы: "price__deleted", если занято - "price__deleted_2" и дальше.
 // Длинное name укорачивается так, чтобы имя с суффиксом было не длиннее 63 символов.
-std::string deletedName(const std::string& name,
-                        const std::function<bool(const std::string&)>& isTaken);
+PLATFORM_STORAGE_EXPORT std::string
+deletedName(const std::string& name, const std::function<bool(const std::string&)>& isTaken);
 
 enum class DeletionReason {
     // Нет в описании.
@@ -142,9 +146,11 @@ struct DeletedObject {
 };
 
 // Удалённое, по возрастанию времени.
-std::vector<DeletedObject> deletedObjects(Transaction& transaction, const SqlDialect& dialect);
+PLATFORM_STORAGE_EXPORT std::vector<DeletedObject> deletedObjects(Transaction& transaction,
+                                                                  const SqlDialect& dialect);
 // Удаляет удалённое окончательно, в журнале изменений имя получает пометку времени.
 // Возвращает, что удалено. Транзакцию фиксирует вызывающий.
-std::vector<DeletedObject> purgeDeleted(Transaction& transaction, const SqlDialect& dialect);
+PLATFORM_STORAGE_EXPORT std::vector<DeletedObject> purgeDeleted(Transaction& transaction,
+                                                                const SqlDialect& dialect);
 
 } // namespace platform::storage

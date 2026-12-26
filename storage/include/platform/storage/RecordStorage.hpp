@@ -2,6 +2,7 @@
 
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/Schema.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/StorageError.hpp>
 #include <platform/storage/Transaction.hpp>
@@ -17,7 +18,7 @@
 namespace platform::storage {
 
 // Запись не сохранена: не заполнены обязательные поля или нарушено правило платформы.
-class ValidationFailed : public StorageError {
+class PLATFORM_STORAGE_EXPORT ValidationFailed : public StorageError {
 public:
     ValidationFailed(const std::string& record, const kernel::Uuid& id,
                      std::vector<kernel::ValidationError> errors);
@@ -33,7 +34,7 @@ private:
 };
 
 // Запись пакета уже другой версии: VersionConflict с именем Record и id записи.
-class RecordConflict : public kernel::VersionConflict {
+class PLATFORM_STORAGE_EXPORT RecordConflict : public kernel::VersionConflict {
 public:
     RecordConflict(std::string record, const kernel::Uuid& id, std::int64_t expected,
                    std::int64_t actual);
@@ -95,7 +96,7 @@ struct AuthoredCommit {
 
 // Читает и сохраняет записи в пределах одной транзакции. Фиксирует её вызывающий.
 // Права пользователя не проверяет. Все аргументы конструктора должны жить дольше этого объекта.
-class RecordStorage {
+class PLATFORM_STORAGE_EXPORT RecordStorage {
 public:
     RecordStorage(Transaction& transaction, const SqlDialect& dialect,
                   const kernel::Schema& schema);

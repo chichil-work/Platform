@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/Schema.hpp>
 
 #include <string>
@@ -14,7 +15,7 @@ namespace platform::kernel {
 //
 // Нарушение правил - KernelError, состояние при этом не меняется.
 // Владельца (module) у Record, полей и табличных частей заполняет сам.
-class SchemaBuilder {
+class PLATFORM_KERNEL_EXPORT SchemaBuilder {
 public:
     // Зависимости должны быть добавлены раньше.
     void addModule(ModuleDescriptor module);

@@ -73,3 +73,10 @@ function(platform_add_test)
     platform_enable_sanitizers(${ARG_NAME})
     gtest_discover_tests(${ARG_NAME} DISCOVERY_MODE PRE_TEST)
 endfunction()
+
+# Тест test загружает библиотеку library по файлу: путь к ней - в макросе macro. С библиотекой тест
+# не компонуется, но собирается она раньше него.
+function(platform_test_loads test library macro)
+    add_dependencies(${test} ${library})
+    target_compile_definitions(${test} PRIVATE "${macro}=\"$<TARGET_FILE:${library}>\"")
+endfunction()

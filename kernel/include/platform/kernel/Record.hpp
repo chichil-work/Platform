@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
 #include <platform/kernel/TablePart.hpp>
@@ -24,7 +25,7 @@ struct ValidationError {
 };
 
 // Запись в памяти: значения полей, строки табличных частей и сведения о том, что изменилось.
-class Record {
+class PLATFORM_KERNEL_EXPORT Record {
 public:
     // Новая запись, id - Uuid v7.
     static Record create(std::shared_ptr<const RecordDescriptor> descriptor);

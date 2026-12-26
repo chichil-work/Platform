@@ -1,5 +1,7 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
+
 #include <chrono>
 #include <compare>
 #include <optional>
@@ -9,7 +11,7 @@
 namespace platform::kernel {
 
 // Момент времени в UTC с точностью до микросекунд, годы 0001-9999.
-class DateTime {
+class PLATFORM_KERNEL_EXPORT DateTime {
 public:
     using TimePoint = std::chrono::sys_time<std::chrono::microseconds>;
 

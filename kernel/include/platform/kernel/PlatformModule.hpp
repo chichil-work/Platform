@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/Module.hpp>
 #include <platform/kernel/PlatformRole.hpp>
 #include <platform/kernel/PlatformUser.hpp>
@@ -29,9 +30,9 @@ struct BuiltinUser {
     std::string_view login;
 };
 
-const std::array<BuiltinUser, 3>& builtinUsers() noexcept;
+PLATFORM_KERNEL_EXPORT const std::array<BuiltinUser, 3>& builtinUsers() noexcept;
 // Встроенных пользователей нельзя удалить.
-bool isBuiltinUser(const Uuid& id) noexcept;
+PLATFORM_KERNEL_EXPORT bool isBuiltinUser(const Uuid& id) noexcept;
 
 // Встроенная роль «Администратор информационной базы» (D-066, D-080): все права на данные базы,
 // какие бы строки прав в ней ни были. Команд сервера она не даёт (D-081). Её нельзя пометить на
@@ -40,7 +41,7 @@ inline constexpr Uuid kInfobaseAdministratorRoleId{
     Uuid::Bytes{0, 0, 0, 0, 0, 0, 0x80, 0, 0x80, 0, 0, 0, 0, 0, 0x01, 0x01}};
 
 // Служебный модуль: добавляется раньше остальных, все они от него зависят.
-class PlatformModule final : public Module {
+class PLATFORM_KERNEL_EXPORT PlatformModule final : public Module {
 public:
     ModuleDescriptor descriptor() const override;
     std::vector<RecordDescriptor> records() const override;

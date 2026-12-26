@@ -2,6 +2,7 @@
 
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/Reorganization.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/Transaction.hpp>
@@ -31,8 +32,8 @@ struct DeletedColumn {
 // таблицы, в тип которых переводятся значения. Первым - поле, копией которого до смены типа
 // служит колонка, затем пустые поля, затем похожие по имени. Колонок удалённых таблиц нет.
 // По возрастанию времени удаления.
-std::vector<DeletedColumn> deletedColumns(Transaction& transaction, const SqlDialect& dialect,
-                                          const kernel::Schema& schema);
+PLATFORM_STORAGE_EXPORT std::vector<DeletedColumn>
+deletedColumns(Transaction& transaction, const SqlDialect& dialect, const kernel::Schema& schema);
 
 // Перенос значений удалённой колонки column таблицы table в поле field той же таблицы.
 struct ColumnMove {
@@ -64,15 +65,15 @@ struct MoveCounts {
 // Что сделает moveColumn. База не меняется. StorageError, если table - не таблица Record или
 // табличной части schema, column - не удалённая колонка этой таблицы, field - не её поле или
 // значения колонки в тип поля не переводятся.
-MoveCounts planMove(Transaction& transaction, const SqlDialect& dialect,
-                    const kernel::Schema& schema, const ColumnMove& move);
+PLATFORM_STORAGE_EXPORT MoveCounts planMove(Transaction& transaction, const SqlDialect& dialect,
+                                            const kernel::Schema& schema, const ColumnMove& move);
 
 // Переносит значения в пустые поля, с overwrite - и в заполненные, обычным сохранением одним
 // пакетом от имени user: растут версии, пишется журнал. Обязательные поля не проверяются (D-057).
 // Удалённая колонка остаётся, повторный перенос ничего не меняет. Транзакцию фиксирует
 // вызывающий. Ошибки - как у planMove и RecordStorage::save.
-MoveCounts moveColumn(Transaction& transaction, const SqlDialect& dialect,
-                      const kernel::Schema& schema, const ColumnMove& move,
-                      const kernel::Uuid& user);
+PLATFORM_STORAGE_EXPORT MoveCounts moveColumn(Transaction& transaction, const SqlDialect& dialect,
+                                              const kernel::Schema& schema, const ColumnMove& move,
+                                              const kernel::Uuid& user);
 
 } // namespace platform::storage

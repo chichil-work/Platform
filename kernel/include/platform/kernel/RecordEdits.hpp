@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/ChangeSet.hpp>
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
@@ -54,14 +55,15 @@ struct RecordEdit {
 // сделали одинаково, не входит. base и theirs - снимки одной записи; версия theirs может быть
 // любой, даже меньше: базу могли восстановить из копии. KernelError, если снимки или правки не
 // подходят друг к другу или к описанию.
-std::vector<RecordEdit> compareEdits(const std::shared_ptr<const RecordDescriptor>& descriptor,
-                                     const RecordSnapshot& base, const ChangeSet& mine,
-                                     const RecordSnapshot& theirs);
+PLATFORM_KERNEL_EXPORT std::vector<RecordEdit>
+compareEdits(const std::shared_ptr<const RecordDescriptor>& descriptor, const RecordSnapshot& base,
+             const ChangeSet& mine, const RecordSnapshot& theirs);
 
 // Запись theirs, на которую наложены правки chosen - любая часть результата compareEdits с тем же
 // theirs. Изменения готовой записи считаются относительно theirs. KernelError, если правку
 // наложить нельзя.
-Record applyEdits(const std::shared_ptr<const RecordDescriptor>& descriptor,
-                  const RecordSnapshot& theirs, const std::vector<RecordEdit>& chosen);
+PLATFORM_KERNEL_EXPORT Record applyEdits(const std::shared_ptr<const RecordDescriptor>& descriptor,
+                                         const RecordSnapshot& theirs,
+                                         const std::vector<RecordEdit>& chosen);
 
 } // namespace platform::kernel

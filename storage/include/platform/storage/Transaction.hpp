@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/storage/Export.hpp>
 #include <platform/storage/TableDefinition.hpp>
 
 #include <cstddef>
@@ -13,7 +14,7 @@ namespace platform::storage {
 // Транзакция. Если объект уничтожен без commit(), все изменения откатываются.
 // Должна быть уничтожена раньше подключения. Любая неудача - StorageError, после неё транзакцию
 // можно только откатить.
-class Transaction {
+class PLATFORM_STORAGE_EXPORT Transaction {
 public:
     // Значения в текстовом виде, nullopt - NULL.
     using Row = std::vector<std::optional<std::string>>;

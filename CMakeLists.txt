@@ -28,6 +28,9 @@ endif()
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
+# Программы ищут свои библиотеки рядом, в ../lib: каталоги bin и lib вместе можно перенести. Под
+# Windows .dll лежат в bin.
+set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
 
 option(PLATFORM_BUILD_TESTS "Собирать тесты" ON)
 option(PLATFORM_FETCH_DEPENDENCIES "Скачивать зависимости, которых нет в системе" ON)
@@ -55,6 +58,7 @@ endif()
 
 include(PlatformWarnings)
 include(PlatformSanitizers)
+include(PlatformLibraries)
 include(PlatformRecords)
 include(PlatformModules)
 include(PlatformUtf8)

@@ -564,12 +564,14 @@ kernel::RecordDescriptor Supplier::describe() {
   <h3 id="rollback-check">Проверить возврат на прежнюю сборку</h3>
   <p>Новая сборка должна открывать базу без потерь, а прежняя — открывать базу, которую уже открыла новая (D-049). Проверяется на базе <code>demo</code>, до того как прежняя сборка исчезнет.</p>
   <p><b>1. Сохранить прежнюю сборку</b> — до сборки новой версии:</p>
-  <pre>cp build/release/bin/platform_server ~/platform_server_prev</pre>
+  <pre>mkdir ~/platform_prev
+cp -r build/release/bin build/release/lib ~/platform_prev/</pre>
+  <p>Оба каталога, а не одну программу: библиотеки платформы и модулей она берёт из <code>../lib</code> рядом с собой.</p>
   <p><b>2. Собрать новую и открыть ей базу.</b> Посмотреть вывод и записи:</p>
   <pre>cmake --build --preset release --target platform_server
 ./build/release/bin/platform_server update-infobase demo</pre>
   <p><b>3. Открыть базу прежней сборкой</b> и снова посмотреть записи и историю. То, чего прежняя сборка не знает, она отложит в <code>__deleted</code>, переименованное вернёт под прежнее имя:</p>
-  <pre>~/platform_server_prev update-infobase demo</pre>
+  <pre>~/platform_prev/bin/platform_server update-infobase demo</pre>
   <p>Так выглядел возврат с версии 2 модуля <code>trade</code> на 1: склады были пусты, поэтому удалены сразу.</p>
   <pre class="out">demo: готова
     удалена пустая колонка trade_receipt.warehouse
@@ -593,26 +595,32 @@ kernel::RecordDescriptor Supplier::describe() {
   CMakeLists.txt
   shared/include/platform/acme/AcmeModule.hpp      class AcmeModule : public kernel::Module
   shared/include/platform/acme/records/*.hpp      ключи полей Record
-  shared/src/AcmeModule.cpp                       descriptor(): имя "acme", зависимости
+  shared/src/AcmeModule.cpp                       descriptor(): имя "acme", зависимости; точка входа
   shared/src/records/*.cpp                        describe() каждого Record
   server/include/platform/acme/AcmeServerModule.hpp
   server/src/AcmeServerModule.cpp                 shared(), updates(), точка входа</pre>
-  <p><b>2. Точка входа</b> — в конце <code>AcmeServerModule.cpp</code>, вне пространств имён:</p>
+  <p><b>2. Точки входа.</b> Общая и серверная части — две разные библиотеки, <code>.so</code> или <code>.dll</code>, у каждой своя точка входа: в конце файла, вне пространств имён. В <code>AcmeModule.cpp</code>:</p>
+  <pre>#include &lt;platform/kernel/ModuleEntry.hpp&gt;
+...
+PLATFORM_SHARED_MODULE(acme, platform::acme::AcmeModule)</pre>
+  <p>В <code>AcmeServerModule.cpp</code>. Общую часть серверная тоже получает через точку входа:</p>
   <pre>#include &lt;platform/storage/ModuleEntry.hpp&gt;
+
+extern "C" const platform::kernel::Module* platform_shared_module_acme();
+...
+const kernel::Module&amp; AcmeServerModule::shared() const { return *platform_shared_module_acme(); }
 ...
 PLATFORM_SERVER_MODULE(acme, platform::acme::AcmeServerModule)</pre>
-  <p><b>3. CMakeLists.txt модуля</b> — как <code>modules/trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>. Модуль регистрируют два вызова:</p>
-  <pre>platform_add_module(acme
-    SHARED_TARGET platform_acme
-    SHARED_CLASS platform::acme::AcmeModule
-    SHARED_HEADER platform/acme/AcmeModule.hpp)
+  <p>Кроме точки входа, из библиотеки модуля ничего не видно, поэтому макросы экспорта его классам не нужны. Другой модуль может пользоваться именами и ключами полей из его заголовков (<code>trade::Product::kTitle</code>), но не вызывать его функции: такая сборка остановится на <code>undefined reference</code>.</p>
+  <p><b>3. CMakeLists.txt модуля</b> — как <code>modules/trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>. Обе цели — <code>add_library(… SHARED …)</code>. Модуль регистрируют два вызова:</p>
+  <pre>platform_add_module(acme SHARED_TARGET platform_acme)
 
 if(PLATFORM_BUILD_SERVER)
     # цель platform_acme_server
     platform_add_server_module(acme platform_acme_server)
 endif()</pre>
   <p>Серверная часть — внутри <code>if</code>: клиент собирается и без сервера, тогда <code>platform::storage</code> нет (D-108).</p>
-  <p><code>SHARED_*</code> — общая часть модуля: её цель, класс и заголовок. Только она попадает в <code>platform_client</code> (D-086), поэтому зависит лишь от <code>platform::kernel</code>.</p>
+  <p><code>SHARED_TARGET</code> — цель общей части модуля. Только она попадает к клиенту (D-086), поэтому зависит лишь от <code>platform::kernel</code> и общих частей других модулей.</p>
   <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиента собирают с теми же модулями, что и сервер, иначе он получит «Модули клиента не такие, как на сервере».</p>
   <p><b>4. Собрать платформу с модулем.</b> Путь — абсолютный, несколько каталогов — через <code>;</code>:</p>
   <pre>cmake --preset release -DPLATFORM_MODULE_DIRS=$HOME/Work/acme

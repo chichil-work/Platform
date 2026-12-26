@@ -2,6 +2,7 @@
 
 #include <platform/storage/Connection.hpp>
 #include <platform/storage/DatabaseEngine.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/StorageError.hpp>
 
 #include <cstdint>
@@ -23,7 +24,7 @@ struct DatabaseSession {
 };
 
 // База не удалена: к ней подключены. sessions пуст, если подключения успели закрыться.
-class DatabaseInUse : public StorageError {
+class PLATFORM_STORAGE_EXPORT DatabaseInUse : public StorageError {
 public:
     DatabaseInUse(const std::string& message, std::vector<DatabaseSession> sessions)
         : StorageError(message), sessions_(std::move(sessions)) {}
@@ -35,7 +36,7 @@ private:
 };
 
 // Сервер баз данных: создание, удаление и открытие баз. Любая неудача - StorageError.
-class DatabaseServer {
+class PLATFORM_STORAGE_EXPORT DatabaseServer {
 public:
     // Подключается при первом обращении, а не здесь.
     // PostgreSql: адрес в формате libpq без dbname, "host=... user=...". Пустая строка - сервер на

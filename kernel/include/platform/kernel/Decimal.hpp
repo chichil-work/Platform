@@ -1,5 +1,7 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
+
 #include <compare>
 #include <cstdint>
 #include <optional>
@@ -10,7 +12,7 @@ namespace platform::kernel {
 
 // Точное десятичное число для денег и количеств: coefficient / 10^scale.
 // Не больше kMaxDigits значащих цифр, scale от 0 до kMaxDigits.
-class Decimal {
+class PLATFORM_KERNEL_EXPORT Decimal {
 public:
     static constexpr int kMaxDigits = 18;
 
@@ -34,12 +36,13 @@ public:
     Decimal operator-() const;
 
     // Сравнение по значению: 1.5 == 1.50.
-    friend bool operator==(const Decimal& a, const Decimal& b) noexcept;
-    friend std::strong_ordering operator<=>(const Decimal& a, const Decimal& b) noexcept;
+    friend PLATFORM_KERNEL_EXPORT bool operator==(const Decimal& a, const Decimal& b) noexcept;
+    friend PLATFORM_KERNEL_EXPORT std::strong_ordering operator<=>(const Decimal& a,
+                                                                   const Decimal& b) noexcept;
 
     // Масштаб результата - больший из двух. KernelError, если результат не помещается.
-    friend Decimal operator+(const Decimal& a, const Decimal& b);
-    friend Decimal operator-(const Decimal& a, const Decimal& b);
+    friend PLATFORM_KERNEL_EXPORT Decimal operator+(const Decimal& a, const Decimal& b);
+    friend PLATFORM_KERNEL_EXPORT Decimal operator-(const Decimal& a, const Decimal& b);
 
 private:
     std::int64_t coefficient_ = 0;

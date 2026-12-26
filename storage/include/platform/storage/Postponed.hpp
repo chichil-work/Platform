@@ -2,6 +2,7 @@
 
 #include <platform/kernel/DateTime.hpp>
 #include <platform/kernel/Uuid.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/Transaction.hpp>
 
@@ -25,15 +26,18 @@ struct PostponedRow {
 };
 
 // Без содержимого, от давнего к новому.
-std::vector<PostponedRow> findPostponed(Transaction& transaction, const SqlDialect& dialect,
-                                        const kernel::Uuid& user);
+PLATFORM_STORAGE_EXPORT std::vector<PostponedRow>
+findPostponed(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user);
 // Содержимое - текст, его смысл знает сервер. nullopt - такого у пользователя нет.
-std::optional<std::string> findPostponedContent(Transaction& transaction, const SqlDialect& dialect,
-                                                const kernel::Uuid& user, const kernel::Uuid& id);
-void addPostponed(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
-                  const PostponedRow& row, const std::string& content);
+PLATFORM_STORAGE_EXPORT std::optional<std::string> findPostponedContent(Transaction& transaction,
+                                                                        const SqlDialect& dialect,
+                                                                        const kernel::Uuid& user,
+                                                                        const kernel::Uuid& id);
+PLATFORM_STORAGE_EXPORT void addPostponed(Transaction& transaction, const SqlDialect& dialect,
+                                          const kernel::Uuid& user, const PostponedRow& row,
+                                          const std::string& content);
 // Отложенного может и не быть.
-void removePostponed(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
-                     const kernel::Uuid& id);
+PLATFORM_STORAGE_EXPORT void removePostponed(Transaction& transaction, const SqlDialect& dialect,
+                                             const kernel::Uuid& user, const kernel::Uuid& id);
 
 } // namespace platform::storage

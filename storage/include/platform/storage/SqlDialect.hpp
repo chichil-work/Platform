@@ -3,6 +3,7 @@
 #include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Value.hpp>
 #include <platform/storage/DatabaseEngine.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/TableDefinition.hpp>
 
 #include <cstddef>
@@ -71,7 +72,7 @@ struct ListSelect {
 };
 
 // Строит SQL для конкретной СУБД. Команды выполняются по порядку в одной транзакции.
-class SqlDialect {
+class PLATFORM_STORAGE_EXPORT SqlDialect {
 public:
     virtual ~SqlDialect() = default;
 

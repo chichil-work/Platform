@@ -10,7 +10,7 @@ platform_add_test(
         TableDefinitionTest.cpp
         TableRowsTest.cpp
     LIBS
-        platform::storage
+        platform_storage_objects
         PkgConfig::libpqxx
 )
 

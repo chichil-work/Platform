@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/FieldType.hpp>
 
 #include <cstddef>
@@ -17,20 +18,22 @@ inline constexpr std::size_t kMaxSortableLength = 500;
 
 // Имя Record, поля или табличной части: ^[a-z][a-z0-9_]{0,62}$ без двух подчёркиваний подряд.
 // Двойное подчёркивание отделяет части составных имён, см. tablePartTableName.
-bool isValidName(std::string_view name) noexcept;
+PLATFORM_KERNEL_EXPORT bool isValidName(std::string_view name) noexcept;
 
 // Поле, которое платформа добавляет и заполняет сама: id, version, created_at и другие. Модуль так
 // своё поле назвать не может, поэтому в FieldSet таких нет.
-bool isServiceField(std::string_view name) noexcept;
+PLATFORM_KERNEL_EXPORT bool isServiceField(std::string_view name) noexcept;
 
 // Имя модуля: ^[a-z][a-z0-9]{0,15}$ - без подчёркиваний.
-bool isValidModuleName(std::string_view name) noexcept;
+PLATFORM_KERNEL_EXPORT bool isValidModuleName(std::string_view name) noexcept;
 
 // Имя таблицы для строк табличной части: "trade_receipt__lines".
-std::string tablePartTableName(std::string_view record, std::string_view part);
+PLATFORM_KERNEL_EXPORT std::string tablePartTableName(std::string_view record,
+                                                      std::string_view part);
 
 // Имя принадлежит модулю: "acme_discount" для "acme". Одного префикса "acme_" мало.
-bool hasModulePrefix(std::string_view name, std::string_view module) noexcept;
+PLATFORM_KERNEL_EXPORT bool hasModulePrefix(std::string_view name,
+                                            std::string_view module) noexcept;
 
 struct FieldDescriptor {
     std::string name;
@@ -49,7 +52,7 @@ struct FieldDescriptor {
 };
 
 // Упорядоченный набор полей с поиском по имени.
-class FieldSet {
+class PLATFORM_KERNEL_EXPORT FieldSet {
 public:
     FieldSet() = default;
     explicit FieldSet(std::vector<FieldDescriptor> fields);
@@ -92,7 +95,8 @@ struct RecordDescriptor {
     std::string presentation = {};
 
     // nullptr, если табличной части нет.
-    const TablePartDescriptor* findTablePart(std::string_view partName) const noexcept;
+    PLATFORM_KERNEL_EXPORT const TablePartDescriptor*
+    findTablePart(std::string_view partName) const noexcept;
 };
 
 } // namespace platform::kernel

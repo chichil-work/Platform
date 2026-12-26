@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/Uuid.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/Transaction.hpp>
 
@@ -29,22 +30,22 @@ struct Account {
 
 // Пользователи с таким логином без учёта регистра, по возрастанию id. Больше одного бывает, только
 // если логины совпали в одновременных сохранениях.
-std::vector<Account> findAccounts(Transaction& transaction, const SqlDialect& dialect,
-                                  const std::string& login);
+PLATFORM_STORAGE_EXPORT std::vector<Account>
+findAccounts(Transaction& transaction, const SqlDialect& dialect, const std::string& login);
 
 // id пользователей с таким логином без учёта регистра. Нужна только таблица platform_user.
-std::vector<kernel::Uuid> findUsersByLogin(Transaction& transaction, const SqlDialect& dialect,
-                                           const std::string& login);
+PLATFORM_STORAGE_EXPORT std::vector<kernel::Uuid>
+findUsersByLogin(Transaction& transaction, const SqlDialect& dialect, const std::string& login);
 
 // Хеш пароля пользователя. Прежний заменяется.
-void setPasswordHash(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
-                     const std::string& hash);
+PLATFORM_STORAGE_EXPORT void setPasswordHash(Transaction& transaction, const SqlDialect& dialect,
+                                             const kernel::Uuid& user, const std::string& hash);
 
 // Ключ черновиков текстом, каким его записал addDraftKey. nullopt - ключа ещё нет.
-std::optional<std::string> findDraftKey(Transaction& transaction, const SqlDialect& dialect,
-                                        const kernel::Uuid& user);
+PLATFORM_STORAGE_EXPORT std::optional<std::string>
+findDraftKey(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user);
 // StorageError, если ключ у пользователя уже есть.
-void addDraftKey(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
-                 const std::string& key);
+PLATFORM_STORAGE_EXPORT void addDraftKey(Transaction& transaction, const SqlDialect& dialect,
+                                         const kernel::Uuid& user, const std::string& key);
 
 } // namespace platform::storage

@@ -2,6 +2,7 @@
 
 #include <platform/kernel/Module.hpp>
 #include <platform/kernel/Schema.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/RecordStorage.hpp>
 #include <platform/storage/Reorganization.hpp>
 
@@ -12,7 +13,7 @@ namespace platform::storage {
 // Серверная часть модуля (D-055): на клиент не попадает. Общую часть держит, а не наследует:
 // клиенту достаётся только она. На этапе 6 сюда добавятся события "перед записью" и
 // "после записи" (D-070).
-class ServerModule {
+class PLATFORM_STORAGE_EXPORT ServerModule {
 public:
     virtual ~ServerModule() = default;
 

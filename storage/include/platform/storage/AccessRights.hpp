@@ -1,6 +1,7 @@
 #pragma once
 
 #include <platform/kernel/Uuid.hpp>
+#include <platform/storage/Export.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/Transaction.hpp>
 
@@ -18,7 +19,7 @@ struct RecordRights {
     bool markDeleted = false;
 };
 
-class AccessRights {
+class PLATFORM_STORAGE_EXPORT AccessRights {
 public:
     // administrator - у пользователя есть роль «Администратор информационной базы»: ему можно всё.
     AccessRights(bool administrator, std::map<std::string, RecordRights, std::less<>> records);
@@ -41,7 +42,8 @@ private:
 
 // Права - объединение прав ролей пользователя. Роли, помеченные на удаление, и пользователь,
 // помеченный на удаление, прав не дают.
-AccessRights loadAccessRights(Transaction& transaction, const SqlDialect& dialect,
-                              const kernel::Uuid& user);
+PLATFORM_STORAGE_EXPORT AccessRights loadAccessRights(Transaction& transaction,
+                                                      const SqlDialect& dialect,
+                                                      const kernel::Uuid& user);
 
 } // namespace platform::storage

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
+
 #include <array>
 #include <compare>
 #include <cstddef>
@@ -12,7 +14,7 @@
 namespace platform::kernel {
 
 // Идентификатор записи. Новые id создаются на клиенте, без обращения к серверу.
-class Uuid {
+class PLATFORM_KERNEL_EXPORT Uuid {
 public:
     using Bytes = std::array<std::uint8_t, 16>;
 
@@ -40,5 +42,6 @@ private:
 } // namespace platform::kernel
 
 template <> struct std::hash<platform::kernel::Uuid> {
-    std::size_t operator()(const platform::kernel::Uuid& uuid) const noexcept;
+    PLATFORM_KERNEL_EXPORT std::size_t
+    operator()(const platform::kernel::Uuid& uuid) const noexcept;
 };

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/FieldKey.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 
@@ -20,7 +21,7 @@ struct PlatformRole {
     static constexpr FieldKey<bool> kChange{"change"};
     static constexpr FieldKey<bool> kMarkDeleted{"mark_deleted"};
 
-    static RecordDescriptor describe();
+    PLATFORM_KERNEL_EXPORT static RecordDescriptor describe();
 };
 
 } // namespace platform::kernel

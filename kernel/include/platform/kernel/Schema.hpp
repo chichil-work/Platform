@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 
 #include <memory>
@@ -16,7 +17,7 @@ struct ModuleDescriptor {
 };
 
 // Неизменяемый набор описаний Record из всех установленных модулей. Создаётся SchemaBuilder.
-class Schema {
+class PLATFORM_KERNEL_EXPORT Schema {
 public:
     // В порядке добавления: зависимости раньше зависящих от них модулей.
     const std::vector<ModuleDescriptor>& modules() const noexcept;
@@ -40,6 +41,6 @@ private:
 // Описание всех Record текстом: имена, типы, обязательность, сортировка, табличные части. Всё по
 // алфавиту: порядок модулей и полей на текст не влияет. По нему клиент и сервер сверяют схемы
 // (D-064). Поля списка и представление не входят: на данные они не влияют (D-102).
-std::string describeSchema(const Schema& schema);
+PLATFORM_KERNEL_EXPORT std::string describeSchema(const Schema& schema);
 
 } // namespace platform::kernel

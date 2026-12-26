@@ -1,5 +1,7 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
+
 #include <chrono>
 #include <compare>
 #include <optional>
@@ -10,7 +12,7 @@ namespace platform::kernel {
 
 // Календарная дата без времени и часового пояса, годы 0001-9999: дата документа, срок годности.
 // Функции "сегодня" нет намеренно: ответ зависит от часового пояса пользователя.
-class Date {
+class PLATFORM_KERNEL_EXPORT Date {
 public:
     // 1970-01-01
     constexpr Date() noexcept = default;

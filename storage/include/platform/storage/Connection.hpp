@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/storage/Export.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/Transaction.hpp>
 
@@ -10,7 +11,7 @@
 namespace platform::storage {
 
 // Подключение к одной базе. Любая неудача - StorageError.
-class Connection {
+class PLATFORM_STORAGE_EXPORT Connection {
 public:
     virtual ~Connection() = default;
 

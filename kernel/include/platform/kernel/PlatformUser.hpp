@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/FieldKey.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/Uuid.hpp>
@@ -23,7 +24,7 @@ struct PlatformUser {
     static constexpr std::string_view kRoles = "roles";
     static constexpr FieldKey<Uuid> kRole{"role"};
 
-    static RecordDescriptor describe();
+    PLATFORM_KERNEL_EXPORT static RecordDescriptor describe();
 };
 
 } // namespace platform::kernel

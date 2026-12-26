@@ -1,4 +1,6 @@
-add_library(platform_storage STATIC
+# Код хранилища отдельно от самой библиотеки: тесты берут его прямо отсюда, потому что проверяют и
+# внутренние классы, а из библиотеки их не видно.
+add_library(platform_storage_objects OBJECT
     include/platform/storage/AccessRights.hpp
     include/platform/storage/Accounts.hpp
     include/platform/storage/ColumnMove.hpp
@@ -47,14 +49,28 @@ add_library(platform_storage STATIC
     src/postgres/PostgresTransaction.hpp
     src/postgres/Pqxx.hpp
 )
-add_library(platform::storage ALIAS platform_storage)
+set_target_properties(platform_storage_objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_include_directories(platform_storage_objects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(platform_storage_objects
+    PUBLIC platform::kernel
+    PRIVATE PkgConfig::libpqxx
+)
+platform_export_header(platform_storage_objects storage)
+platform_hide_symbols(platform_storage_objects)
+platform_set_warnings(platform_storage_objects)
+platform_enable_sanitizers(platform_storage_objects)
 
-target_include_directories(platform_storage PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+# Одна на весь процесс, как и kernel (D-118). libpqxx остаётся внутри.
+add_library(platform_storage SHARED $<TARGET_OBJECTS:platform_storage_objects>)
+add_library(platform::storage ALIAS platform_storage)
+set_target_properties(platform_storage PROPERTIES LINKER_LANGUAGE CXX)
+target_include_directories(platform_storage PUBLIC
+    "$<TARGET_PROPERTY:platform_storage_objects,INTERFACE_INCLUDE_DIRECTORIES>")
 target_link_libraries(platform_storage
     PUBLIC platform::kernel
     PRIVATE PkgConfig::libpqxx
 )
-platform_set_warnings(platform_storage)
+platform_hide_symbols(platform_storage)
 platform_enable_sanitizers(platform_storage)
 
 if(PLATFORM_BUILD_TESTS)

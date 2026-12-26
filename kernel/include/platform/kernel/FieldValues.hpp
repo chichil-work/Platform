@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/kernel/Export.hpp>
 #include <platform/kernel/FieldKey.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/RecordSnapshot.hpp>
@@ -18,7 +19,7 @@ namespace platform::kernel {
 
 // Значения одного набора полей: исходные и текущие. Общая часть записи и строки табличной части.
 // Неизвестное поле, неподходящее значение или ключ не того типа - KernelError.
-class FieldValues {
+class PLATFORM_KERNEL_EXPORT FieldValues {
 public:
     // Все поля пустые.
     explicit FieldValues(std::shared_ptr<const FieldSet> fields);
