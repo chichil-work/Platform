@@ -5,6 +5,7 @@
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/Record.hpp>
+#include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/RecordEdits.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
@@ -439,7 +440,8 @@ void Console::create(const std::string& name) {
 }
 
 void Console::open(const Arguments& arguments) {
-    if (arguments.size() == 2) {
+    // Одно имя Record - это забытый id, а не номер.
+    if (arguments.size() == 2 && !kernel::isValidName(arguments[1])) {
         if (rows_.empty()) {
             throw UsageError("Сначала list RECORD: номер берётся из показанного списка");
         }
@@ -457,9 +459,7 @@ void Console::open(const Arguments& arguments) {
 void Console::list(const Arguments& arguments) {
     kernel::ListQuery query = parseList(arguments, workspace_.schema());
     const std::string record = query.record;
-    list_ = std::move(query);
-    rows_.clear();
-    showListPart();
+    showListPart(std::move(query), true);
     // Только здесь, а не в more: список могли тем временем закрыть.
     workspace_.openList(record);
 }
@@ -468,13 +468,16 @@ void Console::more() {
     if (!list_) {
         throw UsageError(rows_.empty() ? "Сначала list RECORD" : "Это были все записи");
     }
-    showListPart();
+    showListPart(*list_, false);
 }
 
-void Console::showListPart() {
-    kernel::ListQuery query = list_.value();
+void Console::showListPart(kernel::ListQuery query, bool fresh) {
     const auto page =
         wait<kernel::ListPage>([&](const auto& done) { workspace_.list(query, done); });
+    // Не раньше ответа: если сервер отказал, прежний список и его номера остаются.
+    if (fresh) {
+        rows_.clear();
+    }
     for (const kernel::ListRow& row : page.rows) {
         rows_.push_back({query.record, row.id});
         output_ << "  " << rows_.size() << ". " << describe(row, query.fields) << '\n';

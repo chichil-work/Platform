@@ -61,7 +61,8 @@ private:
     void list(const Arguments& arguments);
     // Следующая часть последнего показанного списка.
     void more();
-    void showListPart();
+    // Показывает часть списка по запросу. fresh - это новый список, прежний больше не нужен.
+    void showListPart(kernel::ListQuery query, bool fresh);
     void listOpened();
     void use(const std::string& number);
     void close(const Arguments& arguments);

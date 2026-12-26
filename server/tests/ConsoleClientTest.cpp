@@ -111,11 +111,13 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(
         contains(first.run("list trade_product"), "  1. title=Болт М8  unit=шт  created_at="));
     EXPECT_TRUE(contains(first.run("open 1"), "trade_product " + product + ", версия 1"));
-    EXPECT_TRUE(contains(first.run("list trade_product sort:unit"), "сортировать нельзя"));
     EXPECT_TRUE(contains(first.run("list trade_product title~гайка"), "Записей нет"));
     const std::string users = first.run("list platform_user sort:login rows:2");
     EXPECT_TRUE(contains(users, "  2. ")) << users;
     EXPECT_TRUE(contains(users, "дальше - more")) << users;
+    // Отказ сервера не отменяет показанный список: more ниже продолжает его.
+    EXPECT_TRUE(contains(first.run("list trade_product sort:unit"), "сортировать нельзя"));
+    EXPECT_TRUE(contains(first.run("open trade_product"), "Формат команды: open"));
     // Список закрыли на другом терминале: more показывает остаток, но снова его не открывает.
     EXPECT_TRUE(waitList(second, "platform_user", true));
     EXPECT_TRUE(contains(second.run("close platform_user"), "Список закрыт"));

@@ -1,5 +1,6 @@
 #include "ConsoleInput.hpp"
 
+#include <platform/kernel/Error.hpp>
 #include <platform/kernel/FieldType.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/ValueText.hpp>
@@ -36,6 +37,38 @@ std::vector<std::string> splitByComma(const std::string& text) {
     }
     parts.push_back(text.substr(start));
     return parts;
+}
+
+// Чего ждёт поле этого типа. Строке подходит любой текст.
+std::string expectedValue(const kernel::FieldType& type) {
+    switch (type.kind()) {
+    case kernel::FieldKind::Boolean:
+        return "true или false";
+    case kernel::FieldKind::Integer:
+        return "целое число";
+    case kernel::FieldKind::Decimal:
+        return "число, дробная часть - через точку";
+    case kernel::FieldKind::Date:
+        return "дата вида 2026-12-25";
+    case kernel::FieldKind::DateTime:
+        return "время UTC вида 2026-12-25T18:30:00Z";
+    case kernel::FieldKind::Reference:
+        return "id записи " + type.targetRecord();
+    case kernel::FieldKind::String:
+    case kernel::FieldKind::Text:
+        break;
+    }
+    return "текст";
+}
+
+kernel::Value parseValue(const std::string& name, const std::optional<std::string>& text,
+                         const kernel::FieldType& type) {
+    try {
+        return kernel::parseValueText(text, type);
+    } catch (const kernel::KernelError&) {
+        throw UsageError("Полю " + name + " не подходит \"" + text.value_or("") +
+                         "\", нужно: " + expectedValue(type));
+    }
 }
 
 // ПОЛЕ=ЗНАЧЕНИЕ, != > < и ~ (содержит). Без значения = - пусто, != - не пусто.
@@ -75,7 +108,7 @@ kernel::ListCondition parseCondition(const std::string& text, const kernel::Fiel
         break;
     }
     condition.value = condition.field == kernel::kCreatedAt
-                          ? kernel::parseValueText(value, kernel::FieldType::dateTime())
+                          ? parseValue(condition.field, value, kernel::FieldType::dateTime())
                           : fieldValue(fields, condition.field, value);
     return condition;
 }
@@ -127,7 +160,8 @@ std::size_t parseNumber(const std::string& text, std::size_t maximum) {
     const char* end = text.data() + text.size();
     const auto [parsed, error] = std::from_chars(text.data(), end, number);
     if (error != std::errc() || parsed != end || number == 0 || number > maximum) {
-        throw UsageError("Нужно число от 1 до " + std::to_string(maximum));
+        throw UsageError(maximum == 1 ? "Номер здесь может быть только 1"
+                                      : "Нужно число от 1 до " + std::to_string(maximum));
     }
     return number;
 }
@@ -143,7 +177,7 @@ kernel::Value fieldValue(const kernel::FieldSet& fields, const std::string& name
     if (field == nullptr) {
         throw UsageError("Нет поля " + name);
     }
-    return kernel::parseValueText(text, field->type);
+    return parseValue(name, text, field->type);
 }
 
 kernel::ListQuery parseList(const std::vector<std::string>& arguments,
@@ -179,6 +213,9 @@ std::vector<std::string> parseExcept(const std::string& argument, const kernel::
     }
     std::vector<std::string> records = splitByComma(*names);
     for (const std::string& record : records) {
+        if (record.empty()) {
+            throw UsageError(kCloseUsage);
+        }
         schema.get(record);
     }
     return records;

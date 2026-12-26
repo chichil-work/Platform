@@ -72,13 +72,14 @@ TEST(ConsoleInput, ParsesList) {
     EXPECT_EQ(query.limit, 5U);
     EXPECT_TRUE(query.withDeleted);
 
-    for (const char* wrong : {"list", "list trade_receipt date", "list trade_receipt =1",
-                              "list trade_receipt date!1", "list trade_receipt date>",
-                              "list trade_receipt weight=1", "list trade_receipt rows:501"}) {
+    for (const char* wrong :
+         {"list", "list trade_receipt date", "list trade_receipt =1", "list trade_receipt date!1",
+          "list trade_receipt date>", "list trade_receipt weight=1", "list trade_receipt rows:501",
+          "list trade_receipt warehouse=Основной", "list trade_receipt created_at>вчера"}) {
         EXPECT_THROW(parse(wrong), UsageError) << wrong;
     }
     {
-        SCOPED_TRACE("служебное поле не называют несуществующим");
+        SCOPED_TRACE("ошибка объясняет, что не так с полем");
         const auto answer = [](const std::function<void()>& action) -> std::string {
             try {
                 action();
@@ -87,7 +88,9 @@ TEST(ConsoleInput, ParsesList) {
             }
             return "ошибки нет";
         };
-        const FieldSet fields({{"title", FieldType::string(100)}});
+        const FieldSet fields({{"unit", FieldType::reference("trade_unit")}});
+        EXPECT_EQ(answer([&] { fieldValue(fields, "unit", "шт"); }),
+                  "Полю unit не подходит \"шт\", нужно: id записи trade_unit");
         for (const char* name : {"id", "version", "created_at", "deleted"}) {
             const std::string text = answer([&] { fieldValue(fields, name, "1"); });
             EXPECT_NE(text.find("служебное"), std::string::npos) << text;

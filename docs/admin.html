@@ -487,6 +487,11 @@ platform_server move-column demo trade_product code__deleted code --overwrite --
   </table>
   <p>Значение с пробелами пишется в двойных кавычках: <code>set title "Болт М8"</code>, кавычка внутри значения — <code>\"</code>. Даты — <code>2026-12-23</code>, числа — с точкой, да и нет — <code>true</code> и <code>false</code>, ссылка на другую запись — её id. Переход к другой записи несохранённых изменений не трогает, выход из клиента тоже: они остаются в <a href="#drafts">черновиках</a>.</p>
   <p>Открытые записи следуют за сервером. Если запись изменили другие, а своих изменений в ней нет, клиент обновляет её и печатает «Обновлено с сервера». Если свои изменения есть, они остаются, а клиент печатает «Запись изменили на сервере, ваши изменения на месте»: перед <code>save</code> понадобится <code>carry</code>, <code>compare</code> или <code>reload</code>.</p>
+  <h3 id="client-windows">Клиент на другом компьютере с Windows</h3>
+  <p>Установщика пока нет (этап 9). Скопируйте на компьютер <code>platform_client.exe</code> из каталога сборки <code>windows-release</code> и сертификат сервера <code>server.crt</code>. Visual Studio там не нужна, а библиотека Visual C++ нужна, ставится она один раз, с правами администратора. В PowerShell:</p>
+  <pre>Invoke-WebRequest https://aka.ms/vc14/vc_redist.x64.exe -OutFile "$env:USERPROFILE\Downloads\vc_redist.x64.exe"</pre>
+  <pre>Start-Process -Verb RunAs "$env:USERPROFILE\Downloads\vc_redist.x64.exe" -ArgumentList '/install /passive /norestart'</pre>
+  <p>Если Windows пишет, что не найдена <code>MSVCP140.dll</code> или <code>VCRUNTIME140.dll</code>, или клиент сразу закрывается, — этой библиотеки нет или она старая: установите её заново. Программа без подписи, поэтому Windows может предупредить о неизвестном издателе.</p>
   <h3 id="list">Списки записей</h3>
   <p>Команда <code>list</code> показывает записи частями по 20, созданные последними — первыми. Вместо id в ссылке — название записи, на которую она ведёт:</p>
   <pre class="out">&gt; list trade_product title~болт
