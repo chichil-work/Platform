@@ -2,7 +2,6 @@
 
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
-#include <platform/kernel/Module.hpp>
 #include <platform/kernel/RecordList.hpp>
 
 #include <filesystem>
@@ -22,9 +21,8 @@ struct ConsoleOptions {
     bool prompt = false;
     // Каталог черновиков. Пусто - несохранённое при выходе пропадает.
     std::filesystem::path drafts = {};
-    // Общие части модулей сервера, в любом порядке и без модуля platform. Какие из них нужны базе,
-    // скажет сервер (D-116).
-    std::vector<const kernel::Module*> modules = {};
+    // Обычно schemaFrom: из каких модулей база, скажет сервер (D-116).
+    SchemaOf schemaOf = {};
 };
 
 // Диалог с рабочим местом (D-086, D-096). Открытых записей может быть несколько, команды работают с

@@ -2,7 +2,6 @@
 
 #include "ConsoleInput.hpp"
 #include <platform/kernel/Error.hpp>
-#include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
 #include <platform/kernel/RecordEdits.hpp>
@@ -139,40 +138,12 @@ std::string joined(const std::vector<std::string>& names) {
     return text;
 }
 
-// Собирает схему базы из модулей клиента (D-116).
-SchemaOf schemaFrom(const std::vector<const kernel::Module*>& clientModules) {
-    static const kernel::PlatformModule platformModule{};
-    std::map<std::string, const kernel::Module*> known = {
-        {platformModule.descriptor().name, &platformModule}};
-    for (const kernel::Module* module : clientModules) {
-        known.emplace(module->descriptor().name, module);
-    }
-    return [known = std::move(known)](const std::vector<std::string>& names) {
-        std::vector<const kernel::Module*> modules;
-        std::string missing;
-        for (const std::string& name : names) {
-            if (const auto found = known.find(name); found != known.end()) {
-                modules.push_back(found->second);
-            } else {
-                missing += (missing.empty() ? "" : ", ") + name;
-            }
-        }
-        if (!missing.empty()) {
-            throw ServerError(protocol::ErrorCode::SchemaMismatch,
-                              "У клиента нет модулей этой базы: " + missing +
-                                  ". Нужен клиент из поставки этого сервера");
-        }
-        return kernel::buildSchema(modules);
-    };
-}
-
 } // namespace
 
 Console::Console(const ConsoleOptions& options, const std::string& password, std::ostream& output)
     : output_(output), prompt_(options.prompt),
       workspace_(
-          options.address, options.infobase, schemaFrom(options.modules), options.drafts,
-          queue_.executor(),
+          options.address, options.infobase, options.schemaOf, options.drafts, queue_.executor(),
           {.changed =
                [this](const std::vector<protocol::ChangedRecord>& changes) {
                    heard_.insert(heard_.end(), changes.begin(), changes.end());

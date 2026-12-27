@@ -712,30 +712,30 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
 }
 
 int checkModules(const InstalledModules& installed, std::ostream& output) {
-    output << "Каталог модулей: " << installed.folder.string() << '\n'
+    output << "Каталог модулей: " << installed.catalog.folder.string() << '\n'
            << "Платформа " << kernel::version() << ", ключ сборки: " << PLATFORM_STORAGE_BUILD_KEY
            << '\n';
-    for (const ModuleReport& report : installed.reports) {
+    for (const passport::ModuleReport& report : installed.catalog.modules) {
         if (report.problems.empty()) {
             output << report.name << ' ' << report.version << ": годен\n";
         }
     }
-    if (installed.error.empty() && installed.reports.empty()) {
+    if (installed.catalog.error.empty() && installed.catalog.modules.empty()) {
         output << "Модулей нет\n";
     }
     printModuleProblems(installed, output);
     const bool usable =
-        installed.error.empty() &&
-        std::all_of(installed.reports.begin(), installed.reports.end(),
-                    [](const ModuleReport& report) { return report.problems.empty(); });
+        installed.catalog.error.empty() &&
+        std::all_of(installed.catalog.modules.begin(), installed.catalog.modules.end(),
+                    [](const passport::ModuleReport& report) { return report.problems.empty(); });
     return usable ? 0 : 1;
 }
 
 void printModuleProblems(const InstalledModules& installed, std::ostream& errors) {
-    if (!installed.error.empty()) {
-        errors << installed.error << '\n';
+    if (!installed.catalog.error.empty()) {
+        errors << installed.catalog.error << '\n';
     }
-    for (const ModuleReport& report : installed.reports) {
+    for (const passport::ModuleReport& report : installed.catalog.modules) {
         if (report.problems.empty()) {
             continue;
         }

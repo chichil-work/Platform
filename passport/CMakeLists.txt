@@ -3,10 +3,14 @@
 add_library(platform_passport STATIC
     include/platform/passport/KeyValueText.hpp
     include/platform/passport/ModuleCatalog.hpp
+    include/platform/passport/ModuleLoader.hpp
     include/platform/passport/Passport.hpp
     src/KeyValueText.cpp
     src/ModuleCatalog.cpp
+    src/ModuleLoader.cpp
     src/Passport.cpp
+    src/ProgramFile.hpp
+    src/ProgramFile${CMAKE_SYSTEM_NAME}.cpp
 )
 add_library(platform::passport ALIAS platform_passport)
 

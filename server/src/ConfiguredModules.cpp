@@ -143,10 +143,8 @@ std::vector<std::string> ConfiguredModules::problemsOf(const std::vector<std::st
             std::find_if(installed_.modules.begin(), installed_.modules.end(),
                          [&name](const auto* item) { return nameOf(*item) == name; });
         if (module == installed_.modules.end()) {
-            const auto report =
-                std::find_if(installed_.reports.begin(), installed_.reports.end(),
-                             [&name](const ModuleReport& item) { return item.name == name; });
-            problems.push_back(report == installed_.reports.end() || report->problems.empty()
+            const passport::ModuleReport* report = installed_.catalog.find(name);
+            problems.push_back(report == nullptr || report->problems.empty()
                                    ? "модуля " + name + " нет на сервере"
                                    : "модуль " + name +
                                          " не загружен: " + report->problems.front());

@@ -18,8 +18,8 @@
 #
 # FOR_TESTS - модуль только для тестов платформы: лежит отдельно, программы его не видят.
 #
-# Модуль собирается в свой каталог lib/modules/ИМЯ: библиотеки и паспорт module.conf. Сервер
-# загружает их оттуда (D-058), клиент пока компонуется с общими частями (D-086).
+# Модуль собирается в свой каталог lib/modules/ИМЯ: библиотеки и паспорт module.conf. Сервер и клиент
+# загружают их оттуда, клиент - только общие части (D-058, D-118).
 #
 # Наружу из библиотек видны только точки входа, поэтому макросы экспорта классам модуля не нужны.
 # Точка входа - один раз в исходниках своей цели, вне пространств имён:
@@ -63,7 +63,6 @@ function(platform_add_module name)
         set(folder "${CMAKE_BINARY_DIR}/test-modules/${name}")
     else()
         set(folder "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/modules/${name}")
-        set_property(GLOBAL APPEND PROPERTY PLATFORM_CLIENT_MODULE_NAMES "${name}")
     endif()
     platform_check_module_target("${name}" "${ARG_SHARED_TARGET}" "${folder}")
     set_property(GLOBAL APPEND PROPERTY PLATFORM_MODULE_NAMES "${name}")
@@ -188,47 +187,4 @@ function(platform_write_passports)
         list(APPEND passports "${passport}")
     endforeach()
     add_custom_target(platform_module_passports ALL DEPENDS ${passports})
-endfunction()
-
-# Линкует target с общими частями всех модулей и создаёт clientModules() с их точками входа. Под
-# Windows ещё и кладёт .dll рядом с программой. Вызывать после всех platform_add_module.
-function(platform_link_client_modules target)
-    get_property(names GLOBAL PROPERTY PLATFORM_CLIENT_MODULE_NAMES)
-    set(targets "")
-    set(declarations "")
-    set(calls "")
-    foreach(name IN LISTS names)
-        get_property(sharedTarget GLOBAL PROPERTY PLATFORM_MODULE_${name}_SHARED_TARGET)
-        list(APPEND targets "${sharedTarget}")
-        string(APPEND declarations
-            "extern \"C\" const platform::kernel::Module* platform_shared_module_${name}();\n")
-        string(APPEND calls "        platform_shared_module_${name}(),\n")
-    endforeach()
-
-    set(output "${CMAKE_CURRENT_BINARY_DIR}/generated/ClientModules.cpp")
-    file(CONFIGURE OUTPUT "${output}" CONTENT [=[
-// Создан CMake по вызовам platform_add_module (D-086). Не править.
-#include "ClientModules.hpp"
-
-@declarations@
-namespace platform::client {
-
-std::vector<const kernel::Module*> clientModules() {
-    return {
-@calls@    };
-}
-
-} // namespace platform::client
-]=] @ONLY)
-    target_sources(${target} PRIVATE "${output}")
-    target_link_libraries(${target} PRIVATE ${targets})
-    if(WIN32)
-        foreach(moduleTarget IN LISTS targets)
-            add_custom_command(TARGET ${target} POST_BUILD
-                COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-                    "$<TARGET_FILE:${moduleTarget}>" "$<TARGET_FILE_DIR:${target}>"
-                VERBATIM
-            )
-        endforeach()
-    endif()
 endfunction()

@@ -7,6 +7,7 @@
 #include "SampleModules.hpp"
 #include "Settings.hpp"
 #include "TestFolder.hpp"
+#include <platform/client/ClientModules.hpp>
 #include <platform/kernel/Module.hpp>
 #include <platform/storage/ServerModule.hpp>
 
@@ -20,8 +21,11 @@
 #include <utility>
 #include <vector>
 
+using platform::client::ClientModules;
 using platform::client::Console;
 using platform::client::ConsoleOptions;
+using platform::client::loadClientModules;
+using platform::client::schemaFrom;
 using platform::client::ServerError;
 using platform::client::test::TestFolder;
 using platform::protocol::ErrorCode;
@@ -34,7 +38,6 @@ using platform::server::runCommand;
 using platform::server::SettingsError;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
-using platform::server::test::sampleClientModules;
 using platform::server::test::sampleModules;
 
 namespace {
@@ -159,13 +162,14 @@ TEST_F(ConfiguredInfobaseTest, InfobasesDifferInModules) {
         const RunningServer server(managerWith(&kExtra), std::move(opened));
         // Поля нового товара у клиента с модулем sample и, если withExtra, extra.
         const auto fieldsOf = [&server](const std::string& infobase, bool withExtra) {
-            ConsoleOptions options{.address = server.address(),
-                                   .infobase = infobase,
-                                   .login = "admin",
-                                   .modules = sampleClientModules()};
+            ClientModules modules = loadClientModules(PLATFORM_TEST_MODULES);
             if (withExtra) {
-                options.modules.push_back(&kExtra.shared());
+                modules.modules.push_back(&kExtra.shared());
             }
+            const ConsoleOptions options{.address = server.address(),
+                                         .infobase = infobase,
+                                         .login = "admin",
+                                         .schemaOf = schemaFrom(std::move(modules))};
             std::ostringstream output;
             Console console(options, "секрет", output);
             console.execute("new sample_product");
@@ -183,7 +187,7 @@ TEST_F(ConfiguredInfobaseTest, InfobasesDifferInModules) {
             ADD_FAILURE() << "отказа нет";
         } catch (const ServerError& error) {
             EXPECT_EQ(error.code(), ErrorCode::SchemaMismatch);
-            EXPECT_TRUE(contains(error.what(), "нет модулей этой базы: extra")) << error.what();
+            EXPECT_TRUE(contains(error.what(), "модуля extra нет в каталоге")) << error.what();
         }
     }
     const Result updated = run({"run"}, &kNextExtra);

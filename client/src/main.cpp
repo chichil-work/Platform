@@ -1,6 +1,6 @@
-#include "ClientModules.hpp"
 #include "Console.hpp"
 #include "Terminal.hpp"
+#include <platform/client/ClientModules.hpp>
 #include <platform/client/ServerConnection.hpp>
 #include <platform/client/UserFiles.hpp>
 #include <platform/kernel/Version.hpp>
@@ -70,7 +70,8 @@ int main(int argc, char* argv[]) {
                 arguments[5],
                 terminal.isInteractive(),
                 platform::client::userDraftsFolder(),
-                platform::client::clientModules()};
+                platform::client::schemaFrom(platform::client::loadClientModules(
+                    platform::passport::defaultModulesFolder()))};
             if (options.drafts.empty()) {
                 std::cerr << "Домашний каталог неизвестен: несохранённое при выходе пропадёт\n";
             }

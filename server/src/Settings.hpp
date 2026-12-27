@@ -41,7 +41,7 @@ struct Settings {
     // Сколько подключений к PostgreSQL может открыть каждая открытая база для запросов клиентов.
     std::size_t poolSize = 4;
     NetworkSettings network = {};
-    // Каталог модулей. Пусто - см. defaultModulesFolder.
+    // Каталог модулей. Пусто - см. passport::defaultModulesFolder.
     std::string modulesDir;
     // Файл, в который пишет сервер, работающий в фоне. Пусто - см. logPath.
     std::string log;

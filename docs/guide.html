@@ -225,7 +225,7 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <p>Ничего не напечаталось — установка не закончена или чего-то не хватает. Недостающее добавляется к готовой установке, например Clang:</p>
   <pre>Start-Process -Verb RunAs "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\setup.exe" -ArgumentList 'modify --installPath "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools" --add Microsoft.VisualStudio.Component.VC.Llvm.Clang --passive --norestart'</pre>
   <h3 id="windows-build">4. Сборка и тесты</h3>
-  <p>Собираются клиент, ядро, протокол и описания модулей. Сервер — только на Linux, поэтому из тестов клиента здесь идут те, которым он не нужен: соединение, черновики, разбор команд.</p>
+  <p>Собираются клиент, ядро, протокол и описания модулей. Сервер — только на Linux, поэтому из тестов клиента здесь идут те, которым он не нужен: соединение, загрузка модулей, черновики, разбор команд.</p>
   <p>В меню «Пуск» откройте <code>x64 Native Tools Command Prompt for VS</code>: в этом окне уже настроены компилятор, CMake, Ninja и vcpkg. В обычном PowerShell пресеты не работают. Перейдите в каталог проекта и соберите:</p>
   <pre>cd /d Z:\путь\к\Platform
 cmake --preset windows-debug &amp;&amp; cmake --build --preset windows-debug &amp;&amp; ctest --preset windows-debug</pre>
@@ -628,16 +628,16 @@ if(PLATFORM_BUILD_SERVER)
     platform_add_server_module(acme platform_acme_server)
 endif()</pre>
   <p>Серверная часть — внутри <code>if</code>: клиент собирается и без сервера, тогда <code>platform::storage</code> нет (D-108).</p>
-  <p><code>SHARED_TARGET</code> — цель общей части модуля. Только она попадает к клиенту (D-086), поэтому зависит лишь от <code>platform::kernel</code> и общих частей других модулей.</p>
+  <p><code>SHARED_TARGET</code> — цель общей части модуля. Только её загружает клиент (D-128), поэтому зависит лишь от <code>platform::kernel</code> и общих частей других модулей.</p>
   <p><code>VERSION</code> — версия модуля, три числа. <code>REQUIRES</code> — с какими версиями платформы и других модулей он работает: <code>&gt;=</code> и <code>&lt;</code>, любую из границ можно не писать. Здесь должны быть все модули, которые названы в <code>descriptor()</code>, и <code>platform</code>. Версию меняют при каждом выпуске: третье число — исправление без изменения открытых заголовков, второе — новые возможности, первое — прежние модули с этим уже не работают (D-088).</p>
-  <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиента собирают с теми же модулями, что и сервер, иначе к базе, где включён недостающий модуль, он не подключится.</p>
+  <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиент загружает модули из <code>lib/modules</code> рядом со своей программой. Без модуля, который включён в базе, он к ней не подключится.</p>
   <p><b>4. Собрать платформу с модулем и включить его в базе.</b> Путь — абсолютный, несколько каталогов — через <code>;</code>. Строка <code>modules</code> перечисляет все модули базы, см. <a href="admin.html#infobase-modules">модули базы</a>:</p>
   <pre>cmake --preset release -DPLATFORM_MODULE_DIRS=$HOME/Work/acme
 cmake --build --preset release
 ./build/release/bin/platform_server --config ~/platform-dev/server.conf check-modules
 echo 'modules = trade, acme' &gt; ~/platform-dev/infobases/demo.conf
 ./build/release/bin/platform_server --config ~/platform-dev/server.conf update-infobase demo</pre>
-  <p>Библиотеки модуля и паспорт <code>module.conf</code> окажутся в <code>build/release/lib/modules/acme</code>, оттуда их загрузит сервер. <code>check-modules</code> должен написать «acme 1.0.0: годен»; если нет, причина в выводе, а что с ней делать — в <a href="admin.html#troubles">руководстве администратора</a>.</p>
+  <p>Библиотеки модуля и паспорт <code>module.conf</code> окажутся в <code>build/release/lib/modules/acme</code>, оттуда их загрузят сервер и клиент. <code>check-modules</code> должен написать «acme 1.0.0: годен»; если нет, причина в выводе, а что с ней делать — в <a href="admin.html#troubles">руководстве администратора</a>.</p>
   <p>Сервер создаст таблицы модуля и напишет «версия модуля acme: 1» — это версия данных из <code>updates()</code>, а не <code>VERSION</code>. Опция хранится в кэше сборки: при следующих сборках её повторять не нужно, убрать — <code>-DPLATFORM_MODULE_DIRS=</code>. Сначала <a href="admin.html#infobase-modules">выключите модуль</a> в базах, где он есть. Каталог <code>lib/modules/acme</code> при этом останется, удалите его сами.</p>
   <p><b>5. Когда пересобирать.</b> Паспорт хранит ключ сборки: хеши открытых заголовков <code>kernel</code> и <code>storage</code>, компилятор и санитайзеры. Изменился хотя бы один открытый заголовок платформы или модуля, от которого зависит ваш, — модуль надо собрать заново, старый сервер не загрузит. Правка в <code>.cpp</code> платформы этого не требует.</p>
 </section>

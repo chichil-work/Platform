@@ -4,6 +4,7 @@ platform_add_test(
     NAME platform_client_tests
     SOURCES
         AsyncConnectionTest.cpp
+        ClientModulesTest.cpp
         ConsoleInputTest.cpp
         DraftsTest.cpp
         SameSchema.hpp
@@ -17,3 +18,4 @@ platform_add_test(
 )
 
 platform_asio_sources(AsyncConnectionTest.cpp)
+platform_test_modules(platform_client_tests)

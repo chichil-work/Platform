@@ -93,7 +93,7 @@ int main(int argc, char* argv[]) {
                          "задаётся строкой «postgres = …» в файле настроек\n";
         }
         platform::server::InstalledModules installed = platform::server::loadInstalledModules(
-            settings.modulesDir.empty() ? platform::server::defaultModulesFolder()
+            settings.modulesDir.empty() ? platform::passport::defaultModulesFolder()
                                         : std::filesystem::path(settings.modulesDir));
         // Без PostgreSQL: каталог проверяют и там, где базы ещё нет.
         if (arguments == std::vector<std::string>{"check-modules"}) {

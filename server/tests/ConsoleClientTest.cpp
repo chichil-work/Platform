@@ -4,6 +4,7 @@
 #include "SampleModules.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
+#include <platform/client/ClientModules.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 
 #include <gtest/gtest.h>
@@ -17,7 +18,9 @@
 
 using platform::client::Console;
 using platform::client::ConsoleOptions;
+using platform::client::loadClientModules;
 using platform::client::runConsole;
+using platform::client::schemaFrom;
 using platform::client::test::TestFolder;
 using platform::kernel::kRegularUserId;
 using platform::server::configurationOf;
@@ -25,7 +28,6 @@ using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
-using platform::server::test::sampleClientModules;
 using platform::server::test::sampleModules;
 using platform::server::test::TestProxy;
 
@@ -93,7 +95,7 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     const ConsoleOptions admin{.address = server.address(),
                                .infobase = name_,
                                .login = "admin",
-                               .modules = sampleClientModules()};
+                               .schemaOf = schemaFrom(loadClientModules(PLATFORM_TEST_MODULES))};
     const auto optionsFor = [&admin](const platform::client::ServerAddress& address,
                                      const std::string& login) {
         ConsoleOptions options = admin;
