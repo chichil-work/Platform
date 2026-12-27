@@ -88,6 +88,10 @@ function(platform_check_module_target name target folder)
     set_target_properties("${target}" PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY "${folder}"
         RUNTIME_OUTPUT_DIRECTORY "${folder}"
+        # Своё - рядом, платформа - в lib. Путей этого компьютера в модуле нет: его хеш уже в
+        # паспорте, и при установке файл не меняется.
+        BUILD_WITH_INSTALL_RPATH ON
+        INSTALL_RPATH "$ORIGIN;$ORIGIN/../.."
     )
 endfunction()
 
@@ -121,7 +125,7 @@ function(platform_write_passports)
         platform_hash_headers(headers_${name} ${dirs})
     endforeach()
 
-    set(script "${PROJECT_SOURCE_DIR}/cmake/WriteModulePassport.cmake")
+    set(script "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/WriteModulePassport.cmake")
     set(passports "")
     foreach(name IN LISTS names)
         get_property(target GLOBAL PROPERTY PLATFORM_MODULE_${name}_SHARED_TARGET)
@@ -187,4 +191,20 @@ function(platform_write_passports)
         list(APPEND passports "${passport}")
     endforeach()
     add_custom_target(platform_module_passports ALL DEPENDS ${passports})
+endfunction()
+
+# Для модулей, которые собираются с пакетом платформы: cmake --install кладёт в lib/modules/ИМЯ то,
+# что нужно серверу и клиенту. Вызывать после platform_write_passports.
+function(platform_install_modules)
+    get_property(names GLOBAL PROPERTY PLATFORM_MODULE_NAMES)
+    foreach(name IN LISTS names)
+        get_property(target GLOBAL PROPERTY PLATFORM_MODULE_${name}_SHARED_TARGET)
+        get_property(serverTarget GLOBAL PROPERTY PLATFORM_MODULE_${name}_SERVER_TARGET)
+        get_property(folder GLOBAL PROPERTY PLATFORM_MODULE_${name}_FOLDER)
+        set(files "$<TARGET_FILE:${target}>")
+        if(serverTarget)
+            list(APPEND files "$<TARGET_FILE:${serverTarget}>")
+        endif()
+        install(FILES ${files} "${folder}/module.conf" DESTINATION "lib/modules/${name}")
+    endforeach()
 endfunction()

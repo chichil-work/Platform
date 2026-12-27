@@ -95,16 +95,26 @@ setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|AsyncConnection|Co
 
 ```bash
 # отформатировать
-find kernel passport protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel passport protocol storage modules server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
 
 # только проверить
-find kernel passport protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+find kernel passport protocol storage modules server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
 # статический анализ, после сборки debug; файлы для Windows на Linux не собираются
 find kernel passport protocol storage modules server client -name '*.cpp' ! -name '*Windows.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
-При каждом push GitHub Actions собирает на Ubuntu 24.04 и 26.04 пресеты `debug`, `release`, `asan` и `tsan`, под Windows — три пресета клиента, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`).
+При каждом push GitHub Actions собирает на Ubuntu 24.04 и 26.04 пресеты `debug`, `release`, `asan` и `tsan`, под Windows — три пресета клиента, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`). Из ветки `dev` и по метке версии он ещё и выкладывает пакеты.
+
+## Пакет для разработчиков модулей
+
+Модуль можно писать без исходников платформы: ему хватает пакета с сервером, клиентом, заголовками и библиотеками. Собрать его после сборки `release`:
+
+```bash
+cpack --config build/release/CPackConfig.cmake
+```
+
+Архив появится в `build/release/package`. Что внутри и как собрать с ним модуль — `package/README.md`. Как CI выпускает пакеты и новые версии — `docs/guide.html`, «Пакет платформы».
 
 ## Опции CMake
 
@@ -117,5 +127,7 @@ find kernel passport protocol storage modules server client -name '*.cpp' ! -nam
 | `PLATFORM_ENABLE_SANITIZERS` | `OFF` | Включить ASan и UBSan (GCC и Clang) |
 | `PLATFORM_ENABLE_THREAD_SANITIZER` | `OFF` | Включить ThreadSanitizer (GCC и Clang), не вместе с ASan |
 | `PLATFORM_MODULE_DIRS` | пусто | Каталоги модулей вне репозитория платформы, через `;` |
+| `PLATFORM_PACKAGE_LABEL` | пусто | Что написать в имени пакета вместо версии; CI пишет `dev` |
+| `PLATFORM_PACKAGE_COMMIT` | пусто | Номер коммита для `platform.txt` в пакете |
 
 Опция передаётся при конфигурации и запоминается в каталоге сборки: `cmake --preset debug -DPLATFORM_BUILD_TESTS=OFF`.

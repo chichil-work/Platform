@@ -47,5 +47,5 @@ function(platform_export_header target name)
 #endif
 @moduleExport@]=] @ONLY)
     target_compile_definitions(${target} PRIVATE ${prefix}_BUILDING)
-    target_include_directories(${target} PUBLIC "${root}")
+    target_include_directories(${target} PUBLIC "$<BUILD_INTERFACE:${root}>")
 endfunction()

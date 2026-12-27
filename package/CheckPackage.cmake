@@ -1,0 +1,56 @@
+# Тест пакета платформы: создаёт его, распаковывает и собирает с ним пример модуля, как это сделал
+# бы прикладной разработчик. Потом спрашивает сервер из пакета, годен ли модуль.
+#   cmake -DBUILD_DIR=... -DPACKAGE_NAME=... -DCPACK=... -DGENERATOR=... -DCOMPILER=...
+#         -DBUILD_TYPE=... -P CheckPackage.cmake
+cmake_minimum_required(VERSION 3.22)
+
+function(run)
+    execute_process(COMMAND ${ARGN}
+        RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE output)
+    if(NOT result EQUAL 0)
+        list(JOIN ARGN " " command)
+        message(FATAL_ERROR "${command}\nкод ${result}\n${output}")
+    endif()
+    set(output "${output}" PARENT_SCOPE)
+endfunction()
+
+# Прежние пакеты публиковать нельзя, а имя у них могло быть другим.
+file(REMOVE_RECURSE "${BUILD_DIR}/package" "${BUILD_DIR}/package-check")
+run("${CPACK}" --config "${BUILD_DIR}/CPackConfig.cmake")
+file(GLOB archives "${BUILD_DIR}/package/${PACKAGE_NAME}.*")
+list(LENGTH archives count)
+if(NOT count EQUAL 1)
+    message(FATAL_ERROR "Нужен один пакет ${PACKAGE_NAME}, а есть: ${archives}")
+endif()
+
+set(work "${BUILD_DIR}/package-check")
+file(ARCHIVE_EXTRACT INPUT "${archives}" DESTINATION "${work}")
+set(platform "${work}/${PACKAGE_NAME}")
+# Исходникам платформы в пакете не место.
+file(GLOB_RECURSE sources RELATIVE "${platform}" "${platform}/*.cpp")
+list(FILTER sources EXCLUDE REGEX "^example/")
+if(sources)
+    message(FATAL_ERROR "В пакете исходники: ${sources}")
+endif()
+
+file(COPY "${platform}/example" DESTINATION "${work}")
+run("${CMAKE_COMMAND}" -S "${work}/example" -B "${work}/build" -G "${GENERATOR}"
+    "-DCMAKE_PREFIX_PATH=${platform}"
+    "-DCMAKE_CXX_COMPILER=${COMPILER}"
+    "-DCMAKE_BUILD_TYPE=${BUILD_TYPE}"
+    -DPLATFORM_WARNINGS_AS_ERRORS=ON)
+run("${CMAKE_COMMAND}" --build "${work}/build" --parallel 2)
+run("${CMAKE_COMMAND}" --install "${work}/build")
+if(NOT EXISTS "${platform}/lib/modules/example/module.conf")
+    message(FATAL_ERROR "Модуль не установлен: нет ${platform}/lib/modules/example/module.conf")
+endif()
+
+run("${platform}/bin/platform_client")
+if(EXISTS "${platform}/bin/platform_server")
+    # Пустой файл: настройки этого компьютера тесту не нужны.
+    file(WRITE "${work}/server.conf" "")
+    run("${platform}/bin/platform_server" --config "${work}/server.conf" check-modules)
+    if(NOT output MATCHES "example 1\\.0\\.0: годен")
+        message(FATAL_ERROR "Сервер из пакета не принял модуль:\n${output}")
+    endif()
+endif()

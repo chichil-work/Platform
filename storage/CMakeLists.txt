@@ -66,7 +66,7 @@ add_library(platform_storage SHARED $<TARGET_OBJECTS:platform_storage_objects>)
 add_library(platform::storage ALIAS platform_storage)
 set_target_properties(platform_storage PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories(platform_storage PUBLIC
-    "$<TARGET_PROPERTY:platform_storage_objects,INTERFACE_INCLUDE_DIRECTORIES>")
+    "$<BUILD_INTERFACE:$<TARGET_PROPERTY:platform_storage_objects,INTERFACE_INCLUDE_DIRECTORIES>>")
 target_link_libraries(platform_storage
     PUBLIC platform::kernel
     PRIVATE PkgConfig::libpqxx

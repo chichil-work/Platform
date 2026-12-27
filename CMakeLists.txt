@@ -16,18 +16,10 @@ if(NOT EXISTS "${CMAKE_SOURCE_DIR}/modules/CMakeLists.txt")
         "Выполните git submodule update --init")
 endif()
 
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_CXX_EXTENSIONS OFF)
-
-get_property(isMultiConfig GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
-if(NOT isMultiConfig AND NOT CMAKE_BUILD_TYPE)
+if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
 
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib")
 # Программы ищут свои библиотеки рядом, в ../lib: каталоги bin и lib вместе можно перенести. Под
 # Windows .dll лежат в bin.
 set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
@@ -49,13 +41,7 @@ set(PLATFORM_MODULE_DIRS "" CACHE STRING "Каталоги модулей вне
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
-if(MSVC)
-    # Исходники в UTF-8 без метки. Нужно и созданному коду, поэтому всем целям сразу.
-    add_compile_options(/utf-8)
-    # Windows 10 и новее (D-107), без макросов min и max и лишнего из windows.h.
-    add_compile_definitions(_WIN32_WINNT=0x0A00 NOMINMAX WIN32_LEAN_AND_MEAN)
-endif()
-
+include(PlatformCompiler)
 include(PlatformWarnings)
 include(PlatformSanitizers)
 include(PlatformLibraries)
@@ -100,3 +86,4 @@ endif()
 add_subdirectory(client)
 # После всех модулей, в том числе тестовых.
 platform_write_passports()
+include(PlatformPackage)

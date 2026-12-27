@@ -3,6 +3,6 @@
 # ничего не делает.
 function(platform_use_utf8 target)
     if(WIN32)
-        target_sources(${target} PRIVATE "${PROJECT_SOURCE_DIR}/cmake/Utf8.manifest")
+        target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Utf8.manifest")
     endif()
 endfunction()

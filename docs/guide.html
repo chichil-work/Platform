@@ -116,6 +116,7 @@
   <a href="#new-step">Изменить Record</a>
   <a href="#new-module">Новый модуль</a>
   <a href="#modules-repository">Репозиторий модулей</a>
+  <a href="#package">Пакет платформы</a>
   <a href="#commit">Перед коммитом</a>
   <a href="#browse-db">Посмотреть базу теста</a>
   <a href="#troubles">Если что-то не так</a>
@@ -593,7 +594,7 @@ cp -r build/release/bin build/release/lib ~/platform_prev/</pre>
 <!-- BEGIN:new-module -->
 <section id="new-module">
   <h2>Новый модуль</h2>
-  <p>Модуль подключается без правки файлов платформы (D-058). Модуль в <code>modules/</code> сборка находит сама; модуль в своём репозитории подключается опцией <code>PLATFORM_MODULE_DIRS</code>.</p>
+  <p>Модуль подключается без правки файлов платформы (D-058). Модуль в <code>modules/</code> сборка находит сама; модуль в своём репозитории подключается опцией <code>PLATFORM_MODULE_DIRS</code>. Модуль, которому нужна только сама платформа, собирается и без её исходников, с <a href="#package">пакетом</a>.</p>
   <p><b>1. Каталог модуля</b>, например <code>~/Work/acme</code>, по образцу <code>modules/trade</code>:</p>
   <pre>acme/
   CMakeLists.txt
@@ -678,12 +679,46 @@ git submodule status</pre>
 </section>
 <!-- END:modules-repository -->
 
+<!-- BEGIN:package -->
+<section id="package">
+  <h2>Пакет платформы</h2>
+  <p>С пакетом прикладной разработчик пишет модули, не видя исходников платформы (D-126, D-129). Внутри сервер, клиент, открытые заголовки, библиотеки, функции CMake и пример модуля. Как им пользоваться, сказано в <code>README.md</code> самого пакета, в репозитории это <code>package/README.md</code>.</p>
+  <h3 id="package-build">Собрать пакет у себя</h3>
+  <p>После обычной сборки, из корня проекта:</p>
+  <pre>cpack --config build/release/CPackConfig.cmake</pre>
+  <p>Архив появится в <code>build/release/package</code>, например <code>platform-0.0.1-ubuntu-24.04.tar.gz</code>. Проверить, что с ним собирается модуль и сервер из пакета его берёт:</p>
+  <pre>ctest --preset release -R Package</pre>
+  <h3 id="package-repository">Репозиторий релизов, один раз</h3>
+  <p>Пакеты выкладывает CI в отдельный открытый репозиторий: исходников в нём нет, скачать может любой. Пока он не настроен, CI пакеты собирает и проверяет, но никуда не выкладывает.</p>
+  <ol>
+    <li>GitHub → New repository: имя <code>platform-releases</code>, Public, с галочкой Add a README file. Без первого файла релиз создать нельзя.</li>
+    <li>GitHub → Settings вашей учётной записи → Developer settings → Fine-grained tokens → Generate new token. Доступ — только к <code>platform-releases</code>, право одно: Contents, Read and write.</li>
+    <li>В репозитории платформы: Settings → Secrets and variables → Actions → Secrets → New repository secret, имя <code>RELEASES_TOKEN</code>. Токен больше нигде не хранится и никому не передаётся.</li>
+    <li>Там же, вкладка Variables → New repository variable: имя <code>RELEASES_REPOSITORY</code>, значение <code>ВЛАДЕЛЕЦ/platform-releases</code>.</li>
+    <li>Запишите, когда кончается срок токена: после этого задание <code>Publish packages</code> будет падать, пока токен не заменить.</li>
+  </ol>
+  <h3 id="package-dev">Предварительный пакет</h3>
+  <p>После каждого зелёного push в <code>dev</code> CI заменяет файлы релиза <code>dev</code>. Ссылки на них не меняются:</p>
+  <pre>https://github.com/ВЛАДЕЛЕЦ/platform-releases/releases/download/dev/platform-dev-ubuntu-24.04.tar.gz</pre>
+  <p>Из какого коммита он собран, видно в описании релиза и в файле <code>platform.txt</code> внутри.</p>
+  <h3 id="package-release">Выпустить версию</h3>
+  <ol>
+    <li>Номер — в <code>CMakeLists.txt</code>, строка <code>project(Platform VERSION …)</code>. Третье число — исправление, открытые заголовки <code>kernel</code> и <code>storage</code> при этом не меняются. Изменились — увеличьте второе.</li>
+    <li>Коммит с этим номером отправьте в <code>dev</code> и дождитесь зелёного CI.</li>
+    <li>Поставьте на него метку с тем же номером:
+      <pre>git tag v1.4.2
+git push or v1.4.2</pre></li>
+  </ol>
+  <p>CI соберёт всё заново, сверит метку с номером и заголовки с прошлым исправлением и создаст релиз. Выпущенный релиз не заменяется: нашлась ошибка — выпустите следующий номер.</p>
+</section>
+<!-- END:package -->
+
 <!-- BEGIN:commit -->
 <section id="commit">
   <h2>Перед коммитом</h2>
   <p>Отформатировать код, проверить формат так же, как CI, и посмотреть, что изменилось. Вторая команда не должна ничего вывести:</p>
-  <pre>find kernel passport protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
-find kernel passport protocol storage modules server client \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+  <pre>find kernel passport protocol storage modules server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel passport protocol storage modules server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 git status --short</pre>
   <p>В <code>git status</code>: <code>M</code> — файл изменён, <code>??</code> — новый файл, git его ещё не отслеживает.</p>
   <p>Строка <code>modules</code> в нём — изменились модули: их коммит и push делаются <a href="#modules-edit">первыми</a>. Потом закоммитить и отправить платформу:</p>
