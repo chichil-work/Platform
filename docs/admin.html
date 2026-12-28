@@ -113,7 +113,7 @@
 <header class="hero">
   <h1>Руководство администратора</h1>
   <p>Как установить сервер Platform, создавать и обновлять информационные базы, делать копии и разбираться с ошибками. Здесь описано только то, что сервер уже умеет; руководство растёт вместе с ним.</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-27</span><span class="chip">Соответствует подзадаче 6.6</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-28</span><span class="chip">Соответствует подзадаче 6.7</span></div>
 </header>
 <!-- END:hero -->
 
@@ -143,8 +143,8 @@ sudo -u postgres createuser --createdb "$USER"</pre>
   <p>Если учётная запись уже есть, добавьте ей право:</p>
   <pre>sudo -u postgres psql -c "ALTER ROLE \"$USER\" CREATEDB"</pre>
   <h3>Программа сервера</h3>
-  <p>Установщика пока нет. Сервер собирается из исходников (см. <a href="guide.html#build">инструкции разработчика</a>) и лежит в <code>build/release/bin/platform_server</code>. Ниже он записан коротко, <code>platform_server</code>. Чтобы так и запускать, добавьте каталог в <code>PATH</code>, выполнив из корня проекта:</p>
-  <pre>echo "export PATH=\"$PWD/build/release/bin:\$PATH\"" &gt;&gt; ~/.bashrc
+  <p>Установщика пока нет. Сервер собирается из исходников (см. <a href="guide.html#build">инструкции разработчика</a>) и <a href="guide.html#install">ставится</a> вместе с модулями в один каталог, например <code>~/platform-dev/platform</code>. Ниже программа записана коротко, <code>platform_server</code>. Чтобы так и запускать, добавьте её каталог в <code>PATH</code>:</p>
+  <pre>echo 'export PATH="$HOME/platform-dev/platform/bin:$PATH"' &gt;&gt; ~/.bashrc
 source ~/.bashrc</pre>
   <h3 id="settings">Файл настроек</h3>
   <p>Все команды читают настройки из <code>/etc/platform/server.conf</code>. Другой файл задаёт <code>--config</code> перед командой: <code>platform_server --config ~/server.conf run</code>. Если файла по умолчанию нет, сервер берёт значения по умолчанию: PostgreSQL на этой же машине от имени текущего пользователя. Файл, заданный через <code>--config</code>, должен быть.</p>
@@ -171,15 +171,15 @@ modules_dir = /opt/platform/modules</pre>
   <pre>echo 'db.local:5432:*:platform:ПАРОЛЬ' &gt;&gt; ~/.pgpass
 chmod 600 ~/.pgpass</pre>
   <h3 id="modules">Каталог модулей</h3>
-  <p>У каждого модуля свой подкаталог с именем модуля. В нём библиотеки и паспорт <code>module.conf</code>, их создаёт сборка:</p>
-  <pre class="out">build/release/lib/modules/
+  <p>У каждого модуля свой подкаталог с именем модуля. В нём библиотеки и паспорт <code>module.conf</code>, их создаёт сборка модуля:</p>
+  <pre class="out">~/platform-dev/platform/lib/modules/
   trade/
     libplatform_trade.so
     libplatform_trade_server.so
     module.conf</pre>
   <p>Модуль добавляют и заменяют подкаталогом целиком, при остановленном сервере: работающий новую версию не увидит, а замена файлов под ним может его уронить. Паспорт не правьте: по нему сервер ещё до загрузки узнаёт, что модуль собран с этой же платформой, что есть модули, от которых он зависит, и что файлы целы. Проверить каталог, не трогая базы:</p>
   <pre>platform_server check-modules</pre>
-  <pre class="out">Каталог модулей: /home/user/Platform/build/release/lib/modules
+  <pre class="out">Каталог модулей: /home/user/platform-dev/platform/lib/modules
 Платформа 0.0.1, ключ сборки: storage:5c0e… kernel:91af… compiler:gnu-13 stdlib:libstdc++ arch:x86_64 sanitizers:none
 trade 2.0.0: годен
 acme 1.0.0: не загружен
@@ -532,8 +532,8 @@ platform_server move-column demo trade_product code__deleted code --overwrite --
   <p>Значение с пробелами пишется в двойных кавычках: <code>set title "Болт М8"</code>, кавычка внутри значения — <code>\"</code>. Даты — <code>2026-12-23</code>, числа — с точкой, да и нет — <code>true</code> и <code>false</code>, ссылка на другую запись — её id. Переход к другой записи несохранённых изменений не трогает, выход из клиента тоже: они остаются в <a href="#drafts">черновиках</a>.</p>
   <p>Открытые записи следуют за сервером. Если запись изменили другие, а своих изменений в ней нет, клиент обновляет её и печатает «Обновлено с сервера». Если свои изменения есть, они остаются, а клиент печатает «Запись изменили на сервере, ваши изменения на месте»: перед <code>save</code> понадобится <code>carry</code>, <code>compare</code> или <code>reload</code>.</p>
   <h3 id="client-windows">Клиент на другом компьютере с Windows</h3>
-  <p>Установщика пока нет (этап 9). Клиенту нужны два каталога рядом, <code>bin</code> и <code>lib</code>. Соберите их в PowerShell на машине, где собирали клиент:</p>
-  <pre>$from = "C:\platform-build\windows-release"; $to = "$env:USERPROFILE\platform"
+  <p>Установщика пока нет (этап 9). Клиенту нужны два каталога рядом, <code>bin</code> и <code>lib</code>. Соберите их в PowerShell на машине, где <a href="guide.html#windows-install">поставлены клиент и модули</a>:</p>
+  <pre>$from = "C:\platform-dev\platform"; $to = "$env:USERPROFILE\platform"
 New-Item -ItemType Directory -Force "$to\bin", "$to\lib"
 Copy-Item "$from\bin\platform_client.exe", "$from\bin\platform_kernel.dll" "$to\bin"
 Copy-Item -Recurse -Force "$from\lib\modules" "$to\lib"</pre>

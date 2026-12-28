@@ -16,14 +16,6 @@
 
 ## Сборка
 
-Прикладные модули, каталог `modules/`, — отдельный репозиторий, подключённый сабмодулем. Скачивать вместе с ним:
-
-```bash
-git clone --recurse-submodules АДРЕС_РЕПОЗИТОРИЯ
-```
-
-Если каталог `modules/` пуст — `git submodule update --init`. Как менять модули: `docs/guide.html`, «Репозиторий модулей».
-
 Команды выполняются из корня проекта.
 
 ```bash
@@ -45,15 +37,21 @@ sudo -u postgres createuser --createdb "$USER"
 
 ## Запуск
 
+Прикладных модулей в этом репозитории нет: они в `platform-modules` и собираются с готовой платформой. Поэтому платформу сначала ставят в отдельный каталог, а потом в него же ставят модули, как — в `README.md` того репозитория:
+
+```bash
+cmake --install build/debug --prefix ~/platform-dev/platform
+```
+
 У каждой базы свой набор модулей. Его задаёт файл `infobases/ИМЯ.conf` рядом с файлом настроек сервера, для базы `demo` — `/etc/platform/infobases/demo.conf` со строкой `modules = trade`. Без этого файла базу не создать, сервер напечатает его образец. Как держать настройки в своём каталоге — `docs/guide.html`, «Настройки, один раз».
 
 ```bash
-./build/debug/bin/platform_server create-infobase demo   # один раз
-./build/debug/bin/platform_server run        # уходит в фон, терминал свободен
-./build/debug/bin/platform_server status     # работает ли сервер
-./build/debug/bin/platform_server stop
-./build/debug/bin/platform_client server-info АДРЕС ПОРТ СЕРТИФИКАТ   # проверить связь
-./build/debug/bin/platform_client connect АДРЕС ПОРТ СЕРТИФИКАТ demo admin   # работать с записями
+~/platform-dev/platform/bin/platform_server create-infobase demo   # один раз
+~/platform-dev/platform/bin/platform_server run        # уходит в фон, терминал свободен
+~/platform-dev/platform/bin/platform_server status     # работает ли сервер
+~/platform-dev/platform/bin/platform_server stop
+~/platform-dev/platform/bin/platform_client server-info АДРЕС ПОРТ СЕРТИФИКАТ   # проверить связь
+~/platform-dev/platform/bin/platform_client connect АДРЕС ПОРТ СЕРТИФИКАТ demo admin   # работать с записями
 ```
 
 Клиентов по сети сервер принимает, если в файле настроек есть `certificate` и `key`; как их создать — там же.
@@ -95,13 +93,13 @@ setarch "$(uname -m)" -R ctest --preset tsan -R 'InfobaseTest|AsyncConnection|Co
 
 ```bash
 # отформатировать
-find kernel passport protocol storage modules server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel passport protocol storage server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
 
 # только проверить
-find kernel passport protocol storage modules server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+find kernel passport protocol storage server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 
 # статический анализ, после сборки debug; файлы для Windows на Linux не собираются
-find kernel passport protocol storage modules server client -name '*.cpp' ! -name '*Windows.cpp' -print0 | xargs -0 clang-tidy -p build/debug
+find kernel passport protocol storage server client -name '*.cpp' ! -name '*Windows.cpp' -print0 | xargs -0 clang-tidy -p build/debug
 ```
 
 При каждом push GitHub Actions собирает на Ubuntu 24.04 и 26.04 пресеты `debug`, `release`, `asan` и `tsan`, под Windows — три пресета клиента, запускает тесты (под `tsan` — только тесты, где работают потоки) и проверяет формат (`.github/workflows/ci.yml`). Из ветки `dev` и по метке версии он ещё и выкладывает пакеты.
@@ -126,7 +124,6 @@ cpack --config build/release/CPackConfig.cmake
 | `PLATFORM_WARNINGS_AS_ERRORS` | `OFF` | Считать предупреждения ошибками |
 | `PLATFORM_ENABLE_SANITIZERS` | `OFF` | Включить ASan и UBSan (GCC и Clang) |
 | `PLATFORM_ENABLE_THREAD_SANITIZER` | `OFF` | Включить ThreadSanitizer (GCC и Clang), не вместе с ASan |
-| `PLATFORM_MODULE_DIRS` | пусто | Каталоги модулей вне репозитория платформы, через `;` |
 | `PLATFORM_PACKAGE_LABEL` | пусто | Что написать в имени пакета вместо версии; CI пишет `dev` |
 | `PLATFORM_PACKAGE_COMMIT` | пусто | Номер коммита для `platform.txt` в пакете |
 

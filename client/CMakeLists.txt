@@ -59,8 +59,6 @@ target_link_libraries(platform_client PRIVATE platform::client_console)
 platform_use_utf8(platform_client)
 platform_set_warnings(platform_client)
 platform_enable_sanitizers(platform_client)
-# Программа с модулями не компонуется: она загружает их общие части из lib/modules (D-118).
-add_dependencies(platform_client platform_module_passports)
 
 if(PLATFORM_BUILD_TESTS)
     add_subdirectory(tests)

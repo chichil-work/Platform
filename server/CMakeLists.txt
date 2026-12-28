@@ -101,8 +101,6 @@ add_executable(platform_server
 target_link_libraries(platform_server PRIVATE platform::server_core)
 platform_set_warnings(platform_server)
 platform_enable_sanitizers(platform_server)
-# Программа с модулями не компонуется: она загружает их из lib/modules (D-058).
-add_dependencies(platform_server platform_module_passports)
 
 if(PLATFORM_BUILD_TESTS)
     add_subdirectory(tests)

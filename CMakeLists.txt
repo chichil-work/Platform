@@ -10,12 +10,6 @@ endif()
 
 project(Platform VERSION 0.0.1 LANGUAGES CXX)
 
-if(NOT EXISTS "${CMAKE_SOURCE_DIR}/modules/CMakeLists.txt")
-    message(FATAL_ERROR
-        "Каталог modules пуст: это отдельный репозиторий, подключённый сабмодулем. "
-        "Выполните git submodule update --init")
-endif()
-
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
 endif()
@@ -36,8 +30,6 @@ option(PLATFORM_BUILD_SERVER "Собирать сервер и хранилищ�
 if(WIN32 AND PLATFORM_BUILD_SERVER)
     message(FATAL_ERROR "Сервер под Windows пока не собирается: уберите PLATFORM_BUILD_SERVER")
 endif()
-# Модули вне репозитория платформы (D-058): каталоги через ";", в каждом свой CMakeLists.txt.
-set(PLATFORM_MODULE_DIRS "" CACHE STRING "Каталоги модулей вне репозитория платформы")
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 
@@ -71,19 +63,10 @@ add_subdirectory(protocol)
 if(PLATFORM_BUILD_SERVER)
     add_subdirectory(storage)
 endif()
-add_subdirectory(modules)
-foreach(moduleDir IN LISTS PLATFORM_MODULE_DIRS)
-    get_filename_component(absoluteDir "${moduleDir}" ABSOLUTE)
-    if(NOT EXISTS "${absoluteDir}/CMakeLists.txt")
-        message(FATAL_ERROR "PLATFORM_MODULE_DIRS: нет ${absoluteDir}/CMakeLists.txt")
-    endif()
-    get_filename_component(moduleName "${absoluteDir}" NAME)
-    add_subdirectory("${absoluteDir}" "${CMAKE_BINARY_DIR}/external/${moduleName}")
-endforeach()
 if(PLATFORM_BUILD_SERVER)
     add_subdirectory(server)
 endif()
 add_subdirectory(client)
-# После всех модулей, в том числе тестовых.
+# Здесь собираются только модули для тестов, остальные - с пакетом платформы (D-126).
 platform_write_passports()
 include(PlatformPackage)
