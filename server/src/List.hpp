@@ -4,7 +4,10 @@
 #include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
+#include <platform/kernel/Value.hpp>
 #include <platform/protocol/Protocol.hpp>
+
+#include <vector>
 
 namespace platform::server {
 
@@ -16,5 +19,9 @@ kernel::ListPage listRecords(ConnectionPool& pool, const kernel::Schema& schema,
 // Record из schema, которые user вправе читать (D-133). StorageError - ошибка базы.
 protocol::Catalog readableRecords(ConnectionPool& pool, const kernel::Schema& schema,
                                   const kernel::Uuid& user);
+// Представления записей (D-135) в порядке records, Record каждой - из schema. Права читать эти
+// записи не нужны (D-138). Пусто, если у Record его нет или нет записи. StorageError - ошибка базы.
+std::vector<kernel::Value> readPresentations(ConnectionPool& pool, const kernel::Schema& schema,
+                                             const std::vector<protocol::RecordRef>& records);
 
 } // namespace platform::server

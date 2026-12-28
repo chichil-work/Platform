@@ -105,6 +105,84 @@ message Fetched {
   repeated FetchResult results = 1;
 }
 
+message RecordRef {
+  string record = 1;
+  // 16 байт.
+  bytes id = 2;
+}
+
+// По чему узнают записи, на которые ведут ссылки (D-135), после входа. Не больше 1000 записей.
+message FetchPresentations {
+  repeated RecordRef records = 1;
+}
+
+message Presentation {
+  // Нет, если у Record нет представления или нет записи. Права читать её не нужны (D-138).
+  Value value = 1;
+}
+
+// В порядке запроса.
+message Presentations {
+  repeated Presentation results = 1;
+}
+
+// История записи (D-136), после входа: сохранения от нового к старому.
+message FetchHistory {
+  string record = 1;
+  // 16 байт.
+  bytes id = 2;
+  // Только версии меньше этой. 0 - с последней.
+  int64 before = 3;
+  // От 1 до 100.
+  uint32 limit = 4;
+}
+
+message HistoryValue {
+  // Табличная часть. Пусто - поле самой записи.
+  string part = 1;
+  // 16 байт, только у строки табличной части.
+  bytes row_id = 2;
+  // Поле, "deleted" или "line_number": у добавленной строки у номера нет старого значения, у
+  // удалённой - нового. Поля, которого у Record больше нет, может не быть и в схеме клиента.
+  string field = 3;
+  // Текст журнала (D-045), он не зависит от СУБД. Нет - пусто.
+  optional string old_value = 4;
+  optional string new_value = 5;
+}
+
+message HistoryItem {
+  // Версия после сохранения.
+  int64 version = 1;
+  // 16 байт.
+  bytes user_id = 2;
+  // Виден и тому, кто не вправе читать пользователей (D-138).
+  string user_name = 3;
+  // Микросекунд от 1970-01-01T00:00:00Z.
+  sint64 time = 4;
+  // Нет у создания. У добавленной строки нет значений её полей.
+  repeated HistoryValue values = 5;
+}
+
+// Без права читать запись - пустая, как у записи, которой нет.
+message History {
+  repeated HistoryItem items = 1;
+  // Есть и более старые сохранения. Пришло меньше, чем просили, - остальные не поместились.
+  bool more = 2;
+}
+
+// Запись в прежней версии (D-136), после входа.
+message FetchVersion {
+  string record = 1;
+  // 16 байт.
+  bytes id = 2;
+  int64 version = 3;
+}
+
+message RecordVersion {
+  // Нет - нет записи, такой версии или права читать.
+  RecordSnapshot snapshot = 1;
+}
+
 // Пакет изменений (D-046, D-067), после входа. Не больше 1000 записей (D-079).
 message Commit {
   // 16 байт, создаёт клиент. После обрыва пакет повторяют с тем же id.
@@ -326,5 +404,11 @@ message Envelope {
     Listed listed = 27;
     FetchCatalog fetch_catalog = 28;
     Catalog catalog = 29;
+    FetchPresentations fetch_presentations = 30;
+    Presentations presentations = 31;
+    FetchHistory fetch_history = 32;
+    History history = 33;
+    FetchVersion fetch_version = 34;
+    RecordVersion record_version = 35;
   }
 }

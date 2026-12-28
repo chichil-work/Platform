@@ -5,6 +5,7 @@
 #include <platform/kernel/Error.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -18,6 +19,9 @@ constexpr std::chrono::milliseconds kFirstPause = std::chrono::seconds(1);
 constexpr std::chrono::milliseconds kLongestPause = std::chrono::seconds(30);
 // От правки до записи черновика (D-092).
 constexpr std::chrono::milliseconds kDraftDelay = std::chrono::seconds(1);
+
+constexpr const char* kOutdated =
+    "Запись уже изменили, сначала решите, что делать с вашими правками";
 
 // Ответа на запрос нет, и неизвестно, выполнен ли он: связь потеряна или сервер сам потерял базу
 // (D-082), тогда он следом закрывает соединение.
@@ -199,6 +203,64 @@ void Workspace::fetchCatalog(Callback<protocol::Catalog> done) {
     request<protocol::Catalog>(
         [this](Callback<protocol::Catalog> answered) {
             connection_->fetchCatalog(std::move(answered));
+        },
+        std::move(done));
+}
+
+void Workspace::fetchPresentations(const std::set<RecordKey>& records,
+                                   Callback<Presentations> done) {
+    const auto wanted = std::make_shared<std::vector<protocol::RecordRef>>();
+    for (const RecordKey& key : records) {
+        schema_.get(key.record);
+        wanted->push_back({key.record, key.id});
+    }
+    if (wanted->empty()) {
+        executor_([alive = alive_, done = std::move(done)] {
+            if (*alive) {
+                done(Result<Presentations>(Presentations{}));
+            }
+        });
+        return;
+    }
+    request<Presentations>(
+        [this, wanted](Callback<Presentations> answered) {
+            loadPresentations(wanted, {}, std::move(answered));
+        },
+        std::move(done));
+}
+
+void Workspace::loadPresentations(std::shared_ptr<const std::vector<protocol::RecordRef>> records,
+                                  std::pair<std::size_t, Presentations> loaded,
+                                  Callback<Presentations> done) {
+    const auto first = records->begin() + static_cast<std::ptrdiff_t>(loaded.first);
+    const std::size_t count = std::min(records->size() - loaded.first, protocol::kMaxPresentations);
+    const std::vector<protocol::RecordRef> part(first, first + static_cast<std::ptrdiff_t>(count));
+    connection_->fetchPresentations(
+        part, [this, records, loaded = std::move(loaded),
+               done = std::move(done)](Result<std::vector<kernel::Value>> result) mutable {
+            if (result.failure()) {
+                done(Result<Presentations>(result.failure()));
+                return;
+            }
+            for (kernel::Value& value : result.get()) {
+                const protocol::RecordRef& item = records->at(loaded.first++);
+                if (!kernel::isNull(value)) {
+                    loaded.second.emplace(RecordKey{item.record, item.id}, std::move(value));
+                }
+            }
+            if (loaded.first == records->size()) {
+                done(Result<Presentations>(std::move(loaded.second)));
+            } else {
+                loadPresentations(records, std::move(loaded), std::move(done));
+            }
+        });
+}
+
+void Workspace::fetchHistory(const protocol::HistoryQuery& query,
+                             Callback<protocol::History> done) {
+    request<protocol::History>(
+        [this, query](Callback<protocol::History> answered) {
+            connection_->fetchHistory(query, std::move(answered));
         },
         std::move(done));
 }
@@ -398,7 +460,7 @@ void Workspace::edit(const RecordKey& key, const std::function<void(kernel::Reco
 void Workspace::save(const RecordKey& key, Callback<protocol::SavedRecord> done) {
     Entry& sent = editable(key);
     if (sent.outdated) {
-        throw WorkspaceError("Запись уже изменили, сначала решите, что делать с вашими правками");
+        throw WorkspaceError(kOutdated);
     }
     // Раньше связи: ошибки в записи видны и без неё.
     checkRecord(sent.record);
@@ -487,6 +549,41 @@ Workspace::Request Workspace::prepareCommit(const Entry& sent,
             }
             done(std::move(answer));
         });
+}
+
+void Workspace::revert(const RecordKey& key, std::int64_t version, Callback<void> done) {
+    Entry& asked = editable(key);
+    if (asked.record.isNew()) {
+        throw WorkspaceError("Запись ещё ни разу не сохраняли, прежних версий у неё нет");
+    }
+    if (asked.outdated) {
+        throw WorkspaceError(kOutdated);
+    }
+    using Version = std::optional<kernel::RecordSnapshot>;
+    request<Version>(
+        [this, key, version](Callback<Version> answered) {
+            connection_->fetchVersion(key.record, key.id, version, std::move(answered));
+        },
+        [this, key, version, done = std::move(done)](Result<Version> result) {
+            Entry& current = entry(key);
+            current.busy = false;
+            Result<void> answer = attempt<void>([&] {
+                const Version old = result.get();
+                if (!old) {
+                    throw WorkspaceError("Версии " + std::to_string(version) + " у записи нет");
+                }
+                kernel::Record reverted =
+                    kernel::Record::fromSnapshot(schema_.get(key.record), *current.base);
+                reverted.revertTo(*old);
+                current.record = std::move(reverted);
+                // Отложенные правки отброшены вместе с остальными, само отложенное остаётся.
+                current.postponed.reset();
+            });
+            scheduleDraft(current);
+            settle(current);
+            done(std::move(answer));
+        });
+    asked.busy = true;
 }
 
 void Workspace::resolve(const RecordKey& key, ConflictAction action,
@@ -1085,6 +1182,31 @@ void Workspace::takeWorkspace(protocol::WorkspaceState state) {
     }
     takeLists(state.forms);
     takeForms(state.forms);
+    // Открытое, пока шёл ответ, сервер ещё не видел: посчитает следующий.
+    if (!shareAgain_) {
+        countUnshared(state.forms.size());
+    }
+}
+
+void Workspace::countUnshared(std::size_t accepted) {
+    std::size_t count = 0;
+    if (accepted >= protocol::kMaxOpenForms) {
+        count = openedLists_.size();
+        for (const Entry& opened : entries_) {
+            // Новая запись остаётся только здесь не из-за предела.
+            if (opened.form == Entry::Form::Local && !opened.record.isNew()) {
+                ++count;
+            }
+        }
+    }
+    if (count > unshared_) {
+        announce([count](const WorkspaceEvents& events) {
+            if (events.formsLimited) {
+                events.formsLimited(count);
+            }
+        });
+    }
+    unshared_ = count;
 }
 
 void Workspace::takeLists(const std::vector<protocol::Form>& forms) {

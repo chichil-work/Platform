@@ -548,6 +548,17 @@ std::string PostgresDialect::selectRecord(const std::string& table,
            (lock == RowLock::ForUpdate ? " FOR NO KEY UPDATE" : "");
 }
 
+std::string PostgresDialect::selectByIds(const std::string& table,
+                                         const std::vector<std::string>& columns,
+                                         std::size_t count) const {
+    std::string ids;
+    for (std::size_t i = 1; i <= count; ++i) {
+        ids += (i == 1 ? "" : ", ") + parameter(i);
+    }
+    return "SELECT " + nameList(columns) + " FROM " + quotedName(table) + " WHERE \"id\" IN (" +
+           ids + ")";
+}
+
 std::string PostgresDialect::selectByText(const std::string& table,
                                           const std::string& column) const {
     return "SELECT \"id\" FROM " + quotedName(table) + " WHERE lower(" + quotedName(column) +
@@ -642,7 +653,7 @@ std::string PostgresDialect::selectChanges() const {
     return std::string("SELECT \"version\", \"commit_id\", \"changed_by\", \"changed_at\" "
                        "FROM ") +
            quotedName(kChangeTable) +
-           " WHERE \"record\" = $1 AND \"record_id\" = $2 AND \"version\" >= $3 "
+           " WHERE \"record\" = $1 AND \"record_id\" = $2 AND \"version\" BETWEEN $3 AND $4 "
            "ORDER BY \"version\"";
 }
 
@@ -651,7 +662,8 @@ std::string PostgresDialect::selectChangeValues() const {
                        "v.\"old_value\", v.\"new_value\" FROM ") +
            quotedName(kChangeValueTable) + " v JOIN " + quotedName(kChangeTable) +
            " c ON c.\"id\" = v.\"change_id\""
-           " WHERE c.\"record\" = $1 AND c.\"record_id\" = $2 AND c.\"version\" >= $3"
+           " WHERE c.\"record\" = $1 AND c.\"record_id\" = $2"
+           " AND c.\"version\" BETWEEN $3 AND $4"
            " ORDER BY c.\"version\", v.\"table_name\", v.\"row_id\" NULLS FIRST, v.\"column_name\"";
 }
 

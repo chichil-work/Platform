@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -141,7 +142,8 @@ kernel::ListPage readList(Transaction& transaction, const SqlDialect& dialect,
         std::optional<ColumnKind> presentation;
         if (field.type.kind() == FieldKind::Reference) {
             const auto target = schema.get(field.type.targetRecord());
-            if (!target->presentation.empty() && rights.canRead(target->name)) {
+            // Права на target не нужны (D-138).
+            if (!target->presentation.empty()) {
                 column.target = target->name;
                 column.presentation = target->presentation;
                 presentation = columnKind(*target, target->presentation);
@@ -229,6 +231,28 @@ kernel::ListPage readList(Transaction& transaction, const SqlDialect& dialect,
         page.rows.push_back(std::move(placed.row));
     }
     return page;
+}
+
+std::map<kernel::Uuid, kernel::Value> readPresentations(Transaction& transaction,
+                                                        const SqlDialect& dialect,
+                                                        const kernel::RecordDescriptor& record,
+                                                        const std::vector<kernel::Uuid>& ids) {
+    std::map<kernel::Uuid, kernel::Value> presentations;
+    if (record.presentation.empty() || ids.empty()) {
+        return presentations;
+    }
+    const ColumnKind kind = columnKind(record, record.presentation);
+    Transaction::Row parameters;
+    for (const kernel::Uuid& id : ids) {
+        parameters.push_back(dialect.toText(id));
+    }
+    for (const Transaction::Row& row : transaction.query(
+             dialect.selectByIds(record.name, {"id", record.presentation}, ids.size()),
+             parameters)) {
+        presentations.emplace(std::get<kernel::Uuid>(dialect.fromText(row.at(0), ColumnKind::Uuid)),
+                              dialect.fromText(row.at(1), kind));
+    }
+    return presentations;
 }
 
 } // namespace platform::storage

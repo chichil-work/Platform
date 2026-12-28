@@ -17,19 +17,25 @@ public:
 
     std::vector<kernel::RecordDescriptor> records() const override {
         using kernel::FieldType;
-        const kernel::FieldDescriptor title{
-            .name = "title", .type = FieldType::string(200), .required = true, .sortable = true};
+        const kernel::FieldDescriptor title{.name = "title",
+                                            .type = FieldType::string(200),
+                                            .required = true,
+                                            .sortable = true,
+                                            .title = "Наименование"};
         return {
             // Без названия: в каталоге видно имя.
-            {.name = "sample_note", .fields = kernel::FieldSet({title})},
+            {.name = "sample_note",
+             .fields = kernel::FieldSet({{"title", FieldType::string(200), true}})},
             {.name = "sample_unit",
              .fields = kernel::FieldSet({title}),
              .listFields = {"title"},
-             .presentation = "title",
              .title = "Единицы"},
             {.name = "sample_product",
-             .fields =
-                 kernel::FieldSet({title, {"unit", FieldType::reference("sample_unit"), true}}),
+             .fields = kernel::FieldSet({title,
+                                         {.name = "unit",
+                                          .type = FieldType::reference("sample_unit"),
+                                          .required = true,
+                                          .title = "Единица"}}),
              .listFields = {"title", "unit"},
              .presentation = "title",
              .title = "Товары"},

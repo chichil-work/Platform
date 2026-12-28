@@ -1,10 +1,10 @@
 #include "Console.hpp"
 
 #include "ConsoleInput.hpp"
+#include "RecordText.hpp"
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
-#include <platform/kernel/RecordEdits.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/ValueText.hpp>
@@ -30,7 +30,7 @@ constexpr const char* kHelp =
     "  list                          каталог: какие картотеки есть в базе\n"
     "  list ~ТЕКСТ                   найти картотеку по названию, разделу или имени\n"
     "  list RECORD [УСЛОВИЕ ...]     список записей, созданные последними - первыми\n"
-    "  more                          следующая часть списка или каталога\n"
+    "  more                          следующая часть списка, каталога или истории\n"
     "  open НОМЕР, open RECORD ID    открыть запись из списка или по id\n"
     "  new RECORD                    новая запись в памяти\n"
     "  opened                        открытые записи, текущая отмечена звёздочкой\n"
@@ -55,6 +55,9 @@ constexpr const char* kHelp =
     "  remove ЧАСТЬ НОМЕР            удалить строку\n"
     "  mark, unmark                  поставить и снять пометку на удаление\n"
     "  save                          сохранить\n"
+    "  history                       кто, когда и что изменил\n"
+    "  revert ВЕРСИЯ [yes]           сделать запись такой, как в этой версии, и показать;\n"
+    "                                сохраняет её save, yes - без моих изменений\n"
     "Если запись тем временем изменили, save её не сохраняет. Тогда:\n"
     "  carry                         перенести мои изменения на новую версию\n"
     "  compare                       сравнить с новой версией и решить о каждом изменении\n"
@@ -80,45 +83,13 @@ constexpr const char* kConflictActions =
 
 constexpr const char* kNoList = "Сначала откройте картотеку. Какие есть - list";
 
+// Сохранений в одной части истории.
+constexpr std::size_t kHistoryItems = 10;
+
 constexpr std::size_t kMaxWatchSeconds = 24 * 60 * 60;
 
 std::string shownValue(const kernel::Value& value) {
     return kernel::valueText(value).value_or("пусто");
-}
-
-// Правка пользователя и то, что вместо неё на сервере. Номер строки - как в record.
-std::string describe(const kernel::RecordEdit& edit, const kernel::Record& record) {
-    std::string row;
-    for (const kernel::FieldValue& field : edit.row) {
-        row += ' ' + field.field + '=' + shownValue(field.value);
-    }
-    const std::string values =
-        ": у вас " + shownValue(edit.mine) + ", на сервере " + shownValue(edit.theirs);
-    switch (edit.kind) {
-    case kernel::RecordEditKind::DeletionMark:
-        return "пометка на удаление" + values;
-    case kernel::RecordEditKind::Field: {
-        if (edit.part.empty()) {
-            return edit.field + values;
-        }
-        std::size_t number = 1;
-        for (const kernel::Row& other : record.tablePart(edit.part).rows()) {
-            if (other.id() == edit.rowId) {
-                break;
-            }
-            ++number;
-        }
-        return edit.part + '[' + std::to_string(number) + "]." + edit.field + values;
-    }
-    case kernel::RecordEditKind::RowAdded:
-        return edit.part + ": ваша строка" + row + (edit.clash ? ", на сервере её удалили" : "");
-    case kernel::RecordEditKind::RowRemoved:
-        return edit.part + ": вы удалили строку" + row +
-               (edit.clash ? ", на сервере её изменили" : "");
-    case kernel::RecordEditKind::RowOrder:
-        return edit.part + ": ваш порядок строк";
-    }
-    return {};
 }
 
 // Строка списка: ссылка видна как представление записи, если оно есть.
@@ -157,6 +128,12 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
                              RecordUpdate update) { noticeUpdate(key, update); },
            .formUpdated = [this](const RecordKey& key,
                                  FormUpdate update) { noticeForm(key, update); },
+           .formsLimited =
+               [this](std::size_t count) {
+                   notice("Открытого больше " + std::to_string(protocol::kMaxOpenForms) +
+                          ": только на этом устройстве записей и списков - " +
+                          std::to_string(count) + ". Лишнее закрывает close");
+               },
            .listsChanged = [this] { noticeLists(); },
            .postponedChanged =
                [this] { notice("Отложенное изменилось на другом устройстве. Список - postponed"); },
@@ -232,6 +209,8 @@ bool Console::execute(const std::string& line) {
             run(arguments);
             // Следующей командой может быть quit, а сервер ещё не знает, что открыто и закрыто.
             runUntil([this] { return !workspace_.isSharing(); });
+            // Предупреждение о пределе форм - в ответе на ту же команду.
+            queue_.runUntil([] { return false; }, std::chrono::milliseconds(0));
         }
     } catch (const UsageError& error) {
         output_ << error.what() << '\n';
@@ -396,6 +375,12 @@ void Console::run(const Arguments& arguments) {
     } else if (command == "save") {
         requireArguments(arguments, 1, "save");
         save();
+    } else if (command == "history") {
+        requireArguments(arguments, 1, "history");
+        history_ = protocol::HistoryQuery{current().record, current().id, 0, kHistoryItems};
+        showHistoryPart();
+    } else if (command == "revert") {
+        revert(arguments);
     } else if (command == "carry") {
         requireArguments(arguments, 1, "carry");
         resolve(ConflictAction::Carry);
@@ -474,7 +459,7 @@ void Console::showCatalog(const std::string& text) {
         return;
     }
     catalog_ = CatalogPages(std::move(found));
-    catalogLast_ = true;
+    shown_ = Shown::Catalog;
     catalog_.printNext(output_);
 }
 
@@ -489,8 +474,15 @@ std::string Console::chosenRecord(const std::string& text) const {
 }
 
 void Console::more() {
-    if (catalogLast_) {
+    if (shown_ == Shown::Catalog) {
         catalog_.printNext(output_);
+        return;
+    }
+    if (shown_ == Shown::History) {
+        if (!history_) {
+            throw UsageError("Это была вся история");
+        }
+        showHistoryPart();
         return;
     }
     if (!list_) {
@@ -505,7 +497,7 @@ void Console::showListPart(kernel::ListQuery query, bool fresh) {
     // Не раньше ответа: если сервер отказал, прежний список и его номера остаются.
     if (fresh) {
         rows_.clear();
-        catalogLast_ = false;
+        shown_ = Shown::List;
     }
     for (const kernel::ListRow& row : page.rows) {
         rows_.push_back({query.record, row.id});
@@ -521,6 +513,66 @@ void Console::showListPart(kernel::ListQuery query, bool fresh) {
     } else {
         list_.reset();
     }
+}
+
+void Console::showHistoryPart() {
+    protocol::HistoryQuery query = history_.value();
+    const auto history =
+        wait<protocol::History>([&](const auto& done) { workspace_.fetchHistory(query, done); });
+    const auto descriptor = workspace_.schema().get(query.record);
+    const Presentations names = presentations(references(*descriptor, history));
+    const RecordKey key{query.record, query.id};
+    const std::vector<RecordKey> opened = workspace_.opened();
+    const bool isOpened = std::find(opened.begin(), opened.end(), key) != opened.end();
+    for (const protocol::HistoryItem& item : history.items) {
+        printHistoryItem(output_, *descriptor, item, isOpened ? &workspace_.record(key) : nullptr,
+                         names);
+    }
+    shown_ = Shown::History;
+    if (history.items.empty()) {
+        output_ << "Истории нет: запись ещё не сохраняли или её нельзя читать\n";
+    } else if (query.before == 0) {
+        output_ << "Вернуть прежнюю версию - revert ВЕРСИЯ\n";
+    }
+    if (history.more) {
+        output_ << "Это не всё, дальше - more\n";
+        query.before = history.items.back().version;
+        history_ = std::move(query);
+    } else {
+        history_.reset();
+    }
+}
+
+void Console::revert(const Arguments& arguments) {
+    const bool agreed = arguments.size() == 3 && arguments[2] == "yes";
+    if (arguments.size() != 2 && !agreed) {
+        throw UsageError("Формат команды: revert ВЕРСИЯ [yes]");
+    }
+    const RecordKey key = current();
+    const std::int64_t last = workspace_.record(key).version();
+    if (last == 0) {
+        throw UsageError("Запись ещё ни разу не сохраняли, прежних версий у неё нет");
+    }
+    const auto version =
+        static_cast<std::int64_t>(parseNumber(arguments[1], static_cast<std::size_t>(last)));
+    if (!agreed && workspace_.isModified(key)) {
+        throw UsageError("Несохранённые изменения пропадут. Если они не нужны: revert " +
+                         arguments[1] + " yes");
+    }
+    wait<void>([&](const auto& done) { workspace_.revert(key, version, done); });
+    show();
+    output_ << (workspace_.isModified(key)
+                    ? "Запись как в версии " + arguments[1] +
+                          ". Сохранить - save, отказаться - reload yes\n"
+                    : "Запись и сейчас такая же, как в версии " + arguments[1] + '\n');
+}
+
+Presentations Console::presentations(const std::set<RecordKey>& records) {
+    if (records.empty()) {
+        return {};
+    }
+    return wait<Presentations>(
+        [&](const auto& done) { workspace_.fetchPresentations(records, done); });
 }
 
 void Console::open(const RecordKey& key) {
@@ -730,29 +782,15 @@ void Console::leaveCurrent() {
 }
 
 void Console::show() {
-    const RecordKey& key = current();
-    const kernel::Record& record = workspace_.record(key);
-    const kernel::RecordDescriptor& descriptor = record.descriptor();
+    // Копия: пока идёт ответ, запись могут закрыть на другом устройстве.
+    const RecordKey key = current();
+    std::set<RecordKey> records = references(workspace_.record(key));
+    records.merge(references(workspace_.record(key).descriptor(), workspace_.differences(key)));
+    const Presentations names = presentations(records);
     output_ << title(key) << '\n';
-    for (const kernel::FieldDescriptor& field : descriptor.fields.all()) {
-        output_ << "  " << field.name << " = "
-                << kernel::valueText(record.get(field.name)).value_or("") << '\n';
-    }
-    for (const kernel::TablePartDescriptor& part : descriptor.tableParts) {
-        output_ << "  " << part.name << ":\n";
-        std::size_t number = 0;
-        for (const kernel::Row& row : record.tablePart(part.name).rows()) {
-            output_ << "    " << ++number << '.';
-            for (const kernel::FieldDescriptor& field : part.fields.all()) {
-                output_ << "  " << field.name << '='
-                        << kernel::valueText(row.get(field.name)).value_or("");
-            }
-            output_ << '\n';
-        }
-    }
-    const std::vector<Difference>& differences = workspace_.differences(key);
-    if (!differences.empty()) {
-        print(differences);
+    printValues(output_, workspace_.record(key), names);
+    if (!workspace_.differences(key).empty()) {
+        print(workspace_.differences(key), names);
         printNextStep();
     }
 }
@@ -835,7 +873,8 @@ void Console::save() {
     } catch (const CommitInvalid& invalid) {
         output_ << "Не сохранено:\n";
         for (const kernel::ValidationError& error : invalid.errors()) {
-            output_ << "  " << error.path << ": " << error.message << '\n';
+            output_ << "  " << errorPlace(workspace_.record(key).descriptor(), error.path) << ": "
+                    << error.message << '\n';
         }
     } catch (const ServerError& error) {
         output_ << "Не сохранено: " << error.what() << '\n';
@@ -852,10 +891,9 @@ void Console::reload(const Arguments& arguments) {
 }
 
 void Console::resolve(ConflictAction action) {
-    const RecordKey& key = current();
-    print(wait<std::vector<Difference>>(
+    const RecordKey key = current();
+    printDifferences(wait<std::vector<Difference>>(
         [&](const auto& done) { workspace_.resolve(key, action, done); }));
-    printNextStep();
 }
 
 void Console::choose(const std::string& number, Choice choice) {
@@ -865,8 +903,7 @@ void Console::choose(const std::string& number, Choice choice) {
         throw UsageError("Выбирать нечего: сначала carry или compare");
     }
     workspace_.choose(key, parseNumber(number, count) - 1, choice);
-    print(workspace_.differences(key));
-    printNextStep();
+    printDifferences(workspace_.differences(key));
 }
 
 void Console::watch(const Arguments& arguments) {
@@ -910,11 +947,17 @@ void Console::print(const std::vector<protocol::ChangedRecord>& changes) {
     output_.flush();
 }
 
-void Console::print(const std::vector<Difference>& differences) {
+void Console::printDifferences(std::vector<Difference> differences) {
+    const auto descriptor = workspace_.schema().get(current().record);
+    print(differences, presentations(references(*descriptor, differences)));
+    printNextStep();
+}
+
+void Console::print(const std::vector<Difference>& differences, const Presentations& names) {
     const kernel::Record& record = workspace_.record(current());
     for (std::size_t i = 0; i < differences.size(); ++i) {
         const std::string number = std::to_string(i + 1);
-        output_ << "  " << number << ". " << describe(differences[i].edit, record);
+        output_ << "  " << number << ". " << describe(differences[i].edit, record, names);
         switch (differences[i].choice) {
         case Choice::Undecided:
             output_ << " - выберите: mine " << number << " или theirs " << number;

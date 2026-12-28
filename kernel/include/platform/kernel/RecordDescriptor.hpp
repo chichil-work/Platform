@@ -47,6 +47,8 @@ struct FieldDescriptor {
     // По полю можно сортировать список (D-097): реорганизация создаёт для этого индекс. Только у
     // полей самого Record, кроме ссылок, текста и строк длиннее kMaxSortableLength.
     bool sortable = false;
+    // Название для пользователя: «Наименование» (D-135). Пусто - показывается имя.
+    std::string title = {};
 
     friend bool operator==(const FieldDescriptor&, const FieldDescriptor&) = default;
 };
@@ -79,6 +81,8 @@ struct TablePartDescriptor {
     FieldSet fields;
     std::string module = {};
     std::vector<std::string> previousNames = {};
+    // Как у поля: «Товары».
+    std::string title = {};
 };
 
 // Описание сущности: справочника, документа. Один Record - одна таблица в БД.
@@ -91,7 +95,8 @@ struct RecordDescriptor {
     // Поля, которые список показывает, если не выбраны другие (D-102).
     std::vector<std::string> listFields = {};
     // Поле, по которому запись узнают: его показывают вместо id в ссылках на неё (D-102). Не ссылка
-    // и не текст. Пусто - записи показываются по id.
+    // и не текст. Видно каждому, кто видит ссылку, даже без права читать саму запись (D-138). Пусто
+    // - SchemaBuilder возьмёт поле name или title, а без них записи показываются по id.
     std::string presentation = {};
     // Название картотеки для пользователя: «Товары» (D-133). Пусто - показывается имя.
     std::string title = {};
@@ -100,5 +105,10 @@ struct RecordDescriptor {
     PLATFORM_KERNEL_EXPORT const TablePartDescriptor*
     findTablePart(std::string_view partName) const noexcept;
 };
+
+// Как показать пользователю модуль, Record, часть или поле: название, а без него - имя.
+template <typename Described> const std::string& displayTitle(const Described& described) noexcept {
+    return described.title.empty() ? described.name : described.title;
+}
 
 } // namespace platform::kernel

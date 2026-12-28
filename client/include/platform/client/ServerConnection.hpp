@@ -77,6 +77,14 @@ public:
     kernel::ListPage list(const kernel::ListQuery& query);
     // Какие Record пользователь вправе читать (D-133), на сейчас.
     protocol::Catalog fetchCatalog();
+    // Представления записей (D-135) в порядке records, не больше protocol::kMaxPresentations.
+    // Пусто - у Record его нет или нет записи.
+    std::vector<kernel::Value> fetchPresentations(const std::vector<protocol::RecordRef>& records);
+    // История записи (D-136). Без права читать Record - пустая, как у записи, которой нет.
+    protocol::History fetchHistory(const protocol::HistoryQuery& query);
+    // Запись в прежней версии. nullopt - нет записи, такой версии или права читать.
+    std::optional<kernel::RecordSnapshot>
+    fetchVersion(const std::string& record, const kernel::Uuid& id, std::int64_t version);
     // Сервер закрывает соединение после 60 минут без сообщений, ping его продлевает.
     void ping();
 

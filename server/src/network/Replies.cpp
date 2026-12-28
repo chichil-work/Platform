@@ -25,6 +25,14 @@ kernel::Uuid readId(const std::string& bytes) {
     return *id;
 }
 
+// Record из schema.
+const std::string& readRecord(const std::string& record, const kernel::Schema& schema) {
+    if (!schema.find(record)) {
+        throw InvalidRequest("Неизвестный Record «" + record + "»");
+    }
+    return record;
+}
+
 template <typename Ids>
 std::vector<kernel::Uuid> readPostponedIds(const Ids& ids, std::size_t limit) {
     if (static_cast<std::size_t>(ids.size()) > limit) {
@@ -172,14 +180,40 @@ kernel::Uuid readFetchPostponed(const v1::FetchPostponed& request) {
 }
 
 kernel::ListQuery readListQuery(const v1::List& request, const kernel::Schema& schema) {
-    if (!schema.find(request.record())) {
-        throw InvalidRequest("Неизвестный Record «" + request.record() + "»");
-    }
+    readRecord(request.record(), schema);
     try {
         return protocol::fromMessage(request);
     } catch (const protocol::ProtocolError& error) {
         throw InvalidRequest(error.what());
     }
+}
+
+std::vector<protocol::RecordRef> readRecordRefs(const v1::FetchPresentations& request,
+                                                const kernel::Schema& schema) {
+    if (static_cast<std::size_t>(request.records_size()) > protocol::kMaxPresentations) {
+        throw InvalidRequest("В одном запросе не больше " +
+                             std::to_string(protocol::kMaxPresentations) + " записей");
+    }
+    std::vector<protocol::RecordRef> records;
+    for (const v1::RecordRef& item : request.records()) {
+        records.push_back({readRecord(item.record(), schema), readId(item.id())});
+    }
+    return records;
+}
+
+protocol::HistoryQuery readHistoryQuery(const v1::FetchHistory& request,
+                                        const kernel::Schema& schema) {
+    if (request.limit() < 1 || request.limit() > protocol::kMaxHistoryItems ||
+        request.before() < 0) {
+        throw InvalidRequest("В одном запросе от 1 до " +
+                             std::to_string(protocol::kMaxHistoryItems) + " сохранений");
+    }
+    return {readRecord(request.record(), schema), readId(request.id()), request.before(),
+            request.limit()};
+}
+
+VersionRequest readVersionRequest(const v1::FetchVersion& request, const kernel::Schema& schema) {
+    return {readRecord(request.record(), schema), readId(request.id()), request.version()};
 }
 
 v1::Envelope takeNotify(ChangeQueue& queue) {
@@ -282,6 +316,51 @@ void setCatalog(v1::Envelope& reply, const protocol::Catalog& catalog) {
         reply.clear_catalog();
         setError(reply, ErrorCode::ResponseTooLarge,
                  "Перечень картотек не помещается в один ответ");
+    }
+}
+
+void setPresentations(v1::Envelope& reply, const std::vector<kernel::Value>& presentations) {
+    protocol::toMessage(presentations, *reply.mutable_presentations());
+    if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
+        reply.clear_presentations();
+        setError(reply, ErrorCode::ResponseTooLarge,
+                 "Представления записей не помещаются в один ответ");
+    }
+}
+
+void setHistory(v1::Envelope& reply, const protocol::History& history) {
+    // Тег и длина у каждого сохранения, номер запроса и more.
+    constexpr std::size_t kOverhead = 16;
+    v1::History& message = *reply.mutable_history();
+    message.set_more(history.more);
+    std::size_t size = kOverhead;
+    for (const protocol::HistoryItem& item : history.items) {
+        v1::HistoryItem converted;
+        protocol::toMessage(item, converted);
+        size += converted.ByteSizeLong() + kOverhead;
+        if (size > protocol::kMaxMessageBytes) {
+            if (message.items_size() == 0) {
+                reply.clear_history();
+                setError(reply, ErrorCode::ResponseTooLarge,
+                         "Изменения версии " + std::to_string(item.version) +
+                             " не помещаются в один ответ");
+            } else {
+                message.set_more(true);
+            }
+            return;
+        }
+        *message.add_items() = std::move(converted);
+    }
+}
+
+void setRecordVersion(v1::Envelope& reply, const std::optional<kernel::RecordSnapshot>& snapshot) {
+    v1::RecordVersion& message = *reply.mutable_record_version();
+    if (snapshot) {
+        protocol::toMessage(*snapshot, *message.mutable_snapshot());
+    }
+    if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
+        reply.clear_record_version();
+        setError(reply, ErrorCode::ResponseTooLarge, "Запись не помещается в один ответ");
     }
 }
 

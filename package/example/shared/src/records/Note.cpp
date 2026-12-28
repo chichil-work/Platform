@@ -8,8 +8,12 @@ kernel::RecordDescriptor Note::describe() {
     return {
         .name = std::string(kRecordName),
         .fields = kernel::FieldSet({
-            {.name = title, .type = FieldType::string(100), .required = true, .sortable = true},
-            {.name = std::string(kText.name), .type = FieldType::text()},
+            {.name = title,
+             .type = FieldType::string(100),
+             .required = true,
+             .sortable = true,
+             .title = "Заголовок"},
+            {.name = std::string(kText.name), .type = FieldType::text(), .title = "Текст"},
         }),
         // Что видно в списке и чем заметка называется в ссылках на неё.
         .listFields = {title},

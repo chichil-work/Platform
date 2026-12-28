@@ -62,6 +62,10 @@ struct RecordKey {
     friend auto operator<=>(const RecordKey&, const RecordKey&) = default;
 };
 
+// По чему узнают записи (D-135), в том числе те, которые читать нельзя (D-138). Нет записи в
+// наборе - нет её самой или представления у Record. Тогда показывают id.
+using Presentations = std::map<RecordKey, kernel::Value>;
+
 // Что делать, если запись уже изменили (D-094).
 enum class ConflictAction {
     // Перенести мои правки: выбирать нужно только там, где правки совпали.
@@ -111,6 +115,10 @@ struct WorkspaceEvents {
     // Открытое изменили на другом устройстве. После Opened и Closed запись здесь не открыта, даже
     // если была открыта раньше. То, что изменилось до ответа на login, - уже в opened и elsewhere.
     std::function<void(const RecordKey&, FormUpdate)> formUpdated = {};
+    // Сервер помнит уже protocol::kMaxOpenForms открытых форм и больше не принимает (D-135): count
+    // записей и списков открыты только здесь, на других устройствах их не будет. Приходит, когда
+    // таких становится больше.
+    std::function<void(std::size_t count)> formsLimited = {};
     // На другом устройстве открыли или закрыли список записей: открытые - в lists.
     std::function<void()> listsChanged = {};
     // На другом устройстве что-то отложили, сохранили отложенное или удалили: список в postponed.
@@ -224,6 +232,14 @@ public:
     // Какие картотеки доступны пользователю (D-133). Каждый вызов - запрос к серверу: права могли
     // измениться. Показать их помогает buildCatalog.
     void fetchCatalog(Callback<protocol::Catalog> done);
+    // По чему узнают записи, на которые ведут ссылки (D-135). Каждый вызов - запрос к серверу:
+    // представление меняется отдельно от записи, где стоит ссылка. Записей может быть сколько
+    // угодно. KernelError, если такого Record нет.
+    void fetchPresentations(const std::set<RecordKey>& records, Callback<Presentations> done);
+    // Кто, когда и что изменил в записи (D-136), от нового к старому. Запись может быть и не
+    // открыта. Без права читать её история пустая. Следующая часть - с before, равным последней
+    // версии из этой.
+    void fetchHistory(const protocol::HistoryQuery& query, Callback<protocol::History> done);
     // Record, чьи списки открыты у пользователя. Они одни на всех его устройствах, а отбор и место
     // в списке у каждого свои (D-095). Известны с ответа на login.
     const std::vector<std::string>& lists() const noexcept { return lists_; }
@@ -267,6 +283,12 @@ public:
     // ServerConnection::commit. Запись больше предельного размера сообщения - сразу
     // protocol::ProtocolError.
     void save(const RecordKey& key, Callback<protocol::SavedRecord> done);
+
+    // Делает запись такой, какой она была в версии version (D-136), вместе с пометкой на удаление.
+    // Это обычные правки: их видно в record, сохраняет save, отбрасывает resolve с Reload. Прежние
+    // несохранённые правки пропадают, спрашивает об этом вызывающий. Нельзя тогда же, когда нельзя
+    // сохранить. WorkspaceError, если запись новая или такой версии нет.
+    void revert(const RecordKey& key, std::int64_t version, Callback<void> done);
 
     // Берёт с сервера свежую версию записи и поступает с правками, как велит action. Отдаёт правки,
     // которых в ней нет. Пока среди них есть Undecided, запись ждёт выбора: их отдаёт differences,
@@ -364,6 +386,8 @@ private:
     void takeWorkspace(protocol::WorkspaceState state);
     void takeForms(const std::vector<protocol::Form>& forms);
     void takeLists(const std::vector<protocol::Form>& forms);
+    // Считает открытое, которое сервер не принял: форм у пользователя уже предел.
+    void countUnshared(std::size_t accepted);
     void announceForm(const RecordKey& key, FormUpdate update);
     // Запись только что открыли здесь: открыть её и на остальных устройствах.
     void shareOpened(Entry& entry);
@@ -371,6 +395,11 @@ private:
     void forget(const RecordKey& key);
     // То же и на остальных устройствах.
     void leave(const RecordKey& key);
+
+    // Запрашивает представления частями, начиная с записи loaded.first, и дополняет loaded.second.
+    void loadPresentations(std::shared_ptr<const std::vector<protocol::RecordRef>> records,
+                           std::pair<std::size_t, Presentations> loaded,
+                           Callback<Presentations> done);
 
     // Отложенное из postponed_. WorkspaceError, если его там нет.
     const protocol::Postponed& findPostponed(const kernel::Uuid& id) const;
@@ -451,6 +480,8 @@ private:
     std::vector<protocol::Postponed> postponed_;
     // Удалено здесь из отложенного, а сервер этого ещё не подтвердил.
     std::set<kernel::Uuid> dropped_;
+    // Сколько открытого есть только здесь из-за предела форм.
+    std::size_t unshared_ = 0;
     // Запрос shareForms в пути.
     bool sharing_ = false;
     // Пока он в пути, здесь или на другом устройстве что-то ещё открыли или закрыли.

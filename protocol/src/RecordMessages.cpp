@@ -460,4 +460,70 @@ kernel::ListPage fromMessage(const v1::Listed& message) {
     }
 }
 
+void toMessage(const std::vector<kernel::Value>& presentations, v1::Presentations& message) {
+    for (const kernel::Value& presentation : presentations) {
+        v1::Presentation& item = *message.add_results();
+        if (!kernel::isNull(presentation)) {
+            std::visit(ValueWriter{*item.mutable_value()}, presentation);
+        }
+    }
+}
+
+std::vector<kernel::Value> fromMessage(const v1::Presentations& message) {
+    try {
+        std::vector<kernel::Value> presentations;
+        for (const v1::Presentation& item : message.results()) {
+            presentations.push_back(item.has_value() ? readValue(item.value()) : kernel::Value{});
+        }
+        return presentations;
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
+void toMessage(const HistoryItem& item, v1::HistoryItem& message) {
+    message.set_version(item.version);
+    message.set_user_id(uuidToBytes(item.user));
+    message.set_user_name(item.userName);
+    message.set_time(toMicroseconds(item.time));
+    for (const HistoryValue& value : item.values) {
+        v1::HistoryValue& valueMessage = *message.add_values();
+        valueMessage.set_part(value.part);
+        if (value.rowId) {
+            valueMessage.set_row_id(uuidToBytes(*value.rowId));
+        }
+        valueMessage.set_field(value.field);
+        if (value.oldValue) {
+            valueMessage.set_old_value(*value.oldValue);
+        }
+        if (value.newValue) {
+            valueMessage.set_new_value(*value.newValue);
+        }
+    }
+}
+
+HistoryItem fromMessage(const v1::HistoryItem& message) {
+    try {
+        HistoryItem item{message.version(), readUuid(message.user_id()), message.user_name(),
+                         readDateTime(message.time())};
+        for (const v1::HistoryValue& valueMessage : message.values()) {
+            HistoryValue& value = item.values.emplace_back();
+            value.part = valueMessage.part();
+            if (!valueMessage.row_id().empty()) {
+                value.rowId = readUuid(valueMessage.row_id());
+            }
+            value.field = valueMessage.field();
+            if (valueMessage.has_old_value()) {
+                value.oldValue = valueMessage.old_value();
+            }
+            if (valueMessage.has_new_value()) {
+                value.newValue = valueMessage.new_value();
+            }
+        }
+        return item;
+    } catch (const kernel::KernelError& error) {
+        throw ProtocolError(error.what());
+    }
+}
+
 } // namespace platform::protocol

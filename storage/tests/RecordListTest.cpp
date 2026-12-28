@@ -252,7 +252,8 @@ TEST_F(RecordListTest, AppliesConditionsAndRights) {
         const ListPage page = read(query, products);
         ASSERT_EQ(page.rows.size(), 1U);
         EXPECT_EQ(page.rows.front().cells[0].value, Value(Uuid::parse(kUnit).value()));
-        EXPECT_EQ(page.rows.front().cells[0].presentation, Value{});
+        // Читать единицы нельзя, а узнать, какая она, можно (D-138).
+        EXPECT_EQ(page.rows.front().cells[0].presentation, Value(std::string("шт")));
 
         const ListPage empty = read(query, AccessRights(false, {{"trade_unit", {.read = true}}}));
         EXPECT_TRUE(empty.rows.empty());

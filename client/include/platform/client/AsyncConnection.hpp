@@ -129,6 +129,11 @@ public:
     void fetchPostponed(const kernel::Uuid& id, Callback<std::optional<protocol::Draft>> done);
     void list(const kernel::ListQuery& query, Callback<kernel::ListPage> done);
     void fetchCatalog(Callback<protocol::Catalog> done);
+    void fetchPresentations(const std::vector<protocol::RecordRef>& records,
+                            Callback<std::vector<kernel::Value>> done);
+    void fetchHistory(const protocol::HistoryQuery& query, Callback<protocol::History> done);
+    void fetchVersion(const std::string& record, const kernel::Uuid& id, std::int64_t version,
+                      Callback<std::optional<kernel::RecordSnapshot>> done);
 
     // На сейчас, с точностью до сообщения.
     Traffic traffic() const noexcept;

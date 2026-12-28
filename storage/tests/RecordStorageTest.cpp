@@ -117,10 +117,12 @@ protected:
         const auto transaction = connection->begin();
         return RecordStorage(*transaction, connection->dialect(), schema_).load(name, id);
     }
-    std::vector<RecordChange> history(std::string_view name, const Uuid& id) {
+    std::vector<RecordChange> history(std::string_view name, const Uuid& id, std::int64_t from = 1,
+                                      std::int64_t to = 100) {
         const auto connection = database_->connect();
         const auto transaction = connection->begin();
-        return RecordStorage(*transaction, connection->dialect(), schema_).history(name, id);
+        return RecordStorage(*transaction, connection->dialect(), schema_)
+            .history(name, id, from, to);
     }
     Record loadVersion(std::string_view name, const Uuid& id, std::int64_t version) {
         const auto connection = database_->connect();
@@ -563,6 +565,10 @@ TEST_F(RecordStorageTest, SavesRowsAndRevertsToOldVersion) {
 
     // Удаление первой строки не меняет номера остальных: в журнале только она сама.
     EXPECT_EQ(history("trade_receipt", receipt.id()).at(1).values.size(), 2U);
+    const std::vector<RecordChange> part = history("trade_receipt", receipt.id(), 2, 2);
+    ASSERT_EQ(part.size(), 1U);
+    EXPECT_EQ(part[0].version, 2);
+    EXPECT_EQ(part[0].values.size(), 2U);
     EXPECT_EQ(loadVersion("trade_receipt", receipt.id(), 1).toSnapshot(), version1.toSnapshot());
     EXPECT_EQ(loadVersion("trade_receipt", receipt.id(), 2).toSnapshot(), version2.toSnapshot());
 

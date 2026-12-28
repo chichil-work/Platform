@@ -63,6 +63,22 @@ kernel::Uuid readFetchPostponed(const protocol::v1::FetchPostponed& request);
 // InvalidRequest: неверные значения или Record не из schema.
 kernel::ListQuery readListQuery(const protocol::v1::List& request, const kernel::Schema& schema);
 
+// InvalidRequest: записей больше предела, неверный id или Record не из schema.
+std::vector<protocol::RecordRef> readRecordRefs(const protocol::v1::FetchPresentations& request,
+                                                const kernel::Schema& schema);
+// InvalidRequest: неверный id, версия или число сохранений или Record не из schema.
+protocol::HistoryQuery readHistoryQuery(const protocol::v1::FetchHistory& request,
+                                        const kernel::Schema& schema);
+
+struct VersionRequest {
+    std::string record;
+    kernel::Uuid id;
+    std::int64_t version = 0;
+};
+// InvalidRequest: неверный id или Record не из schema.
+VersionRequest readVersionRequest(const protocol::v1::FetchVersion& request,
+                                  const kernel::Schema& schema);
+
 // Notify из начала очереди, не больше protocol::kMaxNotifyRecords записей; они из неё убираются.
 protocol::v1::Envelope takeNotify(ChangeQueue& queue);
 
@@ -76,6 +92,13 @@ void setPostponedDraft(protocol::v1::Envelope& reply, const std::optional<protoc
 void setListed(protocol::v1::Envelope& reply, const kernel::ListPage& page);
 // То же, если не помещается перечень.
 void setCatalog(protocol::v1::Envelope& reply, const protocol::Catalog& catalog);
+void setPresentations(protocol::v1::Envelope& reply,
+                      const std::vector<kernel::Value>& presentations);
+// Сохранения, которые не помещаются, остаются на следующий запрос. Не помещается и одно - отказ
+// ResponseTooLarge.
+void setHistory(protocol::v1::Envelope& reply, const protocol::History& history);
+void setRecordVersion(protocol::v1::Envelope& reply,
+                      const std::optional<kernel::RecordSnapshot>& snapshot);
 // CommitRejected: ни одна запись пакета не сохранена.
 void setConflict(protocol::v1::Envelope& reply, const storage::RecordConflict& conflict);
 void setValidationFailure(protocol::v1::Envelope& reply,

@@ -126,8 +126,23 @@ void appendTablePart(RecordDescriptor& record, const TablePartDescriptor& part,
 
     TablePartDescriptor owned{part.name,
                               withFields(FieldSet{}, part.fields.all(), module, place, false),
-                              std::string(module), part.previousNames};
+                              std::string(module), part.previousNames, part.title};
     record.tableParts.push_back(std::move(owned));
+}
+
+bool canPresent(const FieldDescriptor& field) noexcept {
+    return field.type.kind() != FieldKind::Reference && field.type.kind() != FieldKind::Text;
+}
+
+// По чему узнают записи, если Record этого не сказал (D-138). Пусто - по id.
+std::string defaultPresentation(const FieldSet& fields) {
+    for (const char* name : {"name", "title"}) {
+        const FieldDescriptor* field = fields.find(name);
+        if (field != nullptr && canPresent(*field)) {
+            return name;
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -181,7 +196,7 @@ void SchemaBuilder::addRecord(std::string_view module, RecordDescriptor record) 
         std::string(module),
         record.previousNames,
         record.listFields,
-        record.presentation,
+        record.presentation.empty() ? defaultPresentation(record.fields) : record.presentation,
         record.title,
     };
     for (const TablePartDescriptor& part : record.tableParts) {
@@ -331,8 +346,7 @@ void SchemaBuilder::checkList(const RecordDescriptor& record) {
         return;
     }
     const FieldDescriptor* field = record.fields.find(record.presentation);
-    if (field == nullptr || field->type.kind() == FieldKind::Reference ||
-        field->type.kind() == FieldKind::Text) {
+    if (field == nullptr || !canPresent(*field)) {
         fail(record.module, "представление " + inQuotes(record.presentation) + " у " +
                                 inQuotes(record.name) +
                                 " должно быть полем этого Record, не ссылкой и не текстом");

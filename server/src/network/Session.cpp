@@ -2,6 +2,7 @@
 
 #include "CommitChanges.hpp"
 #include "Fetch.hpp"
+#include "History.hpp"
 #include "List.hpp"
 #include "Notifications.hpp"
 #include "OpenForms.hpp"
@@ -280,6 +281,15 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
         break;
     case v1::Envelope::kFetchCatalog:
         co_await fetchCatalog(reply);
+        break;
+    case v1::Envelope::kFetchPresentations:
+        co_await fetchPresentations(request.fetch_presentations(), reply);
+        break;
+    case v1::Envelope::kFetchHistory:
+        co_await fetchHistory(request.fetch_history(), reply);
+        break;
+    case v1::Envelope::kFetchVersion:
+        co_await fetchVersion(request.fetch_version(), reply);
         break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
@@ -676,6 +686,74 @@ asio::awaitable<void> Session::fetchCatalog(v1::Envelope& reply) {
         co_await perform(std::move(action), "Не удалось прочитать каталог картотек: ", reply);
     if (catalog) {
         setCatalog(reply, *catalog);
+    }
+}
+
+asio::awaitable<void> Session::fetchPresentations(const v1::FetchPresentations& request,
+                                                  v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    std::vector<protocol::RecordRef> asked;
+    try {
+        asked = readRecordRefs(request, infobase_->opened()->schema());
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        co_return;
+    }
+    auto action = [&schema = infobase_->opened()->schema(), asked = std::move(asked)](
+                      ConnectionPool& pool) { return readPresentations(pool, schema, asked); };
+    const auto found =
+        co_await perform(std::move(action), "Не удалось прочитать представления записей: ", reply);
+    if (found) {
+        setPresentations(reply, *found);
+    }
+}
+
+asio::awaitable<void> Session::fetchHistory(const v1::FetchHistory& request, v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    protocol::HistoryQuery asked;
+    try {
+        asked = readHistoryQuery(request, infobase_->opened()->schema());
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        co_return;
+    }
+    auto action = [&schema = infobase_->opened()->schema(), user = user_->id,
+                   asked = std::move(asked)](ConnectionPool& pool) {
+        return readHistory(pool, schema, user, asked);
+    };
+    const auto found =
+        co_await perform(std::move(action), "Не удалось прочитать историю записи: ", reply);
+    if (found) {
+        setHistory(reply, *found);
+    }
+}
+
+asio::awaitable<void> Session::fetchVersion(const v1::FetchVersion& request, v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    VersionRequest asked;
+    try {
+        asked = readVersionRequest(request, infobase_->opened()->schema());
+    } catch (const InvalidRequest& invalid) {
+        setError(reply, ErrorCode::BadRequest, invalid.what());
+        co_return;
+    }
+    auto action = [&schema = infobase_->opened()->schema(), user = user_->id,
+                   asked = std::move(asked)](ConnectionPool& pool) {
+        return readVersion(pool, schema, user, asked.record, asked.id, asked.version);
+    };
+    const auto found =
+        co_await perform(std::move(action), "Не удалось прочитать прежнюю версию записи: ", reply);
+    if (found) {
+        setRecordVersion(reply, *found);
     }
 }
 

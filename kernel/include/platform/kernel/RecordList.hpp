@@ -76,8 +76,8 @@ struct ListQuery {
 
 struct ListCell {
     Value value;
-    // У ссылки - представление записи, на которую она ведёт. Пусто, если Record его не объявил
-    // или пользователь не вправе читать ту запись.
+    // У ссылки - представление записи, на которую она ведёт, даже если читать ту запись нельзя
+    // (D-138). Пусто, если у Record его нет.
     Value presentation = {};
 
     friend bool operator==(const ListCell&, const ListCell&) = default;

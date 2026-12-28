@@ -441,6 +441,33 @@ void AsyncConnection::fetchCatalog(Callback<protocol::Catalog> done) {
                  state_->finishWith<protocol::Catalog>(&readCatalog, std::move(done)));
 }
 
+void AsyncConnection::fetchPresentations(const std::vector<protocol::RecordRef>& records,
+                                         Callback<std::vector<kernel::Value>> done) {
+    state_->send(presentationsRequest(records),
+                 state_->finishWith<std::vector<kernel::Value>>(
+                     [count = records.size()](const v1::Envelope& reply) {
+                         return readPresentations(reply, count);
+                     },
+                     std::move(done)));
+}
+
+void AsyncConnection::fetchHistory(const protocol::HistoryQuery& query,
+                                   Callback<protocol::History> done) {
+    state_->send(historyRequest(query),
+                 state_->finishWith<protocol::History>(&readHistory, std::move(done)));
+}
+
+void AsyncConnection::fetchVersion(const std::string& record, const kernel::Uuid& id,
+                                   std::int64_t version,
+                                   Callback<std::optional<kernel::RecordSnapshot>> done) {
+    state_->send(versionRequest(record, id, version),
+                 state_->finishWith<std::optional<kernel::RecordSnapshot>>(
+                     [record, id](const v1::Envelope& reply) {
+                         return readRecordVersion(reply, record, id);
+                     },
+                     std::move(done)));
+}
+
 Traffic AsyncConnection::traffic() const noexcept {
     return {state_->sent, state_->received};
 }

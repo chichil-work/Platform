@@ -48,6 +48,10 @@ TEST(Protocol, FingerprintDependsOnlyOnRecordDescriptions) {
     std::vector<FieldDescriptor> reversed = fields;
     std::reverse(reversed.begin(), reversed.end());
     EXPECT_EQ(fingerprint(reversed, lines), expected);
+    // Смена названия не требует ни обновлять базу, ни менять клиент (D-135).
+    std::vector<FieldDescriptor> titled = fields;
+    titled.front().title = "Дата";
+    EXPECT_EQ(fingerprint(titled, lines), expected);
 
     const std::vector<std::vector<FieldDescriptor>> changedFields = {
         {{"date", FieldType::date(), true}},

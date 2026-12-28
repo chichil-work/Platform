@@ -16,7 +16,7 @@
 namespace platform::protocol {
 
 // Растёт, когда старый клиент перестаёт понимать сервер.
-inline constexpr std::uint32_t kProtocolVersion = 4;
+inline constexpr std::uint32_t kProtocolVersion = 5;
 
 inline constexpr std::uint16_t kDefaultPort = 7430;
 
@@ -28,6 +28,12 @@ inline constexpr std::size_t kMaxGreetingBytes = 64 * 1024;
 
 // Записей в одном Fetch (D-078).
 inline constexpr std::size_t kMaxFetchItems = 1000;
+
+// Представлений в одном FetchPresentations (D-135).
+inline constexpr std::size_t kMaxPresentations = 1000;
+
+// Сохранений в одном FetchHistory (D-136).
+inline constexpr std::size_t kMaxHistoryItems = 100;
 
 // Записей в одном Commit (D-079).
 inline constexpr std::size_t kMaxCommitChanges = 1000;
@@ -91,6 +97,12 @@ struct FetchItem {
     std::int64_t knownVersion = 0;
 };
 
+// Запись, представление которой просит клиент.
+struct RecordRef {
+    std::string record;
+    kernel::Uuid id;
+};
+
 enum class FetchStatus {
     // У клиента та же версия.
     UpToDate,
@@ -104,6 +116,51 @@ struct FetchResult {
     FetchStatus status = FetchStatus::Missing;
     // Только у Changed.
     std::optional<kernel::RecordSnapshot> snapshot = {};
+};
+
+struct HistoryQuery {
+    std::string record;
+    kernel::Uuid id;
+    // Только версии меньше этой. 0 - с последней.
+    std::int64_t before = 0;
+    // От 1 до kMaxHistoryItems.
+    std::size_t limit = 20;
+};
+
+// Изменённое значение. Значения - текстом kernel::valueText, пусто - nullopt.
+struct HistoryValue {
+    // Табличная часть. Пусто - поле самой записи.
+    std::string part;
+    // Только у строки табличной части.
+    std::optional<kernel::Uuid> rowId;
+    // Поле, deleted или line_number: у добавленной строки у номера нет старого значения, у
+    // удалённой - нового. Поля может уже не быть в описании Record.
+    std::string field;
+    std::optional<std::string> oldValue;
+    std::optional<std::string> newValue;
+
+    friend bool operator==(const HistoryValue&, const HistoryValue&) = default;
+};
+
+// Одно сохранение записи.
+struct HistoryItem {
+    // Версия после сохранения.
+    std::int64_t version = 0;
+    kernel::Uuid user;
+    std::string userName;
+    kernel::DateTime time;
+    // Поля - в порядке описания. Пусто у создания: значения новой записи журнал не хранит, как и
+    // значения добавленной строки.
+    std::vector<HistoryValue> values = {};
+
+    friend bool operator==(const HistoryItem&, const HistoryItem&) = default;
+};
+
+struct History {
+    // От нового к старому.
+    std::vector<HistoryItem> items = {};
+    // Есть и более старые.
+    bool more = false;
 };
 
 // Что стало с записью пакета.

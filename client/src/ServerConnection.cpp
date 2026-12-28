@@ -275,6 +275,21 @@ protocol::Catalog ServerConnection::fetchCatalog() {
     return readCatalog(state_->request(fetchCatalogRequest()));
 }
 
+std::vector<kernel::Value>
+ServerConnection::fetchPresentations(const std::vector<protocol::RecordRef>& records) {
+    return readPresentations(state_->request(presentationsRequest(records)), records.size());
+}
+
+protocol::History ServerConnection::fetchHistory(const protocol::HistoryQuery& query) {
+    return readHistory(state_->request(historyRequest(query)));
+}
+
+std::optional<kernel::RecordSnapshot> ServerConnection::fetchVersion(const std::string& record,
+                                                                     const kernel::Uuid& id,
+                                                                     std::int64_t version) {
+    return readRecordVersion(state_->request(versionRequest(record, id, version)), record, id);
+}
+
 void ServerConnection::ping() {
     readPong(state_->request(pingRequest()));
 }

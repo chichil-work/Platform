@@ -57,11 +57,15 @@ using platform::kernel::Record;
 using platform::kernel::Row;
 using platform::kernel::Schema;
 using platform::kernel::Uuid;
+using platform::kernel::Value;
 using platform::protocol::ChangedRecord;
 using platform::protocol::ErrorCode;
 using platform::protocol::FetchItem;
 using platform::protocol::FetchResult;
 using platform::protocol::FetchStatus;
+using platform::protocol::History;
+using platform::protocol::HistoryValue;
+using platform::protocol::RecordRef;
 using platform::protocol::SavedRecord;
 using platform::server::Configuration;
 using platform::server::DataLossPolicy;
@@ -332,6 +336,8 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     const FetchItem item{"trade_product", product.id()};
     // Без ролей запись не отличить от той, которой нет.
     EXPECT_EQ(user->fetch({item}).at(0).status, FetchStatus::Missing);
+    EXPECT_TRUE(user->fetchHistory({"trade_product", product.id()}).items.empty());
+    EXPECT_FALSE(user->fetchVersion("trade_product", product.id(), 1).has_value());
     product.set("title", std::string("Гайка"));
     EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
 
@@ -360,6 +366,14 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     EXPECT_EQ(heard[0].id, heardProduct.id());
     EXPECT_EQ(heard[0].version, 1);
 
+    // Представление видно и без права читать запись (D-138).
+    const std::vector<RecordRef> roleRefs{
+        {std::string(PlatformRole::kRecordName), Uuid::generateV7()},
+        {std::string(PlatformRole::kRecordName), role.id()}};
+    const std::vector<Value> roleNames{Value{}, std::string("Кладовщик")};
+    EXPECT_EQ(user->fetchPresentations(roleRefs), roleNames);
+    EXPECT_EQ(user->fetch({{roleRefs[1].record, role.id()}}).at(0).status, FetchStatus::Missing);
+
     // Изменение товаров, а роли - только у администратора, даже с правом в роли.
     role.tablePart(PlatformRole::kRights).findRow(productRights)->set(PlatformRole::kChange, true);
     Row& roles = role.tablePart(PlatformRole::kRights).addRow();
@@ -368,6 +382,24 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     roles.set(PlatformRole::kChange, true);
     save(*admin, role);
     EXPECT_EQ(save(*user, product), 2);
+    // История частями, с именами авторов: читать пользователей для этого не нужно (D-138).
+    const History latest = user->fetchHistory({"trade_product", product.id(), 0, 1});
+    ASSERT_EQ(latest.items.size(), 1U);
+    EXPECT_TRUE(latest.more);
+    EXPECT_EQ(latest.items[0].version, 2);
+    EXPECT_EQ(latest.items[0].values,
+              (std::vector<HistoryValue>{{"", std::nullopt, "title", "Болт", "Гайка"}}));
+    const History created = user->fetchHistory({"trade_product", product.id(), 2});
+    ASSERT_EQ(created.items.size(), 1U);
+    EXPECT_FALSE(created.more);
+    EXPECT_EQ(created.items[0].userName, "Администратор");
+    const auto oldVersion = user->fetchVersion("trade_product", product.id(), 1);
+    ASSERT_TRUE(oldVersion.has_value());
+    EXPECT_EQ(Record::fromSnapshot(schema.get("trade_product"), *oldVersion).get("title"),
+              Value(std::string("Болт")));
+    EXPECT_FALSE(user->fetchVersion("trade_product", product.id(), 3).has_value());
+    EXPECT_EQ(refusal([&] { user->fetchHistory({"trade_product", product.id(), 0, 101}); }),
+              ErrorCode::BadRequest);
     product.setDeleted(true);
     EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
     role.set(PlatformRole::kName, std::string("Главный кладовщик"));

@@ -126,7 +126,7 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
     const std::string product = createIn(first, "sample_product");
     // Обязательные поля не заполнены.
-    EXPECT_TRUE(contains(first.run("save"), "title: "));
+    EXPECT_TRUE(contains(first.run("save"), "Наименование (title): "));
     // Без кавычек второе слово не теряется молча.
     EXPECT_TRUE(contains(first.run("set title Болт М8"), "Формат команды"));
     first.run("set title \"Болт М8\"");
@@ -186,7 +186,7 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 2"));
     EXPECT_TRUE(contains(second.run("save"), "запись уже изменили, у вас версия 1"));
     // Наименование изменили обе стороны: без выбора сохранить нельзя.
-    EXPECT_TRUE(contains(second.run("carry"), "title: у вас Болт М12, на сервере Болт М10"));
+    EXPECT_TRUE(contains(second.run("carry"), "Наименование: у вас Болт М12, на сервере Болт М10"));
     EXPECT_TRUE(contains(second.run("save"), "Сначала выберите"));
     EXPECT_TRUE(contains(second.run("mine 1"), "Готово"));
     // Связь порвалась с несохранённой правкой: команда дожидается подключения.
@@ -199,9 +199,24 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(both, "* 2. sample_product " + product)) << both;
     first.run("set title Лишнее");
     EXPECT_TRUE(contains(first.run("reload"), "reload yes"));
-    EXPECT_TRUE(contains(first.run("reload yes"), "title = Болт М12"));
-    EXPECT_TRUE(contains(first.run("use 1"), "title = шт"));
+    EXPECT_TRUE(contains(first.run("reload yes"), "Наименование (title) = Болт М12"));
+    EXPECT_TRUE(contains(first.run("use 1"), "Наименование (title) = шт"));
     EXPECT_TRUE(contains(first.run("close"), "Текущая запись: sample_product " + product));
+
+    // История и возврат версии обычным сохранением (D-136).
+    const std::string history = first.run("history");
+    EXPECT_TRUE(contains(history, "  Версия 3, ")) << history;
+    EXPECT_TRUE(contains(history, "    Наименование: было Болт М8, стало Болт М10\n")) << history;
+    EXPECT_TRUE(contains(history, ", Администратор, создана\n")) << history;
+    EXPECT_TRUE(contains(first.run("more"), "Это была вся история"));
+    first.run("set title Лишнее");
+    EXPECT_TRUE(contains(first.run("revert 1"), "revert 1 yes"));
+    EXPECT_TRUE(contains(first.run("revert 4 yes"), "от 1 до 3"));
+    const std::string reverted = first.run("revert 1 yes");
+    EXPECT_TRUE(contains(reverted, "  Наименование (title) = Болт М8\n  Единица (unit) = шт\n"))
+        << reverted;
+    EXPECT_TRUE(contains(reverted, "Запись как в версии 1")) << reverted;
+    first.run("reload yes");
 
     // Все записи сразу: остаются исключённые и с несохранёнными правками.
     first.run("open sample_unit " + unit);
@@ -260,16 +275,21 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     // Ошибка во втором поле не оставляет половину строки.
     first.run("add rights record=sample_unit read=yes");
     first.run("remove rights 2");
-    EXPECT_FALSE(contains(first.run("show"), "record=sample_unit"));
+    const std::string rights = first.run("show");
+    EXPECT_TRUE(contains(rights, "  Права (rights): Картотека (record), Чтение (read)")) << rights;
+    EXPECT_TRUE(contains(rights, "    1.  Картотека=sample_product  Чтение=true")) << rights;
+    EXPECT_FALSE(contains(rights, "Картотека=sample_unit")) << rights;
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
     first.run("open platform_user " + kRegularUserId.toString());
     first.run("add roles role=" + role);
     EXPECT_TRUE(contains(first.run("save"), "Сохранено"));
+    EXPECT_TRUE(contains(first.run("history"), "    Роли: добавлена строка 1\n"));
 
     // Роль действует без повторного входа, чужого в каталоге нет.
     const std::string granted = user.run("list");
     EXPECT_TRUE(contains(granted, "  1. Товары  sample_product\nОткрыть")) << granted;
-    EXPECT_TRUE(contains(user.run(openProduct), "title = Болт М16"));
+    // Единицы читать нельзя, а представление по ссылке видно (D-138).
+    EXPECT_TRUE(contains(user.run(openProduct), "(title) = Болт М16\n  Единица (unit) = шт\n"));
     user.run("set title Винт");
     EXPECT_TRUE(contains(user.run("save"), "Нет права"));
     user.run("mark");

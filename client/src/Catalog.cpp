@@ -48,8 +48,7 @@ std::vector<CatalogItem> buildCatalog(const kernel::Schema& schema,
     }
     for (const auto& record : schema.records()) {
         if (readable.all || allowed.contains(record->name)) {
-            sections[record->module].push_back(
-                {{}, record->title.empty() ? record->name : record->title, record->name});
+            sections[record->module].push_back({{}, kernel::displayTitle(*record), record->name});
         }
     }
     std::vector<CatalogItem> catalog;
@@ -61,7 +60,7 @@ std::vector<CatalogItem> buildCatalog(const kernel::Schema& schema,
                              std::pair(lowered(right.title), right.record);
                   });
         for (CatalogItem& item : items) {
-            item.section = module.title.empty() ? module.name : module.title;
+            item.section = kernel::displayTitle(module);
             catalog.push_back(std::move(item));
         }
     };

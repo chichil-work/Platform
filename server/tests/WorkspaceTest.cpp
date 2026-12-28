@@ -113,6 +113,7 @@ public:
                                        RecordUpdate update) { updates.emplace_back(key, update); },
                      .formUpdated = [this](const RecordKey& key,
                                            FormUpdate update) { forms.emplace_back(key, update); },
+                     .formsLimited = [this](std::size_t count) { unshared = count; },
                      .listsChanged = [this] { ++listsChanged; },
                      .restored = [this] { ++restored; },
                      .refused = [this](const ServerError& error) { refusal = error.code(); }}),
@@ -207,6 +208,7 @@ public:
     std::vector<std::pair<RecordKey, FormUpdate>> forms;
     int restored = 0;
     int listsChanged = 0;
+    std::size_t unshared = 0;
     ErrorCode refusal = ErrorCode::Unspecified;
     TaskQueue queue;
     Workspace workspace;
@@ -689,6 +691,13 @@ TEST_F(InfobaseTest, DevicesShareWorkspace) {
                  Uuid::parse("00000000-0000-7000-8000-000000000" + std::to_string(n))});
         }
         EXPECT_EQ(admin->changeForms(many).forms.size(), platform::protocol::kMaxOpenForms);
+        // Сверх предела запись открывается, но только здесь, и рабочее место предупреждает (D-135).
+        Desk crowded(server->address(), name_, schema);
+        const RecordKey extra{"trade_product", many.opened.back().id.value()};
+        crowded.open(extra);
+        EXPECT_EQ(crowded.workspace.opened(), Keys{extra});
+        EXPECT_TRUE(crowded.waitUntil([&crowded] { return crowded.unshared == 1; }));
+        crowded.close(extra);
         // Записей больше нет - нет и форм.
         execute(name_, "DELETE FROM trade_product WHERE title IS NULL");
         EXPECT_EQ(admin->changeForms({}).forms, std::vector<Form>{card});
@@ -941,9 +950,9 @@ TEST_F(InfobaseTest, WorkspaceReadsLists) {
         desk.save(regular);
         const ListPage page = user.list(products);
         EXPECT_EQ(page.rows.size(), 2U);
-        // Единицы измерения читать нельзя: виден только id.
+        // Единицы измерения читать нельзя, но по ссылке видно, какая это единица (D-138).
         EXPECT_EQ(page.rows.at(0).cells.at(1).value, Value(unit.id));
-        EXPECT_EQ(page.rows.at(0).cells.at(1).presentation, Value{});
+        EXPECT_EQ(page.rows.at(0).cells.at(1).presentation, text("шт"));
     }
     {
         SCOPED_TRACE("открытые списки");

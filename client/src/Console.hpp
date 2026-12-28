@@ -4,11 +4,13 @@
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
 #include <platform/kernel/RecordList.hpp>
+#include <platform/protocol/Protocol.hpp>
 
 #include <filesystem>
 #include <functional>
 #include <iosfwd>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -61,12 +63,17 @@ private:
     void create(const std::string& record);
     void open(const Arguments& arguments);
     void open(const RecordKey& key);
+    // Следующая часть истории по запросу history_.
+    void showHistoryPart();
+    void revert(const Arguments& arguments);
+    // По чему узнают записи, на которые ведут ссылки (D-135).
+    Presentations presentations(const std::set<RecordKey>& records);
     void list(const Arguments& arguments);
     // Каталог картотек (D-133). text - что искать, пусто - показать все.
     void showCatalog(const std::string& text);
     // Record по имени или по номеру из показанного каталога.
     std::string chosenRecord(const std::string& text) const;
-    // Следующая часть того, что показано последним: списка или каталога.
+    // Следующая часть того, что показано последним: списка, каталога или истории.
     void more();
     // Показывает часть списка по запросу. fresh - это новый список, прежний больше не нужен.
     void showListPart(kernel::ListQuery query, bool fresh);
@@ -94,7 +101,9 @@ private:
     void watch(const Arguments& arguments);
     void showTraffic();
     void print(const std::vector<protocol::ChangedRecord>& changes);
-    void print(const std::vector<Difference>& differences);
+    // Правки, о которых нужно решить, и чего теперь ждёт запись.
+    void printDifferences(std::vector<Difference> differences);
+    void print(const std::vector<Difference>& differences, const Presentations& names);
     void printConflict(const RecordKey& key);
     // Текущую запись закрыли: выбирает другую.
     void leaveCurrent();
@@ -134,8 +143,11 @@ private:
     std::optional<kernel::ListQuery> list_;
     std::vector<RecordKey> rows_;
     CatalogPages catalog_;
-    // Последним показан каталог, а не список записей: more продолжает его.
-    bool catalogLast_ = false;
+    // Запрос следующей части истории. nullopt - показана вся.
+    std::optional<protocol::HistoryQuery> history_;
+    // Что показано последним: это продолжает more.
+    enum class Shown { List, Catalog, History };
+    Shown shown_ = Shown::List;
     // Что уже показала команда traffic.
     Traffic shownTraffic_;
 };

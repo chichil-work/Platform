@@ -404,4 +404,15 @@ TEST(SchemaBuilder, ChecksLists) {
         expectError([&] { build({.name = "trade_order", .fields = fields, .presentation = name}); },
                     "trade", name);
     }
+
+    // Представление по умолчанию - name или title, если поле годится (D-138).
+    SchemaBuilder builder = tradeOnly();
+    const FieldDescriptor title{"title", FieldType::string(50)};
+    builder.addRecord("trade", {"trade_named", FieldSet({title, {"name", FieldType::string(50)}})});
+    builder.addRecord("trade", {"trade_titled", FieldSet({title, {"name", FieldType::text()}})});
+    builder.addRecord("trade", {"trade_dated", FieldSet({{"date", FieldType::date()}})});
+    const Schema schema = std::move(builder).build();
+    EXPECT_EQ(schema.get("trade_named")->presentation, "name");
+    EXPECT_EQ(schema.get("trade_titled")->presentation, "title");
+    EXPECT_EQ(schema.get("trade_dated")->presentation, "");
 }

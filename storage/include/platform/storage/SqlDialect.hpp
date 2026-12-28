@@ -137,6 +137,10 @@ public:
     virtual std::string selectRecord(const std::string& table,
                                      const std::vector<std::string>& columns,
                                      RowLock lock) const = 0;
+    // id записей, их число - count. Строки, которых нет, в результат не попадают.
+    virtual std::string selectByIds(const std::string& table,
+                                    const std::vector<std::string>& columns,
+                                    std::size_t count) const = 0;
     // Записи, у которых в строковой колонке column этот текст без учёта регистра, по возрастанию
     // id. Параметр: текст. Колонка: id.
     virtual std::string selectByText(const std::string& table, const std::string& column) const = 0;
@@ -147,7 +151,8 @@ public:
     // Параметры: значения conditions, кроме Empty и NotEmpty; с after - значение sort, если это не
     // id и не emptySort, и id. Колонки: columns по порядку, за каждой с представлением - оно.
     virtual std::string selectList(const ListSelect& list) const = 0;
-    // Журнал изменений. Параметры обоих запросов: имя Record, id записи, наименьшая версия.
+    // Журнал изменений. Параметры обоих запросов: имя Record, id записи, наименьшая и
+    // наибольшая версии.
     // Сохранения по возрастанию версии. Колонки: version, commit_id, changed_by, changed_at.
     virtual std::string selectChanges() const = 0;
     // Изменённые значения тех же сохранений по возрастанию версии.

@@ -9,6 +9,7 @@
 #include <platform/protocol/envelope.pb.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,6 +64,21 @@ kernel::ListPage readListed(const protocol::v1::Envelope& reply, std::size_t fie
 
 protocol::v1::Envelope fetchCatalogRequest();
 protocol::Catalog readCatalog(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope presentationsRequest(const std::vector<protocol::RecordRef>& records);
+// count - сколько записей было в запросе.
+std::vector<kernel::Value> readPresentations(const protocol::v1::Envelope& reply,
+                                             std::size_t count);
+
+protocol::v1::Envelope historyRequest(const protocol::HistoryQuery& query);
+protocol::History readHistory(const protocol::v1::Envelope& reply);
+
+protocol::v1::Envelope versionRequest(const std::string& record, const kernel::Uuid& id,
+                                      std::int64_t version);
+// record и id - из того же запроса.
+std::optional<kernel::RecordSnapshot> readRecordVersion(const protocol::v1::Envelope& reply,
+                                                        const std::string& record,
+                                                        const kernel::Uuid& id);
 
 protocol::v1::Envelope pingRequest();
 void readPong(const protocol::v1::Envelope& reply);

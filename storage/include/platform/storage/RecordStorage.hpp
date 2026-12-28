@@ -10,6 +10,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -142,9 +143,11 @@ public:
                                    const std::vector<const ServerModule*>& modules,
                                    const SaveOptions& options = {});
 
-    // Сохранения записи из журнала по возрастанию версии. Изменения, сделанные обработчиками
-    // обновления готовым SQL, сюда не попадают.
-    std::vector<RecordChange> history(std::string_view record, const kernel::Uuid& id);
+    // Сохранения записи из журнала от версии from до to, по возрастанию. Изменения, сделанные
+    // обработчиками обновления готовым SQL, сюда не попадают.
+    std::vector<RecordChange> history(std::string_view record, const kernel::Uuid& id,
+                                      std::int64_t from = 1,
+                                      std::int64_t to = std::numeric_limits<std::int64_t>::max());
     // Записи, которые изменил пакет commit. Пусто - пакета не было или он ничего не изменил.
     std::vector<CommittedRecord> committed(const kernel::Uuid& commit);
 
@@ -189,9 +192,6 @@ private:
     std::int64_t readVersion(const kernel::RecordDescriptor& descriptor, const kernel::Uuid& id);
     kernel::Record lockRecord(const Descriptor& descriptor, const kernel::Uuid& id,
                               LineNumbers& lines);
-    // Сохранения начиная с версии from.
-    std::vector<RecordChange> readChanges(const std::string& record, const kernel::Uuid& id,
-                                          std::int64_t from);
 
     // Блокирует запись и применяет к ней изменения.
     Pending prepare(const kernel::ChangeSet& changes);

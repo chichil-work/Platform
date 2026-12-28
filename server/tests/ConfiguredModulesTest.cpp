@@ -179,7 +179,7 @@ TEST_F(ConfiguredInfobaseTest, InfobasesDifferInModules) {
         EXPECT_TRUE(contains(fieldsOf(name_, true), "extra_discount = "));
         for (const bool withExtra : {true, false}) {
             const std::string fields = fieldsOf(plain, withExtra);
-            EXPECT_TRUE(contains(fields, "title = ")) << fields;
+            EXPECT_TRUE(contains(fields, "Наименование (title) = ")) << fields;
             EXPECT_FALSE(contains(fields, "extra_discount")) << fields;
         }
         try {

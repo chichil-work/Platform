@@ -49,6 +49,8 @@ public:
     std::string deleteRow(const std::string& table) const override;
     std::string selectRecord(const std::string& table, const std::vector<std::string>& columns,
                              RowLock lock) const override;
+    std::string selectByIds(const std::string& table, const std::vector<std::string>& columns,
+                            std::size_t count) const override;
     std::string selectByText(const std::string& table, const std::string& column) const override;
     std::string selectPartRows(const std::string& table,
                                const std::vector<std::string>& columns) const override;

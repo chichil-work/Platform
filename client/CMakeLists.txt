@@ -45,6 +45,8 @@ add_library(platform_client_console STATIC
     src/Console.hpp
     src/ConsoleInput.cpp
     src/ConsoleInput.hpp
+    src/RecordText.cpp
+    src/RecordText.hpp
 )
 add_library(platform::client_console ALIAS platform_client_console)
 

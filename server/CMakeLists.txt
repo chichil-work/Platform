@@ -42,6 +42,8 @@ add_library(platform_server_core STATIC
     src/ConnectionPool.hpp
     src/Fetch.cpp
     src/Fetch.hpp
+    src/History.cpp
+    src/History.hpp
     src/InfobaseManager.cpp
     src/InfobaseManager.hpp
     src/InfobaseModules.hpp

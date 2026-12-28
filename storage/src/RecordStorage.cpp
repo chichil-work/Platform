@@ -521,10 +521,6 @@ std::vector<CommittedRecord> RecordStorage::committed(const Uuid& commit) {
     return records;
 }
 
-std::vector<RecordChange> RecordStorage::history(std::string_view record, const Uuid& id) {
-    return readChanges(schema_.get(record)->name, id, 1);
-}
-
 std::optional<kernel::Record> RecordStorage::loadVersion(std::string_view record, const Uuid& id,
                                                          std::int64_t version) {
     const Descriptor descriptor = schema_.get(record);
@@ -539,12 +535,8 @@ std::optional<kernel::Record> RecordStorage::loadVersion(std::string_view record
     }
 
     // Нужны все сохранения после version и само version: из него автор и время. Автор версии 1
-    // есть в самой записи. Сохранения новее прочитанной записи пропускаются.
-    std::vector<RecordChange> changes = readChanges(descriptor->name, id, version);
-    changes.erase(
-        std::remove_if(changes.begin(), changes.end(),
-                       [current](const RecordChange& change) { return change.version > current; }),
-        changes.end());
+    // есть в самой записи. Сохранения новее прочитанной записи не нужны.
+    const std::vector<RecordChange> changes = history(descriptor->name, id, version, current);
     const std::int64_t first =
         version == 1 && !changes.empty() && changes.front().version != 1 ? 2 : version;
     if (changes.size() != static_cast<std::size_t>(current - first + 1) ||
@@ -720,9 +712,10 @@ kernel::Record RecordStorage::lockRecord(const Descriptor& descriptor, const Uui
     return kernel::Record::fromSnapshot(descriptor, *snapshot);
 }
 
-std::vector<RecordChange> RecordStorage::readChanges(const std::string& record, const Uuid& id,
-                                                     std::int64_t from) {
-    const Transaction::Row parameters{record, dialect_.toText(id), std::to_string(from)};
+std::vector<RecordChange> RecordStorage::history(std::string_view record, const Uuid& id,
+                                                 std::int64_t from, std::int64_t to) {
+    const Transaction::Row parameters{schema_.get(record)->name, dialect_.toText(id),
+                                      std::to_string(from), std::to_string(to)};
     const auto uuidAt = [this](const Transaction::Row& row, std::size_t index) {
         return std::get<Uuid>(dialect_.fromText(row.at(index), ColumnKind::Uuid));
     };

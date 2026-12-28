@@ -6,6 +6,7 @@
 #include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/UuidBytes.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -310,6 +311,70 @@ protocol::Catalog readCatalog(const v1::Envelope& reply) {
     require(reply.has_catalog());
     const v1::Catalog& catalog = reply.catalog();
     return {catalog.all(), {catalog.records().begin(), catalog.records().end()}};
+}
+
+v1::Envelope presentationsRequest(const std::vector<protocol::RecordRef>& records) {
+    v1::Envelope message;
+    v1::FetchPresentations& request = *message.mutable_fetch_presentations();
+    for (const protocol::RecordRef& item : records) {
+        v1::RecordRef& ref = *request.add_records();
+        ref.set_record(item.record);
+        ref.set_id(protocol::uuidToBytes(item.id));
+    }
+    return message;
+}
+
+std::vector<kernel::Value> readPresentations(const v1::Envelope& reply, std::size_t count) {
+    require(reply.has_presentations());
+    std::vector<kernel::Value> presentations = protocol::fromMessage(reply.presentations());
+    require(presentations.size() == count);
+    return presentations;
+}
+
+v1::Envelope historyRequest(const protocol::HistoryQuery& query) {
+    v1::Envelope message;
+    v1::FetchHistory& request = *message.mutable_fetch_history();
+    request.set_record(query.record);
+    request.set_id(protocol::uuidToBytes(query.id));
+    request.set_before(query.before);
+    // Слишком большое число сервер отвергнет, а не примет за другое.
+    request.set_limit(static_cast<std::uint32_t>(
+        std::min<std::size_t>(query.limit, protocol::kMaxHistoryItems + 1)));
+    return message;
+}
+
+protocol::History readHistory(const v1::Envelope& reply) {
+    require(reply.has_history());
+    protocol::History history{.more = reply.history().more()};
+    for (const v1::HistoryItem& item : reply.history().items()) {
+        history.items.push_back(protocol::fromMessage(item));
+    }
+    // Следующую часть просят от последней версии этой.
+    require(!history.more || !history.items.empty());
+    return history;
+}
+
+v1::Envelope versionRequest(const std::string& record, const kernel::Uuid& id,
+                            std::int64_t version) {
+    v1::Envelope message;
+    v1::FetchVersion& request = *message.mutable_fetch_version();
+    request.set_record(record);
+    request.set_id(protocol::uuidToBytes(id));
+    request.set_version(version);
+    return message;
+}
+
+std::optional<kernel::RecordSnapshot>
+readRecordVersion(const v1::Envelope& reply, const std::string& record, const kernel::Uuid& id) {
+    require(reply.has_record_version());
+    if (!reply.record_version().has_snapshot()) {
+        return std::nullopt;
+    }
+    kernel::RecordSnapshot snapshot = protocol::fromMessage(reply.record_version().snapshot());
+    if (snapshot.record != record || snapshot.id != id) {
+        throw protocol::ProtocolError("Сервер прислал не ту запись");
+    }
+    return snapshot;
 }
 
 v1::Envelope pingRequest() {
