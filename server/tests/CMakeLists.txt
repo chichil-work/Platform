@@ -10,6 +10,7 @@ platform_add_test(
         DeliveryTest.cpp
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
+        LoaderTest.cpp
         NetworkServerTest.cpp
         PasswordTest.cpp
         SettingsTest.cpp
@@ -21,8 +22,8 @@ platform_add_test(
         platform::transport
 )
 
-platform_asio_sources(AsyncConnectionTest.cpp ConfiguredModulesTest.cpp ConsoleClientTest.cpp NetworkServerTest.cpp
-    WorkspaceTest.cpp)
+platform_asio_sources(AsyncConnectionTest.cpp ConfiguredModulesTest.cpp ConsoleClientTest.cpp LoaderTest.cpp
+    NetworkServerTest.cpp WorkspaceTest.cpp)
 
 # Серверная часть модуля для тестов, общая - в kernel/tests/sample.
 add_library(platform_sample_server SHARED sample/SampleServerModule.cpp)
@@ -31,6 +32,7 @@ platform_set_warnings(platform_sample_server)
 platform_enable_sanitizers(platform_sample_server)
 platform_add_server_module(sample platform_sample_server)
 platform_test_modules(platform_server_tests)
+platform_test_loads(platform_server_tests platform_loader PLATFORM_TEST_LOADER)
 
 # TestCertificate.hpp и TestFolder.hpp; временные базы для тестов: TestDatabase.hpp.
 target_include_directories(platform_server_tests PRIVATE

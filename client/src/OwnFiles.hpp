@@ -9,6 +9,9 @@
 
 namespace platform::client {
 
+// Путь из списка файлов: там он в UTF-8, а std::filesystem под Windows принял бы его за ANSI.
+std::filesystem::path pathOf(const std::string& listed);
+
 // Первый файл списка, которого в folder нет или который там другой. nullopt - все на месте. Лишние
 // файлы в folder не мешают.
 std::optional<std::string> differentFile(const std::filesystem::path& folder,

@@ -12,17 +12,27 @@ add_library(platform_client_core STATIC
     src/AsyncConnection.cpp
     src/Catalog.cpp
     src/ClientModules.cpp
+    src/CommandAddress.cpp
+    src/CommandAddress.hpp
     src/Connect.cpp
     src/Connect.hpp
     src/ConnectionTypes.cpp
     src/DelayedTask.cpp
     src/DelayedTask.hpp
+    src/DeliveryConnection.cpp
+    src/DeliveryConnection.hpp
+    src/DeliveryRequests.cpp
+    src/DeliveryRequests.hpp
     src/Drafts.cpp
     src/Drafts.hpp
+    src/InstallClient.cpp
+    src/InstallClient.hpp
     src/OwnFiles.cpp
     src/OwnFiles.hpp
     src/Requests.cpp
     src/Requests.hpp
+    src/RunProgram.hpp
+    src/RunProgram${CMAKE_SYSTEM_NAME}.cpp
     src/ServerConnection.cpp
     src/TaskQueue.cpp
     src/UserFiles${CMAKE_SYSTEM_NAME}.cpp
@@ -37,11 +47,12 @@ target_link_libraries(platform_client_core
 )
 # Имя клиента в поставке сервера (D-139): ОС и процессор. Пока собирается только x86_64.
 string(TOLOWER "${CMAKE_SYSTEM_NAME}-x86_64" clientTarget)
-set_source_files_properties(src/Requests.cpp PROPERTIES
+set_source_files_properties(src/DeliveryRequests.cpp PROPERTIES
     COMPILE_DEFINITIONS "PLATFORM_CLIENT_TARGET=\"${clientTarget}\""
 )
 platform_set_warnings(platform_client_core)
-platform_asio_sources(src/AsyncConnection.cpp src/Connect.cpp src/ServerConnection.cpp)
+platform_asio_sources(src/AsyncConnection.cpp src/Connect.cpp src/DeliveryConnection.cpp
+    src/ServerConnection.cpp)
 platform_enable_sanitizers(platform_client_core)
 
 # Консоль отдельной библиотекой: её вызывает и тест.
@@ -72,6 +83,28 @@ target_link_libraries(platform_client PRIVATE platform::client_console)
 platform_use_utf8(platform_client)
 platform_set_warnings(platform_client)
 platform_enable_sanitizers(platform_client)
+
+# Загрузчик (D-121, D-140). Из библиотеки берёт только то, чему не нужна platform_kernel: рядом с ним
+# на компьютере пользователя её нет. Проверяет это тест Package.BuildsModule.
+add_executable(platform_loader
+    src/loader.cpp
+    src/Terminal.hpp
+    src/Terminal${CMAKE_SYSTEM_NAME}.cpp
+)
+set_target_properties(platform_loader PROPERTIES OUTPUT_NAME platform)
+target_include_directories(platform_loader PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(platform_loader PRIVATE platform::client_core platform::transport)
+target_compile_definitions(platform_loader PRIVATE
+    PLATFORM_VERSION="${PROJECT_VERSION}"
+    PLATFORM_CLIENT_PROGRAM="platform_client${CMAKE_EXECUTABLE_SUFFIX}"
+)
+if(NOT WIN32)
+    target_link_options(platform_loader PRIVATE LINKER:--as-needed)
+endif()
+platform_use_utf8(platform_loader)
+platform_set_warnings(platform_loader)
+platform_asio_sources(src/loader.cpp)
+platform_enable_sanitizers(platform_loader)
 
 if(PLATFORM_BUILD_TESTS)
     add_subdirectory(tests)

@@ -75,6 +75,7 @@ using platform::server::Configuration;
 using platform::server::DataLossPolicy;
 using platform::server::Delivery;
 using platform::server::InfobaseManager;
+using platform::server::InfobaseRegistry;
 using platform::server::InfobaseState;
 using platform::server::NetworkTimeouts;
 using platform::server::OpenedInfobases;
@@ -589,6 +590,38 @@ TEST_F(InfobaseTest, SlowInfobaseDoesNotStopOthers) {
     for (auto& answer : waiting) {
         EXPECT_EQ(answer.get().at(0).status, FetchStatus::Missing);
     }
+}
+
+// Базы открыты, только пока список баз у этого сервера (D-082).
+TEST_F(InfobaseTest, LostListClosesInfobases) {
+    InfobaseManager databases = manager(firstVersion());
+    databases.create(name_);
+    OpenedInfobases opened = databases.openAll(1);
+    ASSERT_EQ(opened.infobases.size(), 1U);
+    auto serverLock = databases.lockServer();
+    ASSERT_TRUE(serverLock != nullptr);
+    std::vector<std::string> log;
+    InfobaseRegistry registry(databases, 1, std::move(opened.infobases), std::move(serverLock),
+                              [&log](const std::string& text) { log.push_back(text); });
+    registry.checkConnections();
+    EXPECT_EQ(registry.open(name_).refusal, InfobaseRegistry::Refusal::None);
+
+    // Связь оборвалась, и список взял другой сервер.
+    server()->connect(catalog_)->begin()->query(
+        "SELECT pg_terminate_backend(pid, 10000) FROM pg_stat_activity "
+        "WHERE datname = current_database() AND pid <> pg_backend_pid()");
+    auto other = manager(firstVersion()).lockServer();
+    ASSERT_TRUE(other != nullptr);
+    registry.checkConnections();
+    registry.checkConnections();
+    EXPECT_EQ(registry.open(name_).refusal, InfobaseRegistry::Refusal::Unavailable);
+
+    other.reset();
+    registry.checkConnections();
+    EXPECT_EQ(registry.open(name_).refusal, InfobaseRegistry::Refusal::None);
+    EXPECT_EQ(log, (std::vector<std::string>{
+                       "Список информационных баз занял другой сервер, базы закрыты",
+                       name_ + ": открыта"}));
 }
 
 // После перезапуска PostgreSQL сервер восстанавливается сам (D-082).

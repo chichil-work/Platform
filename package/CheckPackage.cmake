@@ -58,6 +58,11 @@ foreach(file lib/modules/example/module.conf
 endforeach()
 
 run("${platform}/bin/platform_client")
+# Загрузчик копируют на компьютер пользователя без остального пакета.
+file(GLOB loader "${platform}/bin/platform" "${platform}/bin/platform.exe")
+file(COPY ${loader} DESTINATION "${work}/loader")
+file(GLOB loader "${work}/loader/*")
+run("${loader}")
 if(EXISTS "${platform}/bin/platform_server")
     # Пустой файл: настройки этого компьютера тесту не нужны.
     file(WRITE "${work}/server.conf" "")
@@ -93,6 +98,9 @@ if(NOT output MATCHES "файлы целы\nКлиент linux-x86_64 .*: фай
     message(FATAL_ERROR "Поставка не та:\n${output}")
 endif()
 string(REGEX MATCH "Версия [^,]+" empty "${output}")
+if(NOT EXISTS "${delivery}/loaders/linux-x86_64/platform")
+    message(FATAL_ERROR "В поставке нет загрузчика")
+endif()
 
 # Модуль распаковывают поверх поставки, без верхнего каталога архива.
 file(ARCHIVE_EXTRACT INPUT "${work}/archives/example-1.0.0-test-delivery.tar.gz"

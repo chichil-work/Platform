@@ -1,3 +1,4 @@
+#include "CommandAddress.hpp"
 #include "Console.hpp"
 #include "Terminal.hpp"
 #include <platform/client/ClientModules.hpp>
@@ -5,27 +6,14 @@
 #include <platform/client/UserFiles.hpp>
 #include <platform/kernel/Version.hpp>
 
-#include <charconv>
-#include <cstdint>
 #include <exception>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <system_error>
 #include <vector>
 
 namespace {
-
-std::uint16_t parsePort(const std::string& text) {
-    std::uint16_t port = 0;
-    const char* end = text.data() + text.size();
-    const auto [parsed, error] = std::from_chars(text.data(), end, port);
-    if (error != std::errc() || parsed != end || port == 0) {
-        throw std::invalid_argument("Порт - целое число от 1 до 65535");
-    }
-    return port;
-}
 
 // Пароль не берётся из аргументов: их видно в ps и в истории команд. С терминала он вводится без
 // отображения, иначе это первая строка ввода.
@@ -59,7 +47,7 @@ int main(int argc, char* argv[]) {
         }
         if (arguments.size() == 4 && arguments[0] == "server-info") {
             platform::client::ServerConnection connection(
-                {arguments[1], parsePort(arguments[2]), arguments[3]});
+                platform::client::commandAddress(arguments));
             const platform::client::ServerInfo server = connection.serverInfo();
             std::cout << "Platform server " << server.platformVersion << '\n';
             if (!server.clientVersion.empty()) {
@@ -69,7 +57,7 @@ int main(int argc, char* argv[]) {
         }
         if (arguments.size() == 6 && arguments[0] == "connect") {
             const platform::client::ConsoleOptions options{
-                {arguments[1], parsePort(arguments[2]), arguments[3]},
+                platform::client::commandAddress(arguments),
                 arguments[4],
                 arguments[5],
                 terminal.isInteractive(),

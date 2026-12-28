@@ -8,7 +8,7 @@ set(PLATFORM_PACKAGE_LABEL "" CACHE STRING
 set(PLATFORM_PACKAGE_COMMIT "" CACHE STRING "Из какого коммита собран пакет")
 
 set(cmakeDir lib/cmake/Platform)
-set(programs platform_client)
+set(programs platform_client platform_loader)
 set(libraries platform_kernel)
 set(headers kernel)
 if(PLATFORM_BUILD_SERVER)
@@ -88,6 +88,15 @@ if(WIN32)
             RENAME "${library}.txt"
         )
     endforeach()
+    # Библиотеки Visual C++ - рядом с программами: на чужом компьютере их может не быть (D-140).
+    # Отладочные распространять нельзя.
+    if(NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION bin)
+        include(InstallRequiredSystemLibraries)
+        if(NOT CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+            message(FATAL_ERROR "Не найдены библиотеки Visual C++ для пакета")
+        endif()
+    endif()
     set(system windows)
     string(TOLOWER "${CMAKE_BUILD_TYPE}" suffix)
     set(CPACK_GENERATOR ZIP)

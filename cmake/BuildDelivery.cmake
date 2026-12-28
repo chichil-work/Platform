@@ -4,7 +4,8 @@
 # SERVER - для той Ubuntu, на которой работает сервер. LINUX_CLIENT - для 24.04: такой клиент
 # запускается и на 26.04. WINDOWS_CLIENT - windows-release. Клиента можно не задавать, но хотя бы
 # один нужен. Получится КАТАЛОГ/ИМЯ_АРХИВА_СЕРВЕРА-delivery.tar.gz:
-#   платформа - bin и lib сервера, clients/linux-x86_64, clients/windows-x86_64 и SHA256SUMS;
+#   платформа - bin и lib сервера, clients/linux-x86_64, clients/windows-x86_64, загрузчики клиента в
+#     loaders и SHA256SUMS;
 #   модуль - то, что распаковывают поверх: lib/modules/ИМЯ и clients/*/lib/modules/ИМЯ.
 cmake_minimum_required(VERSION 3.22)
 
@@ -104,6 +105,10 @@ foreach(system IN ITEMS LINUX WINDOWS)
         copy_files("${folder}/lib" "${client}/lib/libplatform_kernel.so*")
     endif()
     file(MAKE_DIRECTORY "${folder}/lib/modules")
+    # Загрузчику из библиотек нужны только чужие, под Windows (D-140).
+    file(GLOB loader "${client}/bin/platform" "${client}/bin/platform.exe" "${client}/bin/*.dll")
+    list(FILTER loader EXCLUDE REGEX "/platform_[^/]*$")
+    file(COPY ${loader} DESTINATION "${delivery}/loaders/${target}")
 endforeach()
 
 if(NOT module)

@@ -295,6 +295,27 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     user.run("mark");
     EXPECT_TRUE(contains(user.run("show"), "помечена на удаление"));
 
+    // Строки табличной части в сравнении и в истории.
+    const std::string openRole = "open platform_role " + role;
+    first.run(openRole);
+    second.run(openRole);
+    second.run("add rights record=sample_unit read=true");
+    second.run("remove rights 1");
+    first.run("set name Продавец");
+    EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 2"));
+    EXPECT_TRUE(contains(second.run("save"), "запись уже изменили"));
+    const std::string compared = second.run("compare");
+    EXPECT_TRUE(contains(compared, "Права: ваша строка Картотека=sample_unit Чтение=true"))
+        << compared;
+    EXPECT_TRUE(contains(compared, "Права: вы удалили строку Картотека=sample_product Чтение=true"))
+        << compared;
+    second.run("mine 1");
+    second.run("mine 2");
+    EXPECT_TRUE(contains(second.run("save"), "Сохранено, версия 3"));
+    const std::string rows = second.run("history");
+    EXPECT_TRUE(contains(rows, "    Права: удалена строка  Картотека=sample_product  Чтение=true"))
+        << rows;
+
     // runConsole читает команды из потока до quit.
     std::istringstream input("show\nquit\nshow\n");
     std::ostringstream output;

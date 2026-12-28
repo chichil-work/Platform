@@ -759,7 +759,7 @@ git push origin trade-v2.0.0</pre></li>
   <pre>https://github.com/ВЛАДЕЛЕЦ/platform-releases/releases/download/dev/platform-dev-ubuntu-24.04.tar.gz</pre>
   <p>Из какого коммита он собран, видно в описании релиза и в файле <code>platform.txt</code> внутри.</p>
   <h3 id="package-delivery">Поставка для администратора</h3>
-  <p>Рядом с пакетами в каждом релизе лежат два архива с <code>-delivery</code> в имени, для Ubuntu 24.04 и 26.04: сервер и клиенты под обе ОС, без заголовков (D-139). CI собирает их из пакетов и проверяет командой <code>check-delivery</code>. Как их ставить — в <a href="admin.html#delivery">руководстве администратора</a>. Собрать поставку самому из трёх пакетов, каталог для результата — последний параметр:</p>
+  <p>Рядом с пакетами в каждом релизе лежат два архива с <code>-delivery</code> в имени, для Ubuntu 24.04 и 26.04: сервер, клиенты и загрузчики под обе ОС, без заголовков (D-139, D-140). CI собирает их из пакетов и проверяет командой <code>check-delivery</code>. Как их ставить — в <a href="admin.html#delivery">руководстве администратора</a>. Собрать поставку самому из трёх пакетов, каталог для результата — последний параметр:</p>
   <pre>cmake -DSERVER=platform-dev-ubuntu-24.04.tar.gz -DLINUX_CLIENT=platform-dev-ubuntu-24.04.tar.gz \
   -DWINDOWS_CLIENT=platform-dev-windows-release.zip -DOUTPUT="$PWD" -P cmake/BuildDelivery.cmake</pre>
   <p>Клиент для Linux берётся из пакета для 24.04 и для сервера на 26.04. Без <code>WINDOWS_CLIENT</code> получится поставка только с клиентом для Linux. Пакеты должны быть одной версии и из одного коммита, иначе сценарий откажет.</p>

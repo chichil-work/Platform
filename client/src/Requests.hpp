@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DeliveryRequests.hpp"
 #include <platform/client/ConnectionTypes.hpp>
 #include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/RecordList.hpp>
@@ -18,17 +19,9 @@
 // ставит соединение. Ответ не на тот вопрос или с неверными данными - protocol::ProtocolError.
 namespace platform::client {
 
-// Отказ сервера - ServerError. Вызывать до разбора ответа.
-void throwIfRefused(const protocol::v1::Envelope& reply);
-
-protocol::v1::Envelope serverInfoRequest();
-ServerInfo readServerInfo(const protocol::v1::Envelope& reply);
 // Клиент другой версии или не из поставки сервера не работает: ServerError с кодом VersionMismatch
 // (D-071, D-139).
 void requireSameVersion(const ServerInfo& server);
-
-protocol::v1::Envelope filePartRequest(const DeliveryFile& file, std::uint64_t offset);
-std::string readFilePart(const protocol::v1::Envelope& reply);
 
 protocol::v1::Envelope handshakeRequest(const std::string& infobase);
 // Собирает схему базы и сверяет её отпечаток: ServerError с кодом SchemaMismatch (D-064).

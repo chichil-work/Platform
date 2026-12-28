@@ -13,6 +13,7 @@
 #include <vector>
 
 using namespace platform::storage;
+using platform::kernel::FieldDescriptor;
 using platform::kernel::FieldSet;
 using platform::kernel::FieldType;
 using platform::kernel::RecordDescriptor;
@@ -242,6 +243,37 @@ TEST_F(ReorganizationTest, ChangingTypeKeepsPreviousValues) {
               "2026-12-17|9999-12-31 23:59:59+00|2026-12-17|9999-12-31 23:59:59+00, "
               "-|-|infinity|20026-12-17 10:20:30+00");
     EXPECT_EQ(reorganizeTo(narrow).actions, Lines{});
+
+    // Остальные строки таблицы. У первой записи значения сохраняются, у второй - меняются.
+    const auto mix = [](const std::vector<FieldType>& types) {
+        std::vector<FieldDescriptor> fields;
+        for (std::size_t i = 0; i < types.size(); ++i) {
+            fields.push_back({"f" + std::to_string(i), types[i]});
+        }
+        return targetOf(schemaOf({{"trade_mix", FieldSet(std::move(fields))}}), {});
+    };
+    reorganizeTo(mix({FieldType::decimal(15, 2), FieldType::integer(), FieldType::integer(),
+                      FieldType::boolean(), FieldType::text(), FieldType::dateTime(),
+                      FieldType::date(), FieldType::date()}));
+    const std::string columns = "f0, f1, f2, f3, f4, f5, f6, f7";
+    insertRecord("trade_mix", kGoods, columns,
+                 "1.20, 99, 1, true, ' 2.5 ', '2026-12-17 00:00+00', '2026-12-17', '2026-12-17'");
+    insertRecord("trade_mix", kNut, columns,
+                 "1.25, 100, 7, false, '2.55', '2026-12-17 23:30+00', '2026-12-18', '2026-12-18'");
+    const ReorganizationReport mixed =
+        reorganizeTo(mix({FieldType::decimal(4, 1), FieldType::decimal(3, 1), FieldType::boolean(),
+                          FieldType::integer(), FieldType::decimal(4, 1), FieldType::date(),
+                          FieldType::dateTime(), FieldType::string(10)}));
+    EXPECT_TRUE(mixed.differences.empty());
+    EXPECT_EQ(mixed.losses, (std::vector<DataLoss>{{"trade_mix", "f0", 1, "f0__deleted"},
+                                                   {"trade_mix", "f1", 1, "f1__deleted"},
+                                                   {"trade_mix", "f2", 1, "f2__deleted"},
+                                                   {"trade_mix", "f4", 1, "f4__deleted"},
+                                                   {"trade_mix", "f5", 1, "f5__deleted"}}));
+    EXPECT_EQ(value("SELECT string_agg(concat_ws('|', f0, coalesce(f1::text, '-'), f2, f3, f4, f5, "
+                    "f6 AT TIME ZONE 'UTC', f7), ', ' ORDER BY id) FROM trade_mix"),
+              "1.2|99.0|t|1|2.5|2026-12-17|2026-12-17 00:00:00|2026-12-17, "
+              "1.2|-|t|0|2.5|2026-12-17|2026-12-18 00:00:00|2026-12-18");
 }
 
 TEST(Reorganization, DeletedNamesFitAndDoNotRepeat) {

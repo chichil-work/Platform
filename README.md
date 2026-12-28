@@ -54,6 +54,8 @@ cmake --install build/debug --prefix ~/platform-dev/platform
 ~/platform-dev/platform/bin/platform_client connect АДРЕС ПОРТ СЕРТИФИКАТ demo admin   # работать с записями
 ```
 
+На компьютеры пользователей клиента ставит загрузчик `platform`. Он работает с сервером, запущенным из поставки: `docs/admin.html`, «Клиент на компьютере пользователя».
+
 Клиентов по сети сервер принимает, если в файле настроек есть `certificate` и `key`; как их создать — там же.
 
 Все команды сервера: `platform_server help`, подробно — `docs/admin.html`.

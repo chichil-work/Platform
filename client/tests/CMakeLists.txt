@@ -8,6 +8,7 @@ platform_add_test(
         ClientModulesTest.cpp
         ConsoleInputTest.cpp
         DraftsTest.cpp
+        InstallClientTest.cpp
         OwnFilesTest.cpp
         SameSchema.hpp
         StubServer.hpp
@@ -21,3 +22,4 @@ platform_add_test(
 
 platform_asio_sources(AsyncConnectionTest.cpp)
 platform_test_modules(platform_client_tests)
+target_compile_definitions(platform_client_tests PRIVATE PLATFORM_TEST_CMAKE="${CMAKE_COMMAND}")

@@ -112,8 +112,7 @@ protected:
 
     // Имя, которого точно нет у других тестов и запусков.
     const std::string name_ = storage::test::uniqueDatabaseName();
-
-private:
+    // Служебная база со списком.
     const std::string catalog_ = storage::test::uniqueDatabaseName();
 };
 

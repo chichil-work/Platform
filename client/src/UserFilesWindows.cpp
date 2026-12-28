@@ -33,6 +33,14 @@ DWORD lockFile(HANDLE handle, DWORD flags) {
     return LockFileEx(handle, flags, 0, 1, 0, &start) != 0 ? 0 : GetLastError();
 }
 
+std::filesystem::path userFolder(const wchar_t* name) {
+    std::wstring value(GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0), L'\0');
+    value.resize(
+        GetEnvironmentVariableW(L"LOCALAPPDATA", value.data(), static_cast<DWORD>(value.size())));
+    const std::filesystem::path local = value;
+    return local.is_absolute() ? local / L"platform" / name : std::filesystem::path();
+}
+
 } // namespace
 
 struct FileLock::File {
@@ -45,11 +53,11 @@ struct FileLock::File {
 };
 
 std::filesystem::path userDraftsFolder() {
-    std::wstring value(GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0), L'\0');
-    value.resize(
-        GetEnvironmentVariableW(L"LOCALAPPDATA", value.data(), static_cast<DWORD>(value.size())));
-    const std::filesystem::path local = value;
-    return local.is_absolute() ? local / "platform" / "drafts" : std::filesystem::path();
+    return userFolder(L"drafts");
+}
+
+std::filesystem::path userVersionsFolder() {
+    return userFolder(L"versions");
 }
 
 FileLock FileLock::wait(const std::filesystem::path& file) {

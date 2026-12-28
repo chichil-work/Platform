@@ -4,7 +4,7 @@
 
 | Каталог или файл | Что там |
 |---|---|
-| `bin/` | Клиент `platform_client`, на Linux ещё и сервер `platform_server` |
+| `bin/` | Клиент `platform_client`, загрузчик клиента `platform`, на Linux ещё и сервер `platform_server`. В `windows-release` рядом лежат библиотеки Visual C++ |
 | `include/platform/kernel/` | API общей части модуля: Record, поля, проверка значений |
 | `include/platform/storage/` | API серверной части: версия модуля, обновления, события сохранения, демо-данные. Только на Linux |
 | `lib/` | Библиотеки платформы и функции CMake |

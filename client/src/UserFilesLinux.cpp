@@ -45,6 +45,19 @@ std::filesystem::path folderFrom(const char* variable) {
     return folder.is_absolute() ? folder : std::filesystem::path();
 }
 
+// Каталог из переменной XDG, а без неё - standard в домашнем каталоге.
+std::filesystem::path userFolder(const char* variable, const char* standard, const char* name) {
+    std::filesystem::path folder = folderFrom(variable);
+    if (folder.empty()) {
+        const std::filesystem::path home = folderFrom("HOME");
+        if (home.empty()) {
+            return {};
+        }
+        folder = home / standard;
+    }
+    return folder / "platform" / name;
+}
+
 } // namespace
 
 struct FileLock::File {
@@ -57,15 +70,11 @@ struct FileLock::File {
 };
 
 std::filesystem::path userDraftsFolder() {
-    std::filesystem::path state = folderFrom("XDG_STATE_HOME");
-    if (state.empty()) {
-        const std::filesystem::path home = folderFrom("HOME");
-        if (home.empty()) {
-            return {};
-        }
-        state = home / ".local" / "state";
-    }
-    return state / "platform" / "drafts";
+    return userFolder("XDG_STATE_HOME", ".local/state", "drafts");
+}
+
+std::filesystem::path userVersionsFolder() {
+    return userFolder("XDG_DATA_HOME", ".local/share", "versions");
 }
 
 FileLock FileLock::wait(const std::filesystem::path& file) {
