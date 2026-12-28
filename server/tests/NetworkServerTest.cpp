@@ -306,6 +306,9 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     };
     const auto admin = connect("admin", "секрет");
     const auto user = connect("user", "пароль");
+    EXPECT_TRUE(admin->fetchCatalog().all);
+    EXPECT_FALSE(user->fetchCatalog().all);
+    EXPECT_TRUE(user->fetchCatalog().records.empty());
     user->subscribe({"trade_product"});
     const auto save = [](ServerConnection& connection, Record& record) {
         const std::vector<SavedRecord> saved =
@@ -345,7 +348,8 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     grant.set(PlatformUser::kRole, role.id());
     save(*admin, regular);
 
-    // Только чтение.
+    // Только чтение. Каталог показывает право сразу (D-133).
+    EXPECT_EQ(user->fetchCatalog().records, std::vector<std::string>{"trade_product"});
     EXPECT_EQ(user->fetch({item}).at(0).status, FetchStatus::Changed);
     EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
     Record heardProduct = Record::create(schema.get("trade_product"));

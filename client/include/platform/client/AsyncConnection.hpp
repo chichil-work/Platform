@@ -128,6 +128,7 @@ public:
                   Callback<protocol::PostponeResult> done);
     void fetchPostponed(const kernel::Uuid& id, Callback<std::optional<protocol::Draft>> done);
     void list(const kernel::ListQuery& query, Callback<kernel::ListPage> done);
+    void fetchCatalog(Callback<protocol::Catalog> done);
 
     // На сейчас, с точностью до сообщения.
     Traffic traffic() const noexcept;

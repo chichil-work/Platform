@@ -111,6 +111,7 @@ private:
                                                 protocol::v1::Envelope& reply);
     boost::asio::awaitable<void> list(const protocol::v1::List& request,
                                       protocol::v1::Envelope& reply);
+    boost::asio::awaitable<void> fetchCatalog(protocol::v1::Envelope& reply);
     // Выполняет action(ConnectionPool&) в потоках базы. nullopt - не удалось: отказ уже в reply, а
     // неожиданная ошибка - в журнале после слов failed. InvalidRequest из action - тоже отказ.
     // action захватывает только то, что живёт дольше потоков, остальное - по значению.

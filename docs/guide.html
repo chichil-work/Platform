@@ -513,6 +513,7 @@ $S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код
   <p><b>Переименовать</b> поле, табличную часть или Record — поменяйте имя и перечислите прежние в <code>previousNames</code>. Прежние имена не удаляйте: по ним базы, которые ещё не обновлены, найдут колонку с данными, а прежняя сборка сервера вернёт имя обратно.</p>
   <pre>{.name = "base_price", .type = FieldType::decimal(15, 2), .previousNames = {"price"}},</pre>
   <p>Без подсказки переименование — это старое поле, отложенное в <code>__deleted</code> с данными, и новое пустое поле.</p>
+  <p><b>Название картотеки</b> — <code>.title = "Товары"</code> в описании Record, название раздела — третье значение в <code>descriptor()</code> модуля. Их пользователь видит в <a href="admin.html#catalog">каталоге</a>, без названия там будет имя. Обновлять базу после смены названия не нужно, достаточно поставить модуль серверу и клиентам.</p>
   <p><b>Список записей.</b> У поля, по которому сортируют, поставьте <code>.sortable = true</code>: при обновлении базы сервер построит индекс. В описании Record <code>listFields</code> — поля списка, <code>presentation</code> — поле, которым запись показывают в ссылках. Пример — <code>Product.cpp</code>, правила — в <a href="architecture.html#record-list">архитектуре</a>.</p>
   <p><b>Правила при сохранении.</b> Проверка полей — метод <code>check</code> общей части, её выполняют и клиент, и сервер. Дополнить запись, посмотреть другие записи или проверить, что значение не занято, — <code>beforeSave</code> и <code>afterSave</code> серверной части. Что может каждый метод, описано в <code>package/README.md</code>, образцы — в <code>package/example</code>, порядок — в <a href="architecture.html#module-events">архитектуре</a>.</p>
   <p><b>Код обновления</b> — для того, что не сводится к одному полю (например, разбить ФИО на фамилию и имя), и для начальных данных. Увеличьте версию модуля в <code>trade/server/src/TradeUpdates.cpp</code> и добавьте обработчик этой версии. Он выполняется, когда версия модуля в базе растёт, и может выполниться ещё раз после возврата на прежнюю сборку, поэтому повторный запуск не должен ничего ломать.</p>
@@ -560,9 +561,13 @@ namespace platform::trade {
 
 kernel::RecordDescriptor Supplier::describe() {
     using kernel::FieldType;
-    return {std::string(kRecordName), kernel::FieldSet({
-                                          {std::string(kTitle.name), FieldType::string(100), true},
-                                      })};
+    return {
+        .name = std::string(kRecordName),
+        .fields = kernel::FieldSet({
+            {std::string(kTitle.name), FieldType::string(100), true},
+        }),
+        .title = "Поставщики",
+    };
 }
 
 } // namespace platform::trade</pre>
@@ -616,7 +621,7 @@ kernel::RecordDescriptor Supplier::describe() {
   CMakeLists.txt
   shared/include/platform/crm/CrmModule.hpp      class CrmModule : public kernel::Module
   shared/include/platform/crm/records/*.hpp     ключи полей Record
-  shared/src/CrmModule.cpp                       descriptor(): имя "crm", зависимости; check(); точка входа
+  shared/src/CrmModule.cpp                       descriptor(): имя "crm", зависимости, название раздела; check(); точка входа
   shared/src/records/*.cpp                       describe() каждого Record
   server/include/platform/crm/CrmServerModule.hpp
   server/src/CrmServerModule.cpp                 shared(), updates(), beforeSave(), afterSave(), точка входа</pre>

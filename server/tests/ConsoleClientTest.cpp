@@ -37,7 +37,10 @@ namespace {
 class Dialog {
 public:
     Dialog(const ConsoleOptions& options, const std::string& password)
-        : console_(options, password, output_) {}
+        : console_(options, password, output_), greeting_(output_.str()) {}
+
+    // Что напечатано сразу после входа.
+    const std::string& greeting() const { return greeting_; }
 
     std::string run(const std::string& line) {
         output_.str({});
@@ -48,6 +51,7 @@ public:
 private:
     std::ostringstream output_;
     Console console_;
+    std::string greeting_;
 };
 
 bool contains(const std::string& text, const std::string& part) {
@@ -82,8 +86,8 @@ std::string createIn(Dialog& dialog, const std::string& record) {
 
 } // namespace
 
-// Список, конфликт, несколько открытых записей, в том числе на двух терминалах, обрыв связи,
-// уведомление и отказ в правах - через команды консольного клиента.
+// Каталог картотек, список, конфликт, несколько открытых записей, в том числе на двух терминалах,
+// обрыв связи, уведомление и отказ в правах - через команды консольного клиента.
 TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     InfobaseManager databases = manager(configurationOf(sampleModules().modules));
     databases.create(name_);
@@ -105,6 +109,18 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     };
 
     Dialog first(admin, "секрет");
+    // Открывать нечего, поэтому сразу виден каталог (D-133).
+    EXPECT_TRUE(contains(first.greeting(), "Образец\n"
+                                           "  1. sample_note\n"
+                                           "  2. Единицы       sample_unit\n"
+                                           "  3. Товары        sample_product\n"
+                                           "Администрирование\n"
+                                           "  4. Пользователи  platform_user\n"))
+        << first.greeting();
+    EXPECT_TRUE(contains(first.run("more"), "Это были все картотеки"));
+    EXPECT_FALSE(contains(first.run("help"), "sample_product"));
+    EXPECT_TRUE(contains(first.run("list Товары"), "Нет картотеки Товары"));
+    EXPECT_TRUE(contains(first.run("list ~нет такой"), "\"нет такой\" нет"));
     const std::string unit = createIn(first, "sample_unit");
     first.run("set title шт");
     EXPECT_TRUE(contains(first.run("save"), "Сохранено, версия 1"));
@@ -122,9 +138,8 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     Dialog second(optionsFor(proxy.address(server.address()), "admin"), "секрет");
     const std::string openProduct = "open sample_product " + product;
     // Запись находят в списке, ссылка видна представлением (D-102).
-    EXPECT_TRUE(contains(first.run("open 1"), "Сначала list RECORD"));
-    EXPECT_TRUE(
-        contains(first.run("list sample_product"), "  1. title=Болт М8  unit=шт  created_at="));
+    EXPECT_TRUE(contains(first.run("open 1"), "Сначала откройте картотеку"));
+    EXPECT_TRUE(contains(first.run("list 3"), "  1. title=Болт М8  unit=шт  created_at="));
     EXPECT_TRUE(contains(first.run("open 1"), "sample_product " + product + ", версия 1"));
     EXPECT_TRUE(contains(first.run("list sample_product title~гайка"), "Записей нет"));
     const std::string users = first.run("list platform_user sort:login rows:2");
@@ -154,7 +169,7 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
         EXPECT_TRUE(waitList(second, record, false)) << record;
     }
     EXPECT_TRUE(contains(closed, "Остались открытыми списки: sample_product\n")) << closed;
-    EXPECT_TRUE(contains(first.run("more"), "Сначала list RECORD"));
+    EXPECT_TRUE(contains(first.run("more"), "Сначала откройте картотеку"));
     EXPECT_TRUE(contains(first.run("close lists except:sample_product"), "Закрывать нечего"));
     // Открытое на одном терминале есть и на другом (D-090).
     const std::string shared = second.run("opened");
@@ -235,6 +250,7 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_TRUE(contains(second.run("postponed"), "Отложенного нет"));
 
     Dialog user(optionsFor(server.address(), "user"), "пароль");
+    EXPECT_TRUE(contains(user.greeting(), "Доступных вам картотек нет"));
     EXPECT_TRUE(contains(user.run(openProduct), "записи нет"));
 
     const std::string role = createIn(first, "platform_role");
@@ -250,6 +266,9 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     first.run("add roles role=" + role);
     EXPECT_TRUE(contains(first.run("save"), "Сохранено"));
 
+    // Роль действует без повторного входа, чужого в каталоге нет.
+    const std::string granted = user.run("list");
+    EXPECT_TRUE(contains(granted, "  1. Товары  sample_product\nОткрыть")) << granted;
     EXPECT_TRUE(contains(user.run(openProduct), "title = Болт М16"));
     user.run("set title Винт");
     EXPECT_TRUE(contains(user.run("save"), "Нет права"));
@@ -269,7 +288,7 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     const TestFolder folder;
     ConsoleOptions withDrafts = admin;
     withDrafts.drafts = folder.path();
-    std::istringstream unfinished("new sample_unit\nset title кг\nquit\n");
+    std::istringstream unfinished("list ~ЕДИНИЦЫ\nnew 1\nset title кг\nquit\n");
     EXPECT_EQ(runConsole(withDrafts, "секрет", unfinished, output, errors), 0);
     output.str({});
     std::istringstream finished("save\nquit\n");

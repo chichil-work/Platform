@@ -61,6 +61,9 @@ protocol::v1::Envelope listRequest(const kernel::ListQuery& query);
 kernel::ListPage readListed(const protocol::v1::Envelope& reply, std::size_t fields,
                             std::size_t limit);
 
+protocol::v1::Envelope fetchCatalogRequest();
+protocol::Catalog readCatalog(const protocol::v1::Envelope& reply);
+
 protocol::v1::Envelope pingRequest();
 void readPong(const protocol::v1::Envelope& reply);
 

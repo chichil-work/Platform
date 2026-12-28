@@ -271,6 +271,10 @@ kernel::ListPage ServerConnection::list(const kernel::ListQuery& query) {
     return readListed(state_->request(listRequest(query)), query.fields.size(), query.limit);
 }
 
+protocol::Catalog ServerConnection::fetchCatalog() {
+    return readCatalog(state_->request(fetchCatalogRequest()));
+}
+
 void ServerConnection::ping() {
     readPong(state_->request(pingRequest()));
 }

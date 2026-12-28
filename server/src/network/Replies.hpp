@@ -74,6 +74,8 @@ void setPostponeResult(protocol::v1::Envelope& reply, const protocol::PostponeRe
 void setPostponedDraft(protocol::v1::Envelope& reply, const std::optional<protocol::Draft>& draft);
 // Если строки не помещаются в одно сообщение, вместо них - отказ ResponseTooLarge.
 void setListed(protocol::v1::Envelope& reply, const kernel::ListPage& page);
+// То же, если не помещается перечень.
+void setCatalog(protocol::v1::Envelope& reply, const protocol::Catalog& catalog);
 // CommitRejected: ни одна запись пакета не сохранена.
 void setConflict(protocol::v1::Envelope& reply, const storage::RecordConflict& conflict);
 void setValidationFailure(protocol::v1::Envelope& reply,

@@ -182,6 +182,7 @@ void SchemaBuilder::addRecord(std::string_view module, RecordDescriptor record) 
         record.previousNames,
         record.listFields,
         record.presentation,
+        record.title,
     };
     for (const TablePartDescriptor& part : record.tableParts) {
         appendTablePart(owned, part, module);

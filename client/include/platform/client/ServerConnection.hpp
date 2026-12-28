@@ -75,6 +75,8 @@ public:
     // Часть списка записей (D-097, D-102). Без права читать Record - пустая, как у пустой таблицы.
     // ServerError с кодом BadRequest - запрос не подходит к описанию Record.
     kernel::ListPage list(const kernel::ListQuery& query);
+    // Какие Record пользователь вправе читать (D-133), на сейчас.
+    protocol::Catalog fetchCatalog();
     // Сервер закрывает соединение после 60 минут без сообщений, ping его продлевает.
     void ping();
 

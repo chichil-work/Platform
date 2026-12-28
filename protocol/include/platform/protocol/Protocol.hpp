@@ -15,7 +15,7 @@
 namespace platform::protocol {
 
 // Растёт, когда старый клиент перестаёт понимать сервер.
-inline constexpr std::uint32_t kProtocolVersion = 3;
+inline constexpr std::uint32_t kProtocolVersion = 4;
 
 inline constexpr std::uint16_t kDefaultPort = 7430;
 
@@ -112,6 +112,13 @@ struct ChangedRecord {
     kernel::Uuid id;
     // Новая версия.
     std::int64_t version = 0;
+};
+
+// Какие Record пользователь вправе читать (D-133).
+struct Catalog {
+    // Все Record базы, records тогда пуст.
+    bool all = false;
+    std::vector<std::string> records = {};
 };
 
 // Вид открытой формы (D-095).

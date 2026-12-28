@@ -221,6 +221,9 @@ public:
     // читать Record часть пустая, как у пустой таблицы. ServerError с кодом BadRequest - запрос не
     // подходит к описанию Record, ResponseTooLarge - нужно просить меньше строк.
     void list(const kernel::ListQuery& query, Callback<kernel::ListPage> done);
+    // Какие картотеки доступны пользователю (D-133). Каждый вызов - запрос к серверу: права могли
+    // измениться. Показать их помогает buildCatalog.
+    void fetchCatalog(Callback<protocol::Catalog> done);
     // Record, чьи списки открыты у пользователя. Они одни на всех его устройствах, а отбор и место
     // в списке у каждого свои (D-095). Известны с ответа на login.
     const std::vector<std::string>& lists() const noexcept { return lists_; }

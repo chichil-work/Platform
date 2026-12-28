@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CatalogPages.hpp"
 #include <platform/client/TaskQueue.hpp>
 #include <platform/client/Workspace.hpp>
 #include <platform/kernel/RecordList.hpp>
@@ -57,11 +58,15 @@ private:
     template <typename T, typename Request> T wait(const Request& request);
 
     void run(const Arguments& arguments);
-    void create(const std::string& name);
+    void create(const std::string& record);
     void open(const Arguments& arguments);
     void open(const RecordKey& key);
     void list(const Arguments& arguments);
-    // Следующая часть последнего показанного списка.
+    // Каталог картотек (D-133). text - что искать, пусто - показать все.
+    void showCatalog(const std::string& text);
+    // Record по имени или по номеру из показанного каталога.
+    std::string chosenRecord(const std::string& text) const;
+    // Следующая часть того, что показано последним: списка или каталога.
     void more();
     // Показывает часть списка по запросу. fresh - это новый список, прежний больше не нужен.
     void showListPart(kernel::ListQuery query, bool fresh);
@@ -128,6 +133,9 @@ private:
     // Последний показанный список: запрос следующей части и записи всех показанных строк.
     std::optional<kernel::ListQuery> list_;
     std::vector<RecordKey> rows_;
+    CatalogPages catalog_;
+    // Последним показан каталог, а не список записей: more продолжает его.
+    bool catalogLast_ = false;
     // Что уже показала команда traffic.
     Traffic shownTraffic_;
 };

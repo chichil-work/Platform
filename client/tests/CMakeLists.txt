@@ -4,6 +4,7 @@ platform_add_test(
     NAME platform_client_tests
     SOURCES
         AsyncConnectionTest.cpp
+        CatalogTest.cpp
         ClientModulesTest.cpp
         ConsoleInputTest.cpp
         DraftsTest.cpp

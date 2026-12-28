@@ -279,6 +279,9 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
     case v1::Envelope::kList:
         co_await list(request.list(), reply);
         break;
+    case v1::Envelope::kFetchCatalog:
+        co_await fetchCatalog(reply);
+        break;
     default:
         setError(reply, ErrorCode::BadRequest, "Сервер не знает такого запроса");
         break;
@@ -660,6 +663,20 @@ asio::awaitable<void> Session::list(const v1::List& request, v1::Envelope& reply
     const auto page = co_await perform(std::move(action), "Не удалось прочитать список: ", reply);
     if (page) {
         setListed(reply, *page);
+    }
+}
+
+asio::awaitable<void> Session::fetchCatalog(v1::Envelope& reply) {
+    if (!user_) {
+        setError(reply, ErrorCode::BadRequest, "Сначала войдите");
+        co_return;
+    }
+    auto action = [&schema = infobase_->opened()->schema(), user = user_->id](
+                      ConnectionPool& pool) { return readableRecords(pool, schema, user); };
+    const auto catalog =
+        co_await perform(std::move(action), "Не удалось прочитать каталог картотек: ", reply);
+    if (catalog) {
+        setCatalog(reply, *catalog);
     }
 }
 

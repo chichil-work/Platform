@@ -4,6 +4,7 @@
 #include <platform/kernel/RecordList.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
+#include <platform/protocol/Protocol.hpp>
 
 namespace platform::server {
 
@@ -12,5 +13,8 @@ namespace platform::server {
 // ошибка базы.
 kernel::ListPage listRecords(ConnectionPool& pool, const kernel::Schema& schema,
                              const kernel::Uuid& user, const kernel::ListQuery& query);
+// Record из schema, которые user вправе читать (D-133). StorageError - ошибка базы.
+protocol::Catalog readableRecords(ConnectionPool& pool, const kernel::Schema& schema,
+                                  const kernel::Uuid& user);
 
 } // namespace platform::server

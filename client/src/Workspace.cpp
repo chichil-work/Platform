@@ -195,6 +195,14 @@ void Workspace::list(const kernel::ListQuery& query, Callback<kernel::ListPage> 
         std::move(done));
 }
 
+void Workspace::fetchCatalog(Callback<protocol::Catalog> done) {
+    request<protocol::Catalog>(
+        [this](Callback<protocol::Catalog> answered) {
+            connection_->fetchCatalog(std::move(answered));
+        },
+        std::move(done));
+}
+
 void Workspace::openList(const std::string& record) {
     schema_.get(record);
     if (std::find(lists_.begin(), lists_.end(), record) != lists_.end()) {

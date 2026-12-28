@@ -19,6 +19,7 @@ RecordDescriptor PlatformUser::describe() {
                                    true}})}},
         .listFields = {name, login},
         .presentation = name,
+        .title = "Пользователи",
     };
 }
 

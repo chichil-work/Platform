@@ -14,6 +14,8 @@ kernel::RecordDescriptor Note::describe() {
         // Что видно в списке и чем заметка называется в ссылках на неё.
         .listFields = {title},
         .presentation = title,
+        // Под этим названием картотеку видит пользователь.
+        .title = "Заметки",
     };
 }
 

@@ -284,6 +284,15 @@ message Listed {
   ListPosition next = 2;
 }
 
+// Какие Record пользователь вправе читать (D-133), после входа. Права - на момент ответа.
+message FetchCatalog {}
+
+message Catalog {
+  // Все Record базы, records тогда пуст.
+  bool all = 1;
+  repeated string records = 2;
+}
+
 message Envelope {
   // Номер запроса, его выбирает клиент. Ответ несёт номер своего запроса, сообщение по почину
   // сервера - 0.
@@ -315,5 +324,7 @@ message Envelope {
     PostponedDraft postponed_draft = 25;
     List list = 26;
     Listed listed = 27;
+    FetchCatalog fetch_catalog = 28;
+    Catalog catalog = 29;
   }
 }

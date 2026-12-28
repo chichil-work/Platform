@@ -22,7 +22,7 @@ bool isBuiltinUser(const Uuid& id) noexcept {
 }
 
 ModuleDescriptor PlatformModule::descriptor() const {
-    return {std::string(kPlatformModuleName), {}};
+    return {std::string(kPlatformModuleName), {}, "Администрирование"};
 }
 
 std::vector<RecordDescriptor> PlatformModule::records() const {

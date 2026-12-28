@@ -274,6 +274,17 @@ void setListed(v1::Envelope& reply, const kernel::ListPage& page) {
     }
 }
 
+void setCatalog(v1::Envelope& reply, const protocol::Catalog& catalog) {
+    v1::Catalog& message = *reply.mutable_catalog();
+    message.set_all(catalog.all);
+    message.mutable_records()->Add(catalog.records.begin(), catalog.records.end());
+    if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
+        reply.clear_catalog();
+        setError(reply, ErrorCode::ResponseTooLarge,
+                 "Перечень картотек не помещается в один ответ");
+    }
+}
+
 void setConflict(v1::Envelope& reply, const storage::RecordConflict& conflict) {
     v1::VersionConflict& message = *reply.mutable_commit_rejected()->mutable_conflict();
     message.set_record(conflict.record());

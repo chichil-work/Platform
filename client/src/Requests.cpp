@@ -300,6 +300,18 @@ kernel::ListPage readListed(const v1::Envelope& reply, std::size_t fields, std::
     return page;
 }
 
+v1::Envelope fetchCatalogRequest() {
+    v1::Envelope message;
+    message.mutable_fetch_catalog();
+    return message;
+}
+
+protocol::Catalog readCatalog(const v1::Envelope& reply) {
+    require(reply.has_catalog());
+    const v1::Catalog& catalog = reply.catalog();
+    return {catalog.all(), {catalog.records().begin(), catalog.records().end()}};
+}
+
 v1::Envelope pingRequest() {
     v1::Envelope message;
     message.mutable_ping();

@@ -27,8 +27,10 @@ namespace {
 
 constexpr const char* kHelp =
     "Команды:\n"
+    "  list                          каталог: какие картотеки есть в базе\n"
+    "  list ~ТЕКСТ                   найти картотеку по названию, разделу или имени\n"
     "  list RECORD [УСЛОВИЕ ...]     список записей, созданные последними - первыми\n"
-    "  more                          следующая часть этого списка\n"
+    "  more                          следующая часть списка или каталога\n"
     "  open НОМЕР, open RECORD ID    открыть запись из списка или по id\n"
     "  new RECORD                    новая запись в памяти\n"
     "  opened                        открытые записи, текущая отмечена звёздочкой\n"
@@ -38,6 +40,7 @@ constexpr const char* kHelp =
     "  close records                 закрыть все записи, кроме несохранённых\n"
     "  close lists                   закрыть все списки\n"
     "  close all                     закрыть и записи, и списки\n"
+    "RECORD - имя картотеки, оно видно в каталоге. Для list и new годится и номер оттуда.\n"
     "У последних трёх except:RECORD,RECORD - что оставить открытым.\n"
     "Открытые записи и списки - одни на всех устройствах, где вы вошли, несохранённое - у каждого "
     "своё.\n"
@@ -74,6 +77,8 @@ constexpr const char* kHelp =
 
 constexpr const char* kConflictActions =
     "Дальше: carry - перенести мои изменения, compare - сравнить, reload - открыть заново\n";
+
+constexpr const char* kNoList = "Сначала откройте картотеку. Какие есть - list";
 
 constexpr std::size_t kMaxWatchSeconds = 24 * 60 * 60;
 
@@ -182,8 +187,12 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
     const User user =
         wait<User>([&](const auto& done) { workspace_.login(options.login, password, done); });
     output_ << "База " << options.infobase << ", вы вошли как " << user.name
-            << ". help - список команд\n";
+            << ". Картотеки - list, список команд - help\n";
     printRecovered();
+    // Начинать не с чего: показать, что есть в базе.
+    if (!current_ && workspace_.elsewhere().empty() && workspace_.lists().empty()) {
+        execute("list");
+    }
     output_.flush();
 }
 
@@ -342,14 +351,10 @@ void Console::run(const Arguments& arguments) {
     const std::string& command = arguments[0];
     if (command == "help") {
         requireArguments(arguments, 1, "help");
-        output_ << kHelp << "Record:";
-        for (const auto& record : workspace_.schema().records()) {
-            output_ << ' ' << record->name;
-        }
-        output_ << '\n';
+        output_ << kHelp;
     } else if (command == "new") {
-        requireArguments(arguments, 2, "new RECORD");
-        create(arguments[1]);
+        requireArguments(arguments, 2, "new RECORD или new НОМЕР");
+        create(chosenRecord(arguments[1]));
     } else if (command == "open") {
         open(arguments);
     } else if (command == "list") {
@@ -412,16 +417,16 @@ void Console::run(const Arguments& arguments) {
     }
 }
 
-void Console::create(const std::string& name) {
-    current_ = workspace_.create(name);
-    output_ << "Новая запись " << name << ' ' << current_->id.toString() << '\n';
+void Console::create(const std::string& record) {
+    current_ = workspace_.create(record);
+    output_ << "Новая запись " << record << ' ' << current_->id.toString() << '\n';
 }
 
 void Console::open(const Arguments& arguments) {
     // Одно имя Record - это забытый id, а не номер.
     if (arguments.size() == 2 && !kernel::isValidName(arguments[1])) {
         if (rows_.empty()) {
-            throw UsageError("Сначала list RECORD: номер берётся из показанного списка");
+            throw UsageError(kNoList);
         }
         open(rows_[parseNumber(arguments[1], rows_.size()) - 1]);
         return;
@@ -435,16 +440,61 @@ void Console::open(const Arguments& arguments) {
 }
 
 void Console::list(const Arguments& arguments) {
-    kernel::ListQuery query = parseList(arguments, workspace_.schema());
+    if (arguments.size() == 1) {
+        showCatalog({});
+        return;
+    }
+    if (arguments[1].starts_with('~')) {
+        // Кавычки для нескольких слов здесь не нужны: кроме текста, у поиска ничего нет.
+        std::string text = arguments[1].substr(1);
+        for (std::size_t i = 2; i < arguments.size(); ++i) {
+            text += ' ' + arguments[i];
+        }
+        showCatalog(text);
+        return;
+    }
+    Arguments named = arguments;
+    named[1] = chosenRecord(arguments[1]);
+    kernel::ListQuery query = parseList(named, workspace_.schema());
     const std::string record = query.record;
     showListPart(std::move(query), true);
     // Только здесь, а не в more: список могли тем временем закрыть.
     workspace_.openList(record);
 }
 
+void Console::showCatalog(const std::string& text) {
+    const auto readable =
+        wait<protocol::Catalog>([&](const auto& done) { workspace_.fetchCatalog(done); });
+    std::vector<CatalogItem> found =
+        findInCatalog(buildCatalog(workspace_.schema(), readable), text);
+    if (found.empty()) {
+        // Прежний каталог и его номера остаются.
+        output_ << (text.empty() ? "Доступных вам картотек нет. Права выдаёт администратор базы\n"
+                                 : "Картотек с текстом \"" + text + "\" нет. Все - list\n");
+        return;
+    }
+    catalog_ = CatalogPages(std::move(found));
+    catalogLast_ = true;
+    catalog_.printNext(output_);
+}
+
+std::string Console::chosenRecord(const std::string& text) const {
+    if (workspace_.schema().find(text)) {
+        return text;
+    }
+    if (!text.empty() && text.find_first_not_of("0123456789") == std::string::npos) {
+        return catalog_.record(text);
+    }
+    throw UsageError("Нет картотеки " + text + ". Найти - list ~ТЕКСТ, все - list");
+}
+
 void Console::more() {
+    if (catalogLast_) {
+        catalog_.printNext(output_);
+        return;
+    }
     if (!list_) {
-        throw UsageError(rows_.empty() ? "Сначала list RECORD" : "Это были все записи");
+        throw UsageError(rows_.empty() ? kNoList : "Это были все записи");
     }
     showListPart(*list_, false);
 }
@@ -455,6 +505,7 @@ void Console::showListPart(kernel::ListQuery query, bool fresh) {
     // Не раньше ответа: если сервер отказал, прежний список и его номера остаются.
     if (fresh) {
         rows_.clear();
+        catalogLast_ = false;
     }
     for (const kernel::ListRow& row : page.rows) {
         rows_.push_back({query.record, row.id});
@@ -950,7 +1001,7 @@ const kernel::Uuid& Console::numbered(const std::string& number) const {
 
 const RecordKey& Console::current() const {
     if (!current_) {
-        throw UsageError("Нет открытой записи: list RECORD и open НОМЕР, new RECORD или use НОМЕР");
+        throw UsageError("Нет открытой записи. Картотеки - list, открытые записи - opened");
     }
     return *current_;
 }

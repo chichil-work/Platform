@@ -436,6 +436,11 @@ void AsyncConnection::list(const kernel::ListQuery& query, Callback<kernel::List
                      std::move(done)));
 }
 
+void AsyncConnection::fetchCatalog(Callback<protocol::Catalog> done) {
+    state_->send(fetchCatalogRequest(),
+                 state_->finishWith<protocol::Catalog>(&readCatalog, std::move(done)));
+}
+
 Traffic AsyncConnection::traffic() const noexcept {
     return {state_->sent, state_->received};
 }

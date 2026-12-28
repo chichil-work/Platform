@@ -93,6 +93,8 @@ struct RecordDescriptor {
     // Поле, по которому запись узнают: его показывают вместо id в ссылках на неё (D-102). Не ссылка
     // и не текст. Пусто - записи показываются по id.
     std::string presentation = {};
+    // Название картотеки для пользователя: «Товары» (D-133). Пусто - показывается имя.
+    std::string title = {};
 
     // nullptr, если табличной части нет.
     PLATFORM_KERNEL_EXPORT const TablePartDescriptor*

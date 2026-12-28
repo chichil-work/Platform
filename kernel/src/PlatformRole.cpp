@@ -18,6 +18,7 @@ RecordDescriptor PlatformRole::describe() {
                              {std::string(kMarkDeleted.name), FieldType::boolean()}})}},
         .listFields = {name},
         .presentation = name,
+        .title = "Роли",
     };
 }
 

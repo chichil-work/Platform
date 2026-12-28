@@ -6,9 +6,9 @@
 
 namespace platform::example {
 
-// Имя модуля и модули, от которых он зависит.
+// Имя модуля, модули, от которых он зависит, и название раздела в каталоге картотек.
 kernel::ModuleDescriptor ExampleModule::descriptor() const {
-    return {"example", {"platform"}};
+    return {"example", {"platform"}, "Пример"};
 }
 
 // Сюда приходят записи всех Record базы, поэтому сначала - свои ли это. Обязательные поля уже

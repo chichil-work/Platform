@@ -2,6 +2,7 @@
 # тесты. Код для ОС - в файлах с её именем в конце (D-110).
 add_library(platform_client_core STATIC
     include/platform/client/AsyncConnection.hpp
+    include/platform/client/Catalog.hpp
     include/platform/client/ClientModules.hpp
     include/platform/client/ConnectionTypes.hpp
     include/platform/client/ServerConnection.hpp
@@ -9,6 +10,7 @@ add_library(platform_client_core STATIC
     include/platform/client/UserFiles.hpp
     include/platform/client/Workspace.hpp
     src/AsyncConnection.cpp
+    src/Catalog.cpp
     src/ClientModules.cpp
     src/Connect.cpp
     src/Connect.hpp
@@ -37,6 +39,8 @@ platform_enable_sanitizers(platform_client_core)
 
 # Консоль отдельной библиотекой: её вызывает и тест.
 add_library(platform_client_console STATIC
+    src/CatalogPages.cpp
+    src/CatalogPages.hpp
     src/Console.cpp
     src/Console.hpp
     src/ConsoleInput.cpp
