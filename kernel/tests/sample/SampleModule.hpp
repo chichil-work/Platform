@@ -24,7 +24,6 @@ public:
     // Записи создаёт и меняет код модуля.
     virtual kernel::Record create(const kernel::Schema& schema) const = 0;
     virtual void rename(kernel::Record& note, const std::string& title) const = 0;
-    virtual std::vector<kernel::ValidationError> check(const kernel::Record& note) const = 0;
     virtual kernel::Uuid newId() const = 0;
 
     [[noreturn]] virtual void failConflict() const = 0;

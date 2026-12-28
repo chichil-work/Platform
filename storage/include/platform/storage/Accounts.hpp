@@ -33,10 +33,6 @@ struct Account {
 PLATFORM_STORAGE_EXPORT std::vector<Account>
 findAccounts(Transaction& transaction, const SqlDialect& dialect, const std::string& login);
 
-// id пользователей с таким логином без учёта регистра. Нужна только таблица platform_user.
-PLATFORM_STORAGE_EXPORT std::vector<kernel::Uuid>
-findUsersByLogin(Transaction& transaction, const SqlDialect& dialect, const std::string& login);
-
 // Хеш пароля пользователя. Прежний заменяется.
 PLATFORM_STORAGE_EXPORT void setPasswordHash(Transaction& transaction, const SqlDialect& dialect,
                                              const kernel::Uuid& user, const std::string& hash);

@@ -3,17 +3,21 @@
 #include "TestSchema.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/storage/RecordStorage.hpp>
+#include <platform/storage/ServerModule.hpp>
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -23,15 +27,47 @@ using platform::kernel::Commit;
 using platform::kernel::Date;
 using platform::kernel::DateTime;
 using platform::kernel::Decimal;
+using platform::kernel::FieldKey;
 using platform::kernel::kAdministratorUserId;
 using platform::kernel::kSystemUserId;
+using platform::kernel::Module;
+using platform::kernel::ModuleDescriptor;
+using platform::kernel::ModuleError;
 using platform::kernel::Record;
+using platform::kernel::RecordDescriptor;
 using platform::kernel::Schema;
 using platform::kernel::Uuid;
+using platform::kernel::ValidationError;
 using platform::kernel::Value;
 using platform::kernel::VersionConflict;
 
 namespace {
+
+using Errors = std::vector<ValidationError>;
+
+// Серверная часть модуля acme, обработчики которой задаёт тест.
+class AcmeServerModule final : public ServerModule {
+public:
+    const Module& shared() const override { return shared_; }
+    ModuleUpdates updates() const override { return {"acme", 1, {}}; }
+    Errors beforeSave(const BeforeSave& event) const override {
+        return before ? before(event) : Errors{};
+    }
+    Errors afterSave(const AfterSave& event) const override {
+        return after ? after(event) : Errors{};
+    }
+
+    std::function<Errors(const BeforeSave&)> before;
+    std::function<Errors(const AfterSave&)> after;
+
+private:
+    class Shared final : public Module {
+    public:
+        ModuleDescriptor descriptor() const override { return {"acme", {"trade"}}; }
+        std::vector<RecordDescriptor> records() const override { return {}; }
+    };
+    Shared shared_;
+};
 
 // Копия шаблона с таблицами тестовой схемы и двумя встроенными пользователями.
 class RecordStorageTest : public test::DatabaseTest {
@@ -53,13 +89,21 @@ protected:
     std::unique_ptr<Connection> connect() const { return database_->connect(); }
 
     // Каждый вызов - отдельное подключение и транзакция, как у разных клиентов.
-    std::vector<Record> save(const Commit& commit, const Uuid& user = kSystemUserId) {
+    std::vector<StoredRecord> store(const Commit& commit, const Uuid& user = kSystemUserId) {
         const auto connection = database_->connect();
         const auto transaction = connection->begin();
-        std::vector<Record> saved =
-            RecordStorage(*transaction, connection->dialect(), schema_).save(commit, user);
+        std::vector<StoredRecord> saved =
+            RecordStorage(*transaction, connection->dialect(), schema_)
+                .save(commit, user, {&acme_});
         transaction->commit();
         return saved;
+    }
+    std::vector<Record> save(const Commit& commit, const Uuid& user = kSystemUserId) {
+        std::vector<Record> records;
+        for (StoredRecord& saved : store(commit, user)) {
+            records.push_back(std::move(saved.record));
+        }
+        return records;
     }
     Record save(const ChangeSet& changes, const Uuid& user = kSystemUserId) {
         return save(Commit{Uuid::generateV7(), {changes}}, user).front();
@@ -97,6 +141,9 @@ protected:
         return save(product);
     }
 
+    // Пока тест не задал обработчики, модуль ничего не делает.
+    AcmeServerModule acme_;
+
 private:
     void saveUsers(Connection& base) const {
         const auto transaction = base.begin();
@@ -105,7 +152,7 @@ private:
                                        {kAdministratorUserId, "Администратор"}}) {
             Record user = Record::create(schema_.get("platform_user"), id);
             user.set("name", name);
-            records.save(Commit{Uuid::generateV7(), {user.collectChanges()}}, kSystemUserId);
+            records.save(Commit{Uuid::generateV7(), {user.collectChanges()}}, kSystemUserId, {});
         }
         transaction->commit();
     }
@@ -256,24 +303,31 @@ TEST_F(RecordStorageTest, SimultaneousSavesDoNotMix) {
         EXPECT_EQ(load("trade_product", product.id())->version(), 2);
     }
     {
-        SCOPED_TRACE("один логин");
-        // Два одновременных сохранения не заводят двух пользователей с одним логином (D-084).
-        const auto newUser = [this] {
-            Record user = newRecord("platform_user");
-            user.set("name", std::string("Иванов"));
-            user.set("login", std::string("ivan"));
-            return user;
+        SCOPED_TRACE("одно и то же занятое название");
+        // Обработчик не даёт завести две единицы с одним названием, даже одновременно (D-084).
+        acme_.after = [](const AfterSave& event) -> Errors {
+            const std::string title = event.record.get(FieldKey<std::string>{"title"}).value();
+            if (event.records.findByText("trade_unit", "title", title).size() == 1) {
+                return {};
+            }
+            return {{"title", "занято"}};
+        };
+        const auto newUnit = [this](const std::string& title) {
+            Record unit = newRecord("trade_unit");
+            unit.set("title", title);
+            return unit;
         };
         // Объявлен раньше транзакции: при неудаче она откатится до того, как ждать второго.
         std::future<std::string> second;
         const auto connection = connect();
         const auto transaction = connection->begin();
         RecordStorage(*transaction, connection->dialect(), schema_)
-            .save(Commit{Uuid::generateV7(), {newUser().collectChanges()}}, kSystemUserId);
+            .save(Commit{Uuid::generateV7(), {newUnit("kg").collectChanges()}}, kSystemUserId,
+                  {&acme_});
         // Путь ошибки или пусто, если сохранился.
-        second = std::async(std::launch::async, [this, user = newUser()] {
+        second = std::async(std::launch::async, [this, unit = newUnit("KG")] {
             try {
-                save(user);
+                save(unit);
                 return std::string();
             } catch (const ValidationFailed& failure) {
                 return failure.errors().at(0).path;
@@ -282,7 +336,8 @@ TEST_F(RecordStorageTest, SimultaneousSavesDoNotMix) {
         // Первый ещё не зафиксирован, и второй его ждёт.
         EXPECT_EQ(second.wait_for(std::chrono::milliseconds(500)), std::future_status::timeout);
         transaction->commit();
-        EXPECT_EQ(second.get(), "login");
+        EXPECT_EQ(second.get(), "title");
+        acme_.after = {};
     }
     {
         SCOPED_TRACE("документ и товар, на который он ссылается");
@@ -295,7 +350,7 @@ TEST_F(RecordStorageTest, SimultaneousSavesDoNotMix) {
         const auto receiptConnection = connect();
         const auto receiptTransaction = receiptConnection->begin();
         RecordStorage(*receiptTransaction, receiptConnection->dialect(), schema_)
-            .save(Commit{Uuid::generateV7(), {receipt.collectChanges()}}, kSystemUserId);
+            .save(Commit{Uuid::generateV7(), {receipt.collectChanges()}}, kSystemUserId, {});
         // Проверка ссылки блокирует строку товара от удаления до конца транзакции.
         receiptTransaction->checkReferences();
 
@@ -305,7 +360,7 @@ TEST_F(RecordStorageTest, SimultaneousSavesDoNotMix) {
         product.set("title", std::string("Болт М6"));
         EXPECT_NO_THROW(
             RecordStorage(*productTransaction, productConnection->dialect(), schema_)
-                .save(Commit{Uuid::generateV7(), {product.collectChanges()}}, kSystemUserId));
+                .save(Commit{Uuid::generateV7(), {product.collectChanges()}}, kSystemUserId, {}));
     }
 }
 
@@ -343,26 +398,98 @@ TEST_F(RecordStorageTest, ValidatesRecords) {
         product.set("price", Decimal(1250, 2));
         EXPECT_THROW(save(product), ValidationFailed);
     }
-    {
-        SCOPED_TRACE("правила platform_user (D-026, D-065)");
-        Record administrator = load("platform_user", kAdministratorUserId).value();
-        administrator.setDeleted(true);
-        EXPECT_THROW(save(administrator), ValidationFailed);
-        EXPECT_FALSE(load("platform_user", kAdministratorUserId)->isDeleted());
+}
 
-        administrator = load("platform_user", kAdministratorUserId).value();
-        administrator.set("login", std::string("admin"));
-        save(administrator);
-        Record user = newRecord("platform_user");
-        user.set("name", std::string("Иванов"));
-        user.set("login", std::string("ADMIN"));
-        EXPECT_THROW(save(user), ValidationFailed);
-        user.set("login", std::string("ivanov"));
-        EXPECT_NO_THROW(save(user));
-        // Свой логин не мешает.
-        administrator = load("platform_user", kAdministratorUserId).value();
-        administrator.set("name", std::string("Главный"));
-        EXPECT_NO_THROW(save(administrator));
+// Обработчики модулей: дополняют запись, отказывают, а ошибка в них отменяет весь пакет (D-119).
+TEST_F(RecordStorageTest, HandlersTakePartInSave) {
+    Record unit = newRecord("trade_unit");
+    unit.set("title", std::string("шт"));
+    Record product = newRecord("trade_product");
+    product.set("title", std::string("Болт"));
+    product.set("unit", unit.id());
+    const auto commit = [&] {
+        return Commit{Uuid::generateV7(), {product.collectChanges(), unit.collectChanges()}};
+    };
+    const auto isProduct = [](const Record& record) {
+        return record.descriptor().name == "trade_product";
+    };
+    // Имя модуля и причина, если ошибся он.
+    const auto moduleError = [&] {
+        try {
+            store(commit());
+        } catch (const ModuleError& error) {
+            return error.module() + ": " + error.what();
+        }
+        return std::string("ошибки нет");
+    };
+    {
+        SCOPED_TRACE("отказ после записи и исключение");
+        acme_.after = [&](const AfterSave& event) -> Errors {
+            EXPECT_EQ(event.record.version(), 1);
+            EXPECT_TRUE(event.previous.isNew());
+            if (!isProduct(event.record)) {
+                return {};
+            }
+            return {{"unit", "не подходит"}};
+        };
+        try {
+            store(commit());
+            ADD_FAILURE() << "сохранено, хотя обработчик отказал";
+        } catch (const ValidationFailed& failure) {
+            EXPECT_EQ(failure.id(), product.id());
+            EXPECT_EQ(failure.errors().at(0).path, "unit");
+        }
+        acme_.after = [](const AfterSave&) -> Errors { throw std::runtime_error("сломался"); };
+        const std::string error = moduleError();
+        EXPECT_EQ(error.find("acme: "), 0U) << error;
+        EXPECT_NE(error.find("сломался"), std::string::npos) << error;
+        acme_.after = {};
+    }
+    {
+        SCOPED_TRACE("после обработчика запись проверяется снова");
+        acme_.before = [&](const BeforeSave& event) -> Errors {
+            if (isProduct(event.record)) {
+                event.record.set("title", Value{});
+            }
+            return {};
+        };
+        EXPECT_THROW(store(commit()), ValidationFailed);
+    }
+    {
+        SCOPED_TRACE("зависший обработчик не держит блокировки");
+        acme_.before = [&](const BeforeSave& event) -> Errors {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            event.records.load("trade_unit", kSystemUserId);
+            return {};
+        };
+        const std::chrono::milliseconds limit(100);
+        const auto connection = connect();
+        connection->limitIdleTransactions(limit);
+        const auto transaction = connection->begin();
+        EXPECT_THROW(RecordStorage(*transaction, connection->dialect(), schema_)
+                         .save(commit(), kSystemUserId, {&acme_}, {.handlerTimeLimit = limit}),
+                     ModuleError);
+        // Подключение закрыл PostgreSQL, а не обработчик.
+        EXPECT_FALSE(connection->isOpen());
+    }
+    EXPECT_FALSE(load("trade_unit", unit.id()));
+    {
+        SCOPED_TRACE("дополняет запись по другой записи пакета");
+        acme_.before = [&](const BeforeSave& event) -> Errors {
+            if (isProduct(event.record)) {
+                const Uuid id = event.record.get(FieldKey<Uuid>{"unit"}).value();
+                event.record.set("note", event.records.load("trade_unit", id)->get("title"));
+            }
+            return {};
+        };
+        const std::vector<StoredRecord> saved = store(commit());
+        ASSERT_EQ(saved.size(), 2U);
+        EXPECT_TRUE(saved[0].changedByModule);
+        EXPECT_FALSE(saved[1].changedByModule);
+        EXPECT_EQ(saved[0].record.get("note"), Value(std::string("шт")));
+        EXPECT_EQ(load("trade_product", product.id())->get("note"), Value(std::string("шт")));
+        EXPECT_EQ(loadVersion("trade_product", product.id(), 1).get("note"),
+                  Value(std::string("шт")));
     }
 }
 

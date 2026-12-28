@@ -385,6 +385,16 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     Record administrators = load(*admin, PlatformRole::kRecordName, kInfobaseAdministratorRoleId);
     administrators.setDeleted(true);
     EXPECT_EQ(invalidPath(*admin, administrators), "deleted");
+    // И другие правила пользователей: встроенных не удалить, логин у каждого свой.
+    Record builtin = regular;
+    builtin.setDeleted(true);
+    EXPECT_EQ(invalidPath(*admin, builtin), "deleted");
+    Record another = Record::create(schema.get(PlatformUser::kRecordName));
+    another.set(PlatformUser::kName, std::string("Иванов"));
+    another.set(PlatformUser::kLogin, std::string("ADMIN"));
+    EXPECT_EQ(invalidPath(*admin, another), PlatformUser::kLogin.name);
+    another.set(PlatformUser::kLogin, std::string("ivanov"));
+    save(*admin, another);
 
     // Роль забрали - уведомлений больше нет.
     regular.tablePart(PlatformUser::kRoles).removeRow(grantedRole);

@@ -4,6 +4,7 @@
 #include "Pqxx.hpp"
 #include <platform/storage/Connection.hpp>
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -25,6 +26,7 @@ public:
     std::unique_ptr<Transaction> begin() override;
     std::unique_ptr<Transaction> beginSnapshot() override;
     bool tryLockTables() override;
+    void limitIdleTransactions(std::chrono::milliseconds limit) override;
     void execute(const std::vector<std::string>& statements) override;
 
     pqxx::connection& native() noexcept;

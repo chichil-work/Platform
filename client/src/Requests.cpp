@@ -181,20 +181,28 @@ v1::Envelope commitRequest(const kernel::Commit& commit,
     return message;
 }
 
-std::vector<protocol::SavedRecord> readCommitted(const v1::Envelope& reply, std::size_t size) {
+std::vector<protocol::SavedRecord> readCommitted(const v1::Envelope& reply,
+                                                 const kernel::Commit& commit) {
     if (reply.has_commit_rejected()) {
         throwRejected(reply.commit_rejected());
     }
     require(reply.has_committed() &&
-            static_cast<std::size_t>(reply.committed().records_size()) == size);
+            static_cast<std::size_t>(reply.committed().records_size()) == commit.changes.size());
     std::vector<protocol::SavedRecord> saved;
-    saved.reserve(size);
+    saved.reserve(commit.changes.size());
     for (const v1::SavedRecord& record : reply.committed().records()) {
         protocol::SavedRecord item{record.version()};
         if (record.changed()) {
             const kernel::DateTime time(
                 kernel::DateTime::TimePoint{std::chrono::microseconds{record.updated_at()}});
             item.stamp = kernel::SaveStamp{record.version(), readUuid(record.updated_by()), time};
+        }
+        if (record.has_snapshot()) {
+            item.snapshot = protocol::fromMessage(record.snapshot());
+            const kernel::ChangeSet& sent = commit.changes[saved.size()];
+            if (item.snapshot->record != sent.record || item.snapshot->id != sent.id) {
+                throw protocol::ProtocolError("Сервер прислал не ту запись");
+            }
         }
         saved.push_back(std::move(item));
     }

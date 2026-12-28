@@ -4,6 +4,7 @@
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/Transaction.hpp>
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -33,6 +34,9 @@ public:
     // подключения. false - её держит другое подключение. Транзакции этого же подключения
     // её получают.
     virtual bool tryLockTables() = 0;
+    // Транзакцию, которая простоит без запросов дольше limit, СУБД отменит вместе с подключением:
+    // зависший обработчик модуля не держит блокировки вечно (D-119). До закрытия подключения.
+    virtual void limitIdleTransactions(std::chrono::milliseconds limit) = 0;
     // Выполняет команды в одной транзакции: либо все, либо ни одной.
     virtual void execute(const std::vector<std::string>& statements) = 0;
 };

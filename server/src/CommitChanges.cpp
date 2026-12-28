@@ -28,9 +28,20 @@ void checkRights(const storage::AccessRights& rights, const kernel::Commit& comm
     }
 }
 
+// Запись целиком, если читать её пользователь вправе: право изменять даётся отдельно.
+std::optional<kernel::RecordSnapshot> snapshotFor(const storage::AccessRights& rights,
+                                                  const kernel::Record& record) {
+    if (!rights.canRead(record.descriptor().name)) {
+        return std::nullopt;
+    }
+    return record.toSnapshot();
+}
+
 // Прежний ответ, если пакет уже сохранён.
-std::optional<std::vector<protocol::SavedRecord>>
-replay(storage::RecordStorage& storage, const kernel::Commit& commit, const kernel::Uuid& user) {
+std::optional<std::vector<protocol::SavedRecord>> replay(storage::RecordStorage& storage,
+                                                         const storage::AccessRights& rights,
+                                                         const kernel::Commit& commit,
+                                                         const kernel::Uuid& user) {
     const std::vector<storage::CommittedRecord> journal = storage.committed(commit.id);
     if (journal.empty()) {
         // Пакета не было или он ничего не изменил: применить его ещё раз безопасно.
@@ -49,7 +60,11 @@ replay(storage::RecordStorage& storage, const kernel::Commit& commit, const kern
                 return item.record == changes.record && item.id == changes.id;
             });
         if (found != journal.end()) {
-            saved.push_back({found->stamp.version, found->stamp});
+            // Менял ли запись обработчик, в журнале не видно, поэтому она отдаётся целиком.
+            const std::optional<kernel::Record> stored =
+                storage.loadVersion(changes.record, changes.id, found->stamp.version);
+            saved.push_back({found->stamp.version, found->stamp,
+                             stored ? snapshotFor(rights, *stored) : std::nullopt});
         } else if (changes.baseVersion == 0) {
             throw CommitMismatch("Пакет с таким id уже сохранён, но без записи " + changes.record +
                                  " " + changes.id.toString());
@@ -62,20 +77,23 @@ replay(storage::RecordStorage& storage, const kernel::Commit& commit, const kern
 }
 
 std::vector<protocol::SavedRecord> commitOn(storage::Connection& connection,
-                                            const kernel::Schema& schema, const kernel::Uuid& user,
-                                            const kernel::Commit& commit,
+                                            const Configuration& configuration,
+                                            const kernel::Uuid& user, const kernel::Commit& commit,
                                             const std::vector<kernel::Uuid>& postponed) {
     const std::unique_ptr<storage::Transaction> transaction = connection.begin();
-    checkRights(storage::loadAccessRights(*transaction, connection.dialect(), user), commit);
+    const storage::AccessRights rights =
+        storage::loadAccessRights(*transaction, connection.dialect(), user);
+    checkRights(rights, commit);
     // Повтор, присланный, пока первый пакет ещё сохраняется, ждёт его и находит в журнале.
     transaction->lockKey("commit " + commit.id.toString());
-    storage::RecordStorage storage(*transaction, connection.dialect(), schema);
+    storage::RecordStorage storage(*transaction, connection.dialect(), configuration.schema);
     if (std::optional<std::vector<protocol::SavedRecord>> previous =
-            replay(storage, commit, user)) {
+            replay(storage, rights, commit, user)) {
         return std::move(*previous);
     }
 
-    const std::vector<kernel::Record> records = storage.save(commit, user);
+    const std::vector<storage::StoredRecord> records =
+        storage.save(commit, user, configuration.handlers);
     for (const kernel::Uuid& id : postponed) {
         storage::removePostponed(*transaction, connection.dialect(), user, id);
     }
@@ -83,27 +101,28 @@ std::vector<protocol::SavedRecord> commitOn(storage::Connection& connection,
     std::vector<protocol::SavedRecord> saved;
     saved.reserve(records.size());
     for (std::size_t i = 0; i < records.size(); ++i) {
-        const kernel::Record& record = records[i];
-        if (record.version() == commit.changes[i].baseVersion) {
-            saved.push_back({record.version()});
-            continue;
+        const kernel::Record& record = records[i].record;
+        protocol::SavedRecord& item = saved.emplace_back();
+        item.version = record.version();
+        if (record.version() != commit.changes[i].baseVersion) {
+            const kernel::AuditInfo& audit = record.audit().value();
+            item.stamp = kernel::SaveStamp{record.version(), audit.updatedBy, audit.updatedAt};
         }
-        const kernel::AuditInfo& audit = record.audit().value();
-        saved.push_back({record.version(),
-                         kernel::SaveStamp{record.version(), audit.updatedBy, audit.updatedAt}});
+        if (records[i].changedByModule) {
+            item.snapshot = snapshotFor(rights, record);
+        }
     }
     return saved;
 }
 
 } // namespace
 
-std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const kernel::Schema& schema,
-                                                 const kernel::Uuid& user,
-                                                 const kernel::Commit& commit,
-                                                 const std::vector<kernel::Uuid>& postponed) {
+std::vector<protocol::SavedRecord>
+commitChanges(ConnectionPool& pool, const Configuration& configuration, const kernel::Uuid& user,
+              const kernel::Commit& commit, const std::vector<kernel::Uuid>& postponed) {
     const ConnectionPool::Lease connection = pool.acquire();
     try {
-        return commitOn(*connection, schema, user, commit, postponed);
+        return commitOn(*connection, configuration, user, commit, postponed);
     } catch (const storage::StorageError& error) {
         if (connection->isOpen()) {
             throw;

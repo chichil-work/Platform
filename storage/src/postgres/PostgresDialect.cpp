@@ -548,6 +548,12 @@ std::string PostgresDialect::selectRecord(const std::string& table,
            (lock == RowLock::ForUpdate ? " FOR NO KEY UPDATE" : "");
 }
 
+std::string PostgresDialect::selectByText(const std::string& table,
+                                          const std::string& column) const {
+    return "SELECT \"id\" FROM " + quotedName(table) + " WHERE lower(" + quotedName(column) +
+           ") = lower($1) ORDER BY \"id\"";
+}
+
 std::string PostgresDialect::selectPartRows(const std::string& table,
                                             const std::vector<std::string>& columns) const {
     return "SELECT " + nameList(columns) + " FROM " + quotedName(table) +
@@ -660,11 +666,6 @@ std::string PostgresDialect::selectAccounts() const {
            quotedName(kernel::PlatformUser::kRecordName) + " u LEFT JOIN " +
            quotedName(kPasswordTable) +
            " p ON p.\"user_id\" = u.\"id\" WHERE lower(u.\"login\") = lower($1) ORDER BY u.\"id\"";
-}
-
-std::string PostgresDialect::selectUsersByLogin() const {
-    return "SELECT \"id\" FROM " + quotedName(kernel::PlatformUser::kRecordName) +
-           " WHERE lower(\"login\") = lower($1) ORDER BY \"id\"";
 }
 
 std::string PostgresDialect::selectUserRights() const {

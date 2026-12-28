@@ -392,6 +392,8 @@ void Workspace::save(const RecordKey& key, Callback<protocol::SavedRecord> done)
     if (sent.outdated) {
         throw WorkspaceError("Запись уже изменили, сначала решите, что делать с вашими правками");
     }
+    // Раньше связи: ошибки в записи видны и без неё.
+    checkRecord(sent.record);
     requireOnline();
     sent.commit = kernel::Uuid::generateV7();
     // Раньше отправки: если программа не доживёт до ответа, следующая повторит тот же пакет.
@@ -407,6 +409,21 @@ void Workspace::save(const RecordKey& key, Callback<protocol::SavedRecord> done)
     }
     // Ответ не может прийти раньше: он приходит задачей Executor.
     sent.busy = true;
+}
+
+void Workspace::checkRecord(const kernel::Record& record) const {
+    if (!record.isModified() || record.changesOnlyDeletionMark()) {
+        return;
+    }
+    std::vector<kernel::ValidationError> errors;
+    try {
+        errors = schema_.check(record);
+    } catch (const kernel::ModuleError& error) {
+        throw WorkspaceError(error.what());
+    }
+    if (!errors.empty()) {
+        throw CommitInvalid(record.descriptor().name, record.id(), std::move(errors));
+    }
 }
 
 Workspace::Request Workspace::prepareCommit(const Entry& sent,
@@ -435,8 +452,14 @@ Workspace::Request Workspace::prepareCommit(const Entry& sent,
                         });
                         saved.postponed.reset();
                     }
-                    if (record.stamp) {
+                    if (record.snapshot) {
+                        // На сервере запись дополнил модуль, или пакет сохранён раньше.
+                        saved.record =
+                            kernel::Record::fromSnapshot(schema_.get(key.record), *record.snapshot);
+                    } else if (record.stamp) {
                         saved.record.acceptChanges(*record.stamp);
+                    }
+                    if (record.snapshot || record.stamp) {
                         saved.base = std::make_shared<const kernel::RecordSnapshot>(
                             saved.record.toSnapshot());
                         cache_[key] = saved.base;

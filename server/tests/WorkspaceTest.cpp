@@ -35,6 +35,7 @@
 using namespace std::chrono_literals;
 using platform::client::Choice;
 using platform::client::CommitConflict;
+using platform::client::CommitInvalid;
 using platform::client::ConflictAction;
 using platform::client::Difference;
 using platform::client::FormUpdate;
@@ -54,6 +55,7 @@ using platform::client::Workspace;
 using platform::client::WorkspaceError;
 using platform::client::test::sameSchema;
 using platform::client::test::TestFolder;
+using platform::kernel::Commit;
 using platform::kernel::Comparison;
 using platform::kernel::Decimal;
 using platform::kernel::FieldType;
@@ -1073,5 +1075,68 @@ TEST_F(InfobaseTest, LostCommitMeetsForeignChanges) {
         EXPECT_EQ(stored("title"), "Болт М10");
         EXPECT_EQ(stored("price"), "2.00");
         EXPECT_LT(received() - before, kLargeTitle / 5);
+    }
+}
+
+// Проверка модуля работает в клиенте и на сервере, а обработчики - только на сервере (D-119).
+TEST_F(InfobaseTest, ModuleChecksAndCompletesRecords) {
+    const Schema schema = configurationOf(sampleModules().modules).schema;
+    InfobaseManager databases = manager(configurationOf(sampleModules().modules));
+    databases.create(name_);
+    databases.setPassword(name_, "admin", "секрет");
+    auto server = std::make_unique<RunningServer>(manager(configurationOf(sampleModules().modules)),
+                                                  databases.openAll(1));
+    Desk desk(server->address(), name_, schema);
+    const RecordKey note = desk.workspace.create("sample_note");
+    {
+        SCOPED_TRACE("обработчик дополнил запись");
+        desk.set(note, "title", text("Болт  "));
+        EXPECT_EQ(desk.save(note), 1);
+        EXPECT_EQ(desk.workspace.record(note).get("title"), text("Болт"));
+        EXPECT_FALSE(desk.workspace.isModified(note));
+    }
+    {
+        SCOPED_TRACE("ошибка в обработчике");
+        desk.set(note, "title", text("сбой"));
+        try {
+            desk.save(note);
+            ADD_FAILURE() << "ошибка обработчика не замечена";
+        } catch (const ServerError& error) {
+            EXPECT_EQ(error.code(), ErrorCode::Internal);
+            EXPECT_NE(std::string(error.what()).find("sample"), std::string::npos) << error.what();
+        }
+        EXPECT_NE(server->log().find("обработчик sample сломался"), std::string::npos)
+            << server->log();
+        EXPECT_EQ(query(name_, "SELECT title FROM sample_note"), "Болт");
+        desk.set(note, "title", text("Гайка "));
+        EXPECT_EQ(desk.save(note), 2);
+        EXPECT_EQ(desk.workspace.record(note).get("title"), text("Гайка"));
+    }
+    {
+        SCOPED_TRACE("проверка на сервере и повтор пакета");
+        ServerConnection connection(server->address());
+        connection.openInfobase(name_, sameSchema(schema));
+        connection.login("admin", "секрет");
+        Record other = Record::create(schema.get("sample_note"));
+        other.set("title", text("плохое название"));
+        EXPECT_THROW(connection.commit({Uuid::generateV7(), {other.collectChanges()}}),
+                     CommitInvalid);
+        other.set("title", text("Винт "));
+        const Commit commit{Uuid::generateV7(), {other.collectChanges()}};
+        connection.commit(commit);
+        const std::vector<SavedRecord> repeated = connection.commit(commit);
+        ASSERT_TRUE(repeated.at(0).snapshot);
+        EXPECT_EQ(
+            Record::fromSnapshot(schema.get("sample_note"), *repeated[0].snapshot).get("title"),
+            text("Винт"));
+    }
+    {
+        SCOPED_TRACE("клиент находит ошибку сам, даже без связи");
+        desk.set(note, "title", text("плохое название"));
+        server.reset();
+        ASSERT_TRUE(desk.waitUntil([&] { return !desk.workspace.isOnline(); }));
+        EXPECT_THROW(desk.save(note), CommitInvalid);
+        desk.set(note, "title", text("Шайба"));
+        EXPECT_THROW(desk.save(note), WorkspaceError);
     }
 }

@@ -200,7 +200,7 @@ MoveCounts planMove(Transaction& transaction, const SqlDialect& dialect,
 
 MoveCounts moveColumn(Transaction& transaction, const SqlDialect& dialect,
                       const kernel::Schema& schema, const ColumnMove& move,
-                      const kernel::Uuid& user) {
+                      const kernel::Uuid& user, const std::vector<const ServerModule*>& modules) {
     MoveCounts counts = planMove(transaction, dialect, schema, move);
     const Resolved resolved = resolve(transaction, dialect, schema, move);
     const kernel::TablePartDescriptor* part = resolved.place.part;
@@ -242,7 +242,7 @@ MoveCounts moveColumn(Transaction& transaction, const SqlDialect& dialect,
         commit.changes.push_back(item.second.collectChanges());
     }
     if (!commit.changes.empty()) {
-        records.save(commit, user, RequiredFields::Skip);
+        records.save(commit, user, modules, {.check = RecordCheck::Skip});
     }
     counts.records = static_cast<std::int64_t>(commit.changes.size());
     return counts;

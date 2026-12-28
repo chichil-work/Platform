@@ -230,6 +230,15 @@ void setCommitted(v1::Envelope& reply, const std::vector<protocol::SavedRecord>&
             message.set_updated_by(protocol::uuidToBytes(record.stamp->user));
             message.set_updated_at(record.stamp->time.timePoint().time_since_epoch().count());
         }
+        if (record.snapshot) {
+            protocol::toMessage(*record.snapshot, *message.mutable_snapshot());
+        }
+    }
+    if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
+        reply.clear_committed();
+        setError(
+            reply, ErrorCode::ResponseTooLarge,
+            "Записи сохранены, но не помещаются в один ответ. Сохраняйте их меньшими пакетами");
     }
 }
 

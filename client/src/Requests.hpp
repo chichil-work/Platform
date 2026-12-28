@@ -39,9 +39,9 @@ std::vector<protocol::FetchResult> readFetched(const protocol::v1::Envelope& rep
 
 protocol::v1::Envelope commitRequest(const kernel::Commit& commit,
                                      const std::vector<kernel::Uuid>& postponed);
-// size - число записей пакета. Пакет не сохранён - CommitConflict или CommitInvalid.
+// Ответ на commit. Пакет не сохранён - CommitConflict или CommitInvalid.
 std::vector<protocol::SavedRecord> readCommitted(const protocol::v1::Envelope& reply,
-                                                 std::size_t size);
+                                                 const kernel::Commit& commit);
 
 protocol::v1::Envelope subscribeRequest(const std::vector<std::string>& records);
 void readSubscribed(const protocol::v1::Envelope& reply);

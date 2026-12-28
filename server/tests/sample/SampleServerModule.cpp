@@ -1,9 +1,11 @@
 #include <platform/kernel/DateTime.hpp>
+#include <platform/kernel/FieldKey.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/storage/ModuleEntry.hpp>
 
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,6 +29,24 @@ public:
     const kernel::Module& shared() const override { return *platform_shared_module_sample(); }
 
     storage::ModuleUpdates updates() const override { return {"sample", 1, {}}; }
+
+    // Для тестов событий: лишние пробелы в конце названия убирает, на названии «сбой» ломается.
+    std::vector<kernel::ValidationError>
+    beforeSave(const storage::BeforeSave& event) const override {
+        const kernel::FieldKey<std::string> title{"title"};
+        if (event.record.descriptor().module != "sample") {
+            return {};
+        }
+        std::string text = event.record.get(title).value();
+        if (text == "сбой") {
+            throw std::runtime_error("обработчик sample сломался");
+        }
+        if (text.back() == ' ') {
+            text.erase(text.find_last_not_of(' ') + 1);
+            event.record.set(title, text);
+        }
+        return {};
+    }
 
     // Единица, товар и его правка другим пользователем.
     std::vector<storage::AuthoredCommit> demoData(const kernel::Schema& schema) const override {

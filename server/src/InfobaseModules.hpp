@@ -3,6 +3,7 @@
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/RecordStorage.hpp>
 #include <platform/storage/Reorganization.hpp>
+#include <platform/storage/ServerModule.hpp>
 
 #include <functional>
 #include <memory>
@@ -20,6 +21,8 @@ struct Configuration {
     // Демо-данные модулей для команды add-demo-data: пакеты в порядке сохранения. Строятся
     // только этой командой, чтобы ошибка в них не мешала запуску сервера. Пусто - их нет.
     std::function<std::vector<storage::AuthoredCommit>(const kernel::Schema&)> demoData = {};
+    // Чьи обработчики работают при сохранении (D-119): зависимости раньше зависящих.
+    std::vector<const storage::ServerModule*> handlers = {};
 };
 
 // Набор модулей одной базы (D-116).

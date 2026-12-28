@@ -1,6 +1,6 @@
 #include "InstalledModules.hpp"
 
-#include "PlatformUpdates.hpp"
+#include "PlatformServerModule.hpp"
 #include <platform/kernel/Module.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/storage/ModuleEntry.hpp>
@@ -75,7 +75,10 @@ Configuration configurationOf(const std::vector<const storage::ServerModule*>& m
         }
         return commits;
     };
-    return {.schema = schemaOf(modules), .modules = std::move(updates), .demoData = demoData};
+    return {.schema = schemaOf(modules),
+            .modules = std::move(updates),
+            .demoData = demoData,
+            .handlers = modules};
 }
 
 } // namespace platform::server

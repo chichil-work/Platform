@@ -41,10 +41,11 @@ public:
         note.set(kTitle, title);
     }
 
-    std::vector<kernel::ValidationError> check(const kernel::Record& note) const override {
-        std::vector<kernel::ValidationError> errors = note.validate();
-        errors.push_back({"title", "Заголовок не нравится модулю: " + note.get(kTitle).value()});
-        return errors;
+    std::vector<kernel::ValidationError> check(const kernel::Record& record) const override {
+        if (record.descriptor().module == "sample" && record.get(kTitle) == "плохое название") {
+            return {{"title", "Название не нравится модулю: " + record.get(kTitle).value()}};
+        }
+        return {};
     }
 
     kernel::Uuid newId() const override { return kernel::Uuid::generateV7(); }

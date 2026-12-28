@@ -241,7 +241,7 @@ ServerConnection::fetch(const std::vector<protocol::FetchItem>& items) {
 
 std::vector<protocol::SavedRecord>
 ServerConnection::commit(const kernel::Commit& commit, const std::vector<kernel::Uuid>& postponed) {
-    return readCommitted(state_->request(commitRequest(commit, postponed)), commit.changes.size());
+    return readCommitted(state_->request(commitRequest(commit, postponed)), commit);
 }
 
 void ServerConnection::subscribe(const std::vector<std::string>& records) {

@@ -78,13 +78,4 @@ storage::ModuleUpdates platformUpdates() {
                                                .sql = kGrantAdministratorRole}})}};
 }
 
-const kernel::Module& PlatformServerModule::shared() const {
-    static const kernel::PlatformModule instance{};
-    return instance;
-}
-
-storage::ModuleUpdates PlatformServerModule::updates() const {
-    return platformUpdates();
-}
-
 } // namespace platform::server

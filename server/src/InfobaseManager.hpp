@@ -118,6 +118,7 @@ public:
     const Infobase& infobase() const noexcept { return infobase_; }
     // Схема модулей базы. Пока база открыта, набор не меняется (D-116).
     const kernel::Schema& schema() const noexcept { return configuration_->schema; }
+    const Configuration& configuration() const noexcept { return *configuration_; }
     // Её отпечаток (D-064).
     const std::string& fingerprint() const noexcept { return fingerprint_; }
     // Номер этого открытия (D-093): у каждого следующего он другой и нигде не хранится.

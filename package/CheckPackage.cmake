@@ -34,6 +34,14 @@ if(sources)
 endif()
 
 file(COPY "${platform}/example" DESTINATION "${work}")
+# Первая настройка - без пути к пакету, как бывает по ошибке: она не должна испортить следующую.
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${work}/example" -B "${work}/build" -G "${GENERATOR}"
+    "-DCMAKE_CXX_COMPILER=${COMPILER}" "-DCMAKE_BUILD_TYPE=${BUILD_TYPE}"
+    RESULT_VARIABLE result OUTPUT_QUIET ERROR_QUIET)
+if(result EQUAL 0)
+    # На этом компьютере нашлась другая платформа, проверять нечего.
+    file(REMOVE_RECURSE "${work}/build")
+endif()
 run("${CMAKE_COMMAND}" -S "${work}/example" -B "${work}/build" -G "${GENERATOR}"
     "-DCMAKE_PREFIX_PATH=${platform}"
     "-DCMAKE_CXX_COMPILER=${COMPILER}"

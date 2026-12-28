@@ -3,10 +3,12 @@
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/Schema.hpp>
 #include <platform/storage/Export.hpp>
+#include <platform/storage/SaveEvents.hpp>
 #include <platform/storage/SqlDialect.hpp>
 #include <platform/storage/StorageError.hpp>
 #include <platform/storage/Transaction.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -17,7 +19,9 @@
 
 namespace platform::storage {
 
-// Запись не сохранена: не заполнены обязательные поля или нарушено правило платформы.
+class ServerModule;
+
+// Запись не сохранена: не заполнены обязательные поля или отказал модуль.
 class PLATFORM_STORAGE_EXPORT ValidationFailed : public StorageError {
 public:
     ValidationFailed(const std::string& record, const kernel::Uuid& id,
@@ -80,12 +84,26 @@ struct CommittedRecord {
     kernel::SaveStamp stamp;
 };
 
-// Проверять ли обязательные поля при сохранении.
-enum class RequiredFields {
-    Check,
-    // Для переноса значений администратором (D-057): запись могла быть неполной и раньше, перенос
-    // одного поля этого не исправит и не должен из-за этого отказывать.
+// Проверять ли записи при сохранении: обязательные поля и проверки модулей.
+enum class RecordCheck {
+    Run,
+    // Для переноса значений администратором (D-057): запись могла не проходить проверку и раньше,
+    // перенос одного поля этого не исправит и не должен из-за этого отказывать.
     Skip
+};
+
+struct SaveOptions {
+    RecordCheck check = RecordCheck::Run;
+    // Меняют только тесты.
+    std::chrono::milliseconds handlerTimeLimit = kHandlerTimeLimit;
+};
+
+// Что стало с записью пакета.
+struct StoredRecord {
+    // Новое состояние. Запись на самом деле не изменилась - версия прежняя.
+    kernel::Record record;
+    // Обработчик изменил её: в базе не то, что было в пакете.
+    bool changedByModule = false;
 };
 
 // Пакет от имени пользователя. Так модуль описывает демо-данные: сервер сохраняет их через save.
@@ -107,20 +125,22 @@ public:
     // Версия записи без чтения её полей, 0 - записи нет.
     std::int64_t version(std::string_view record, const kernel::Uuid& id);
 
-    // Применяет изменения пакета к записям в базе и возвращает их новое состояние в порядке
-    // пакета. Версии, автора и время ставит сама, время у всего пакета одно. Каждое сохранение
-    // пишет в журнал изменений. Если запись на самом деле не изменилась, её версия остаётся
-    // прежней.
+    // Применяет изменения пакета к записям в базе и возвращает их в порядке пакета. Версии, автора
+    // и время ставит сама, время у всего пакета одно. Каждое сохранение пишет в журнал изменений.
+    // modules - серверные части модулей базы, зависимости раньше зависящих: их обработчики
+    // получают записи, которые изменились на самом деле (D-119). Порядок: проверка схемой, все
+    // beforeSave, снова проверка изменённого ими, запись, все afterSave.
     //   RecordConflict - запись уже другой версии, actual() == 0 - её нет в базе;
-    //   ValidationFailed - не заполнены обязательные поля. Если меняется только пометка удаления
-    //   или required - Skip, поля не проверяются. Всегда: встроенный пользователь помечается на
-    //   удаление или логин пользователя уже занят;
+    //   ValidationFailed - запись не прошла проверку или отказал обработчик. Если меняется только
+    //   пометка удаления, проверки нет, а обработчики работают;
     //   kernel::KernelError - изменения не подходят к описанию Record;
+    //   kernel::ModuleError - ошибка в коде модуля или он работал слишком долго;
     //   StorageError - у пакета нет id, запись встречается в нём дважды или ошибка СУБД. Ссылки на
     //   несуществующие записи находит commit().
     // После любой ошибки транзакцию нужно откатить.
-    std::vector<kernel::Record> save(const kernel::Commit& commit, const kernel::Uuid& user,
-                                     RequiredFields required = RequiredFields::Check);
+    std::vector<StoredRecord> save(const kernel::Commit& commit, const kernel::Uuid& user,
+                                   const std::vector<const ServerModule*>& modules,
+                                   const SaveOptions& options = {});
 
     // Сохранения записи из журнала по возрастанию версии. Изменения, сделанные обработчиками
     // обновления готовым SQL, сюда не попадают.
@@ -145,6 +165,18 @@ private:
         LineNumbers lines;
     };
 
+    // Запись пакета, пока он сохраняется.
+    struct Pending {
+        // Как она лежит в базе.
+        kernel::Record original;
+        LineNumbers lines;
+        // С изменениями пакета.
+        kernel::Record record;
+        bool changedByModule = false;
+    };
+    class PendingReader;
+    class SavedFinder;
+
     // Запись и строки одной версии, без блокировки.
     std::optional<Stored> readConsistent(const kernel::RecordDescriptor& descriptor,
                                          const kernel::Uuid& id);
@@ -161,13 +193,13 @@ private:
     std::vector<RecordChange> readChanges(const std::string& record, const kernel::Uuid& id,
                                           std::int64_t from);
 
-    // Правила platform_user и platform_role, ValidationFailed. changes - изменения, record - запись
-    // после них.
-    void checkUser(const kernel::ChangeSet& changes, const kernel::Record& record);
-    static void checkRole(const kernel::ChangeSet& changes);
-    kernel::Record saveRecord(const kernel::ChangeSet& changes, const kernel::Uuid& commit,
-                              const kernel::Uuid& user, const kernel::DateTime& time,
-                              RequiredFields required);
+    // Блокирует запись и применяет к ней изменения.
+    Pending prepare(const kernel::ChangeSet& changes);
+    // ValidationFailed, если изменённую запись сохранять нельзя.
+    void check(const kernel::Record& record) const;
+    // Пишет изменения записи и журнал.
+    void write(Pending& item, const kernel::Uuid& commit, const kernel::Uuid& user,
+               const kernel::DateTime& time);
     void insertRecord(const kernel::ChangeSet& changes, const kernel::SaveStamp& stamp);
     void updateRecord(const kernel::ChangeSet& changes, const kernel::SaveStamp& stamp);
     // journal - куда записать изменённые значения, nullptr - не записывать.

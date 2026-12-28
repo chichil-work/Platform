@@ -71,6 +71,8 @@ add_library(platform_server_core STATIC
     src/OpenForms.hpp
     src/Password.cpp
     src/Password.hpp
+    src/PlatformServerModule.cpp
+    src/PlatformServerModule.hpp
     src/PlatformUpdates.cpp
     src/PlatformUpdates.hpp
     src/Postponed.cpp

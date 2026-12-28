@@ -1,6 +1,7 @@
 #pragma once
 
 #include "InfobaseManager.hpp"
+#include "PlatformServerModule.hpp"
 #include "PlatformUpdates.hpp"
 #include "SameModules.hpp"
 #include "TestDatabase.hpp"
@@ -38,7 +39,12 @@ protected:
             std::move(updates.begin(), updates.end(), all.begin() + 1);
             updates = std::move(all);
         }
-        return manager(Configuration{std::move(schema), std::move(updates)});
+        Configuration configuration{std::move(schema), std::move(updates)};
+        if (hasPlatform) {
+            static const PlatformServerModule platformModule{};
+            configuration.handlers = {&platformModule};
+        }
+        return manager(std::move(configuration));
     }
 
     // Готовая конфигурация, например из configurationOf().

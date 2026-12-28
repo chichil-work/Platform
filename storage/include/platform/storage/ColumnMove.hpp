@@ -13,6 +13,8 @@
 
 namespace platform::storage {
 
+class ServerModule;
+
 // Поле, в которое можно перенести значения удалённой колонки (D-052, D-057).
 struct FieldCandidate {
     std::string field;
@@ -69,11 +71,13 @@ PLATFORM_STORAGE_EXPORT MoveCounts planMove(Transaction& transaction, const SqlD
                                             const kernel::Schema& schema, const ColumnMove& move);
 
 // Переносит значения в пустые поля, с overwrite - и в заполненные, обычным сохранением одним
-// пакетом от имени user: растут версии, пишется журнал. Обязательные поля не проверяются (D-057).
+// пакетом от имени user: растут версии, пишется журнал, работают обработчики modules. Сами записи
+// не проверяются (D-057).
 // Удалённая колонка остаётся, повторный перенос ничего не меняет. Транзакцию фиксирует
 // вызывающий. Ошибки - как у planMove и RecordStorage::save.
 PLATFORM_STORAGE_EXPORT MoveCounts moveColumn(Transaction& transaction, const SqlDialect& dialect,
                                               const kernel::Schema& schema, const ColumnMove& move,
-                                              const kernel::Uuid& user);
+                                              const kernel::Uuid& user,
+                                              const std::vector<const ServerModule*>& modules);
 
 } // namespace platform::storage

@@ -14,6 +14,7 @@ add_library(platform_storage_objects OBJECT
     include/platform/storage/RecordList.hpp
     include/platform/storage/RecordStorage.hpp
     include/platform/storage/Reorganization.hpp
+    include/platform/storage/SaveEvents.hpp
     include/platform/storage/ServerModule.hpp
     include/platform/storage/SqlDialect.hpp
     include/platform/storage/StorageError.hpp

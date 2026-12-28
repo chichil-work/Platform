@@ -27,6 +27,12 @@ public:
     void addTablePart(std::string_view module, std::string_view record, TablePartDescriptor part);
     void extendTablePart(std::string_view module, std::string_view record, std::string_view part,
                          std::vector<FieldDescriptor> fields);
+    // Добавляет поля в конец списка, который Record показывает по умолчанию (D-102): обычно те,
+    // что модуль сам добавил в чужой Record.
+    void extendList(std::string_view module, std::string_view record,
+                    const std::vector<std::string>& fields);
+    // Проверки записей этого модуля войдут в схему (D-119). Он должен жить дольше неё.
+    void addChecks(const Module& module);
 
     // Проверяет ссылки между Record и то, что объявлено для списков, и отдаёт готовую схему.
     Schema build() &&;
@@ -48,6 +54,7 @@ private:
 
     std::vector<ModuleEntry> modules_;
     std::vector<RecordDescriptor> records_;
+    std::vector<const Module*> checks_;
 };
 
 } // namespace platform::kernel

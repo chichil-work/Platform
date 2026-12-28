@@ -15,7 +15,7 @@
 namespace platform::protocol {
 
 // Растёт, когда старый клиент перестаёт понимать сервер.
-inline constexpr std::uint32_t kProtocolVersion = 2;
+inline constexpr std::uint32_t kProtocolVersion = 3;
 
 inline constexpr std::uint16_t kDefaultPort = 7430;
 
@@ -63,7 +63,7 @@ enum class ErrorCode : int {
     ResponseTooLarge = 9,
     // Запись пакета уже другой версии.
     Conflict = 10,
-    // Не заполнены обязательные поля или нарушено правило платформы.
+    // Не заполнены обязательные поля или отказал модуль.
     ValidationFailed = 11,
     // Запись пакета ссылается на запись, которой нет.
     MissingReference = 12,
@@ -101,6 +101,9 @@ struct SavedRecord {
     std::int64_t version = 0;
     // Кто и когда сохранил. nullopt - запись на самом деле не изменилась, версия прежняя.
     std::optional<kernel::SaveStamp> stamp = {};
+    // Как запись сохранена. nullopt - так, как её прислали. Есть, если её дополнил обработчик
+    // модуля (D-119) или пакет повторён: был ли обработчик, сервер тогда уже не знает.
+    std::optional<kernel::RecordSnapshot> snapshot = {};
 };
 
 // Запись, которую сохранил кто-то другой (D-068).

@@ -64,6 +64,10 @@ bool PostgresConnection::tryLockTables() {
     });
 }
 
+void PostgresConnection::limitIdleTransactions(std::chrono::milliseconds limit) {
+    execute({"SET idle_in_transaction_session_timeout = " + std::to_string(limit.count())});
+}
+
 void PostgresConnection::execute(const std::vector<std::string>& statements) {
     const auto transaction = begin();
     for (const std::string& statement : statements) {

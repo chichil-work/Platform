@@ -49,6 +49,7 @@ public:
     std::string deleteRow(const std::string& table) const override;
     std::string selectRecord(const std::string& table, const std::vector<std::string>& columns,
                              RowLock lock) const override;
+    std::string selectByText(const std::string& table, const std::string& column) const override;
     std::string selectPartRows(const std::string& table,
                                const std::vector<std::string>& columns) const override;
     std::string selectList(const ListSelect& list) const override;
@@ -56,7 +57,6 @@ public:
     std::string selectChangeValues() const override;
     std::string selectCommit() const override;
     std::string selectAccounts() const override;
-    std::string selectUsersByLogin() const override;
     std::string selectUserRights() const override;
     std::string quoteName(std::string_view name) const override;
     std::string selectRows(const std::string& table, const std::vector<std::string>& columns,

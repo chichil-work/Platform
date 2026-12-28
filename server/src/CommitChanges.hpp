@@ -1,8 +1,8 @@
 #pragma once
 
 #include "ConnectionPool.hpp"
+#include "InfobaseModules.hpp"
 #include <platform/kernel/ChangeSet.hpp>
-#include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/protocol/Protocol.hpp>
 #include <platform/storage/StorageError.hpp>
@@ -33,16 +33,16 @@ public:
 // Сохраняет пакет от имени user (D-046, D-079) и возвращает, что стало с каждой записью, в порядке
 // пакета. Права проверяются раньше всего: и до сохранения, и до ответа из журнала. Пакет, который
 // уже есть в журнале, не применяется снова: ответ берётся из журнала. Два одинаковых пакета сразу
-// идут друг за другом. Record каждой записи должен быть в schema, запись не встречается дважды, id
-// пакета не нулевой - это проверяет вызывающий. postponed - отложенное user (D-091), которое
-// удаляется вместе с сохранением.
+// идут друг за другом. Record каждой записи должен быть в схеме configuration, запись не
+// встречается дважды, id пакета не нулевой - это проверяет вызывающий. postponed - отложенное user
+// (D-091), которое удаляется вместе с сохранением.
 //   CommitForbidden;
 //   storage::RecordConflict, storage::ValidationFailed, storage::MissingReference;
 //   kernel::KernelError - изменения не подходят к описанию Record;
+//   kernel::ModuleError - ошибка в коде модуля;
 //   CommitMismatch; CommitUnknown; storage::StorageError - ошибка СУБД.
-std::vector<protocol::SavedRecord> commitChanges(ConnectionPool& pool, const kernel::Schema& schema,
-                                                 const kernel::Uuid& user,
-                                                 const kernel::Commit& commit,
-                                                 const std::vector<kernel::Uuid>& postponed);
+std::vector<protocol::SavedRecord>
+commitChanges(ConnectionPool& pool, const Configuration& configuration, const kernel::Uuid& user,
+              const kernel::Commit& commit, const std::vector<kernel::Uuid>& postponed);
 
 } // namespace platform::server

@@ -29,6 +29,7 @@ public:
     std::unique_ptr<platform::storage::Transaction> begin() override { return nullptr; }
     std::unique_ptr<platform::storage::Transaction> beginSnapshot() override { return nullptr; }
     bool tryLockTables() override { return true; }
+    void limitIdleTransactions(std::chrono::milliseconds /*limit*/) override {}
     void execute(const std::vector<std::string>& /*statements*/) override {}
 
     // Связь оборвана.

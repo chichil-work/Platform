@@ -21,7 +21,7 @@ struct InstalledModules {
 // откроет (D-089).
 InstalledModules loadInstalledModules(const std::filesystem::path& folder);
 
-// Схема, обновления и демо-данные этих модулей. Зависимости раньше зависящих.
+// Схема, обновления, демо-данные и обработчики этих модулей. Зависимости раньше зависящих.
 Configuration configurationOf(const std::vector<const storage::ServerModule*>& modules);
 
 } // namespace platform::server

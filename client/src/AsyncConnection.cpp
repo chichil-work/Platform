@@ -400,9 +400,7 @@ void AsyncConnection::commit(const kernel::Commit& commit,
                              const std::vector<kernel::Uuid>& postponed) {
     state_->send(commitRequest(commit, postponed),
                  state_->finishWith<std::vector<protocol::SavedRecord>>(
-                     [size = commit.changes.size()](const v1::Envelope& reply) {
-                         return readCommitted(reply, size);
-                     },
+                     [commit](const v1::Envelope& reply) { return readCommitted(reply, commit); },
                      std::move(done)));
 }
 

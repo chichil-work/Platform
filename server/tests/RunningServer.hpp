@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 
@@ -27,7 +28,11 @@ public:
                     [](const std::string&) {}),
           server_(
               {"127.0.0.1", 0, certificate_->certificateFile(), certificate_->keyFile()}, registry_,
-              [](const std::string&) {}, timeouts) {
+              [this](const std::string& text) {
+                  const std::lock_guard lock(logMutex_);
+                  log_ += text + '\n';
+              },
+              timeouts) {
         server_.start();
     }
 
@@ -36,9 +41,16 @@ public:
         return {"127.0.0.1", port(), certificate_->certificateFile()};
     }
     const std::shared_ptr<const TestCertificate>& certificate() const { return certificate_; }
+    // Журнал сервера.
+    std::string log() const {
+        const std::lock_guard lock(logMutex_);
+        return log_;
+    }
 
 private:
     std::shared_ptr<const TestCertificate> certificate_;
+    mutable std::mutex logMutex_;
+    std::string log_;
     InfobaseManager manager_;
     InfobaseRegistry registry_;
     NetworkServer server_;

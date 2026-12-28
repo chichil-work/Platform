@@ -19,6 +19,7 @@ Schema buildSchema(const std::vector<const Module*>& modules) {
     SchemaBuilder builder;
     for (const Module* module : modules) {
         addModule(builder, *module);
+        builder.addChecks(*module);
     }
     return std::move(builder).build();
 }

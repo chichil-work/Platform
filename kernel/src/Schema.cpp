@@ -1,7 +1,11 @@
 #include <platform/kernel/Error.hpp>
+#include <platform/kernel/Module.hpp>
+#include <platform/kernel/Record.hpp>
 #include <platform/kernel/Schema.hpp>
 
 #include <algorithm>
+#include <exception>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
@@ -108,6 +112,29 @@ std::shared_ptr<const RecordDescriptor> Schema::get(std::string_view name) const
         throw KernelError("Record не найден в схеме: \"" + std::string(name) + "\"");
     }
     return record;
+}
+
+std::vector<ValidationError> Schema::check(const Record& record) const {
+    std::vector<ValidationError> errors = record.validate();
+    if (!errors.empty()) {
+        return errors;
+    }
+    for (const Module* module : checks_) {
+        const auto broken = [&](const std::string& reason) {
+            return ModuleError(module->descriptor().name, "проверка " + record.descriptor().name +
+                                                              " " + record.id().toString() + ": " +
+                                                              reason);
+        };
+        try {
+            std::vector<ValidationError> found = module->check(record);
+            std::move(found.begin(), found.end(), std::back_inserter(errors));
+        } catch (const std::exception& error) {
+            throw broken(error.what());
+        } catch (...) {
+            throw broken("неизвестное исключение");
+        }
+    }
+    return errors;
 }
 
 } // namespace platform::kernel

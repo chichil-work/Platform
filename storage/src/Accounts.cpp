@@ -19,15 +19,6 @@ std::vector<Account> findAccounts(Transaction& transaction, const SqlDialect& di
     return accounts;
 }
 
-std::vector<kernel::Uuid> findUsersByLogin(Transaction& transaction, const SqlDialect& dialect,
-                                           const std::string& login) {
-    std::vector<kernel::Uuid> users;
-    for (const Transaction::Row& row : transaction.query(dialect.selectUsersByLogin(), {login})) {
-        users.push_back(std::get<kernel::Uuid>(dialect.fromText(row.at(0), ColumnKind::Uuid)));
-    }
-    return users;
-}
-
 void setPasswordHash(Transaction& transaction, const SqlDialect& dialect, const kernel::Uuid& user,
                      const std::string& hash) {
     const std::optional<std::string> id = dialect.toText(user);

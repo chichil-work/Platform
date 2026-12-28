@@ -48,11 +48,11 @@ TEST(DynamicLibrary, ModuleSharesKernelWithProgram) {
         module.rename(notes[1], "Заголовок длиннее, чем помещается внутри std::string");
         EXPECT_EQ(notes[1].get(FieldKey<std::string>{"title"}),
                   "Заголовок длиннее, чем помещается внутри std::string");
-        notes[0].set("title", std::string("Заголовок, который изменила программа"));
-        const std::vector<ValidationError> errors = module.check(notes[0]);
+        EXPECT_TRUE(schema.check(notes[1]).empty());
+        notes[0].set("title", std::string("плохое название"));
+        const std::vector<ValidationError> errors = schema.check(notes[0]);
         ASSERT_EQ(errors.size(), 1U);
-        EXPECT_EQ(errors[0].message,
-                  "Заголовок не нравится модулю: Заголовок, который изменила программа");
+        EXPECT_EQ(errors[0].message, "Название не нравится модулю: плохое название");
     }
     {
         SCOPED_TRACE("исключения: платформы - со своими данными, модуля - по базовому классу");

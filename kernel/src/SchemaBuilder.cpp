@@ -218,6 +218,24 @@ void SchemaBuilder::extendTablePart(std::string_view module, std::string_view re
     target->fields = withFields(target->fields, fields, module, place, target->module != module);
 }
 
+void SchemaBuilder::extendList(std::string_view module, std::string_view record,
+                               const std::vector<std::string>& fields) {
+    RecordDescriptor& target = requireRecord(module, record);
+    std::vector<std::string> list = target.listFields;
+    for (const std::string& name : fields) {
+        if (target.fields.find(name) == nullptr || contains(list, name)) {
+            fail(module, "поле списка " + inQuotes(name) + " у " + inQuotes(target.name) +
+                             " не найдено или повторяется");
+        }
+        list.push_back(name);
+    }
+    target.listFields = std::move(list);
+}
+
+void SchemaBuilder::addChecks(const Module& module) {
+    checks_.push_back(&module);
+}
+
 Schema SchemaBuilder::build() && {
     for (const RecordDescriptor& record : records_) {
         checkReferences(record, record.fields);
@@ -236,8 +254,10 @@ Schema SchemaBuilder::build() && {
     for (RecordDescriptor& record : records_) {
         schema.records_.push_back(std::make_shared<const RecordDescriptor>(std::move(record)));
     }
+    schema.checks_ = std::move(checks_);
     modules_.clear();
     records_.clear();
+    checks_.clear();
     return schema;
 }
 

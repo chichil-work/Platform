@@ -1,12 +1,12 @@
 #include "ValueText.hpp"
-#include <platform/kernel/PlatformModule.hpp>
-#include <platform/kernel/PlatformRole.hpp>
+#include <platform/kernel/Error.hpp>
 #include <platform/kernel/ValueText.hpp>
-#include <platform/storage/Accounts.hpp>
 #include <platform/storage/RecordStorage.hpp>
+#include <platform/storage/ServerModule.hpp>
 
 #include <algorithm>
 #include <cstddef>
+#include <exception>
 #include <map>
 #include <numeric>
 #include <tuple>
@@ -237,15 +237,63 @@ private:
     std::vector<std::unordered_map<Uuid, RowState>> parts_;
 };
 
-// Меняет ли пакет чей-нибудь логин.
-bool changesLogin(const std::vector<kernel::ChangeSet>& changes) {
-    return std::any_of(changes.begin(), changes.end(), [](const kernel::ChangeSet& change) {
-        return change.record == kernel::PlatformUser::kRecordName &&
-               std::any_of(change.fields.begin(), change.fields.end(),
-                           [](const kernel::FieldValue& field) {
-                               return field.field == kernel::PlatformUser::kLogin.name;
-                           });
-    });
+// Время, которое обработчик ждал базу: оно не считается работой самого обработчика.
+class DatabaseTime {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    template <typename Action> auto measure(Action action) {
+        // И после исключения.
+        struct Stop {
+            Clock::duration& total;
+            const Clock::time_point started = Clock::now();
+            ~Stop() { total += Clock::now() - started; }
+        };
+        const Stop stop{total_};
+        return action();
+    }
+    Clock::duration total() const noexcept { return total_; }
+
+private:
+    Clock::duration total_{};
+};
+
+// Вызывает обработчик модуля и отказывает, если отказал он. event - для сообщения об ошибке.
+template <typename Handler>
+void callHandler(const ServerModule& module, const std::string& event, const kernel::Record& record,
+                 const DatabaseTime& database, std::chrono::milliseconds limit, Handler handler) {
+    const auto broken = [&](const std::string& reason) {
+        return kernel::ModuleError(module.shared().descriptor().name,
+                                   event + " " + record.descriptor().name + " " +
+                                       record.id().toString() + ": " + reason);
+    };
+    const auto started = DatabaseTime::Clock::now();
+    const auto waited = database.total();
+    const auto tooLong = [&] {
+        return DatabaseTime::Clock::now() - started - (database.total() - waited) >= limit;
+    };
+    const std::string timeout =
+        "обработчик работал дольше " + std::to_string(limit.count()) + " мс, пакет отменён";
+    std::vector<kernel::ValidationError> errors;
+    try {
+        errors = handler();
+    } catch (const StorageError& error) {
+        // Ошибка СУБД, а не модуля. Но если он работал слишком долго, отключила его она.
+        if (tooLong()) {
+            throw broken(timeout);
+        }
+        throw;
+    } catch (const std::exception& error) {
+        throw broken(error.what());
+    } catch (...) {
+        throw broken("неизвестное исключение");
+    }
+    if (tooLong()) {
+        throw broken(timeout);
+    }
+    if (!errors.empty()) {
+        throw ValidationFailed(record.descriptor().name, record.id(), std::move(errors));
+    }
 }
 
 } // namespace
@@ -279,6 +327,65 @@ const Uuid& RecordConflict::id() const noexcept {
     return id_;
 }
 
+// Записи для beforeSave: пакета ещё нет в базе.
+class RecordStorage::PendingReader final : public RecordReader {
+public:
+    PendingReader(RecordStorage& storage, const std::vector<Pending>& items, DatabaseTime& time)
+        : storage_(storage), items_(items), time_(time) {}
+
+    std::optional<kernel::Record> load(std::string_view record, const Uuid& id) override {
+        const auto item = std::find_if(items_.begin(), items_.end(), [&](const Pending& pending) {
+            return pending.record.id() == id && pending.record.descriptor().name == record;
+        });
+        if (item != items_.end()) {
+            return item->record;
+        }
+        return time_.measure([&] { return storage_.load(record, id); });
+    }
+
+private:
+    RecordStorage& storage_;
+    const std::vector<Pending>& items_;
+    DatabaseTime& time_;
+};
+
+// Записи для afterSave: пакет уже в базе, эта транзакция его видит.
+class RecordStorage::SavedFinder final : public RecordFinder {
+public:
+    SavedFinder(RecordStorage& storage, DatabaseTime& time) : storage_(storage), time_(time) {}
+
+    std::optional<kernel::Record> load(std::string_view record, const Uuid& id) override {
+        return time_.measure([&] { return storage_.load(record, id); });
+    }
+
+    std::vector<Uuid> findByText(std::string_view record, std::string_view field,
+                                 const std::string& text) override {
+        const Descriptor descriptor = storage_.schema_.get(record);
+        const kernel::FieldDescriptor* found = descriptor->fields.find(field);
+        if (found == nullptr || (found->type.kind() != kernel::FieldKind::String &&
+                                 found->type.kind() != kernel::FieldKind::Text)) {
+            throw kernel::KernelError("Нет строкового поля " + std::string(field) + " в " +
+                                      descriptor->name);
+        }
+        return time_.measure([&] {
+            // Без блокировки не увидеть такое же значение, которое сейчас сохраняет другой (D-084).
+            // Записи пакета заблокированы раньше, поэтому два пакета друг друга не ждут.
+            storage_.transaction_.lockKey(descriptor->name + "." + found->name);
+            std::vector<Uuid> ids;
+            for (const Transaction::Row& row : storage_.transaction_.query(
+                     storage_.dialect_.selectByText(descriptor->name, found->name), {text})) {
+                ids.push_back(
+                    std::get<Uuid>(storage_.dialect_.fromText(row.at(0), ColumnKind::Uuid)));
+            }
+            return ids;
+        });
+    }
+
+private:
+    RecordStorage& storage_;
+    DatabaseTime& time_;
+};
+
 RecordStorage::RecordStorage(Transaction& transaction, const SqlDialect& dialect,
                              const kernel::Schema& schema)
     : transaction_(transaction), dialect_(dialect), schema_(schema) {}
@@ -296,8 +403,9 @@ std::int64_t RecordStorage::version(std::string_view record, const Uuid& id) {
     return readVersion(*schema_.get(record), id);
 }
 
-std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, const Uuid& user,
-                                                RequiredFields required) {
+std::vector<StoredRecord> RecordStorage::save(const kernel::Commit& commit, const Uuid& user,
+                                              const std::vector<const ServerModule*>& modules,
+                                              const SaveOptions& options) {
     if (user.isNil()) {
         throw StorageError("Не указан пользователь, сохраняющий запись");
     }
@@ -321,74 +429,78 @@ std::vector<kernel::Record> RecordStorage::save(const kernel::Commit& commit, co
         }
     }
 
-    // Сохранения логинов идут по очереди: иначе checkUser не видит чужой незафиксированный логин
-    // (D-084). Один раз на пакет и раньше блокировок записей, иначе два пакета могли бы ждать друг
-    // друга.
-    if (changesLogin(changes)) {
-        transaction_.lockKey("platform_user.login");
-    }
-
     const kernel::DateTime time = kernel::DateTime::now();
-    std::vector<std::optional<kernel::Record>> saved(changes.size());
+    // В порядке блокировки, как и order.
+    std::vector<Pending> items;
+    items.reserve(changes.size());
     for (const std::size_t index : order) {
-        saved[index] = saveRecord(changes[index], commit.id, user, time, required);
+        items.push_back(prepare(changes[index]));
     }
-    std::vector<kernel::Record> result;
-    result.reserve(saved.size());
-    for (std::optional<kernel::Record>& record : saved) {
-        result.push_back(std::move(*record));
-    }
-    return result;
-}
-
-// Встроенных пользователей нельзя пометить на удаление (D-026), логин не может быть занят (D-065),
-// встроенный администратор не лишается роли «Администратор информационной базы» (D-066).
-// Одновременные сохранения с одним логином разводит блокировка в save.
-void RecordStorage::checkUser(const kernel::ChangeSet& changes, const kernel::Record& record) {
-    if (changes.deleted.value_or(false) && kernel::isBuiltinUser(changes.id)) {
-        throw ValidationFailed(
-            changes.record, changes.id,
-            {{"deleted", "Встроенного пользователя нельзя пометить на удаление"}});
-    }
-    const bool rolesChanged = std::any_of(changes.tableParts.begin(), changes.tableParts.end(),
-                                          [](const kernel::TablePartChange& part) {
-                                              return part.part == kernel::PlatformUser::kRoles;
-                                          });
-    if (changes.id == kernel::kAdministratorUserId && rolesChanged) {
-        const std::vector<kernel::Row>& roles =
-            record.tablePart(kernel::PlatformUser::kRoles).rows();
-        const bool administrator =
-            std::any_of(roles.begin(), roles.end(), [](const kernel::Row& row) {
-                return row.get(kernel::PlatformUser::kRole) == kernel::kInfobaseAdministratorRoleId;
-            });
-        if (!administrator) {
-            throw ValidationFailed(
-                changes.record, changes.id,
-                {{std::string(kernel::PlatformUser::kRoles),
-                  "Встроенного администратора нельзя лишить роли «Администратор информационной "
-                  "базы»"}});
+    const bool checked = options.check == RecordCheck::Run;
+    if (checked) {
+        for (const Pending& item : items) {
+            check(item.record);
         }
     }
-    for (const kernel::FieldValue& field : changes.fields) {
-        const auto* login = std::get_if<std::string>(&field.value);
-        if (field.field != kernel::PlatformUser::kLogin.name || login == nullptr ||
-            login->empty()) {
+
+    DatabaseTime database;
+    PendingReader reader(*this, items, database);
+    for (Pending& item : items) {
+        if (!item.record.isModified()) {
             continue;
         }
-        for (const kernel::Uuid& user : findUsersByLogin(transaction_, dialect_, *login)) {
-            if (user != changes.id) {
-                throw ValidationFailed(changes.record, changes.id,
-                                       {{"login", "Логин «" + *login + "» уже занят"}});
+        const kernel::ChangeSet sent = item.record.collectChanges();
+        for (const ServerModule* module : modules) {
+            callHandler(
+                *module, "перед записью", item.original, database, options.handlerTimeLimit, [&] {
+                    std::vector<kernel::ValidationError> errors =
+                        module->beforeSave({item.original, item.record, user, time, reader});
+                    if (item.record.id() != item.original.id() ||
+                        item.record.version() != item.original.version() ||
+                        &item.record.descriptor() != &item.original.descriptor()) {
+                        throw kernel::KernelError("обработчик подменил запись другой");
+                    }
+                    return errors;
+                });
+        }
+        item.changedByModule = item.record.collectChanges() != sent;
+    }
+    if (checked) {
+        for (const Pending& item : items) {
+            if (item.changedByModule) {
+                check(item.record);
             }
         }
     }
-}
 
-void RecordStorage::checkRole(const kernel::ChangeSet& changes) {
-    if (changes.deleted.value_or(false) && changes.id == kernel::kInfobaseAdministratorRoleId) {
-        throw ValidationFailed(changes.record, changes.id,
-                               {{"deleted", "Встроенную роль нельзя пометить на удаление"}});
+    std::vector<Pending*> written;
+    for (Pending& item : items) {
+        if (item.record.isModified()) {
+            write(item, commit.id, user, time);
+            written.push_back(&item);
+        }
     }
+    SavedFinder finder(*this, database);
+    for (const Pending* item : written) {
+        for (const ServerModule* module : modules) {
+            callHandler(
+                *module, "после записи", item->record, database, options.handlerTimeLimit, [&] {
+                    return module->afterSave({item->original, item->record, user, time, finder});
+                });
+        }
+    }
+
+    std::vector<std::size_t> places(order.size());
+    for (std::size_t i = 0; i < order.size(); ++i) {
+        places[order[i]] = i;
+    }
+    std::vector<StoredRecord> result;
+    result.reserve(items.size());
+    for (const std::size_t place : places) {
+        Pending& item = items[place];
+        result.push_back({std::move(item.record), item.changedByModule});
+    }
+    return result;
 }
 
 std::vector<CommittedRecord> RecordStorage::committed(const Uuid& commit) {
@@ -458,35 +570,34 @@ std::optional<kernel::Record> RecordStorage::loadVersion(std::string_view record
     return kernel::Record::fromSnapshot(descriptor, snapshot);
 }
 
-kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const Uuid& commit,
-                                         const Uuid& user, const kernel::DateTime& time,
-                                         RequiredFields required) {
-    const Descriptor descriptor = schema_.get(changes.record);
+RecordStorage::Pending RecordStorage::prepare(const kernel::ChangeSet& changes) {
     LineNumbers lines;
-    kernel::Record record = lockRecord(descriptor, changes.id, lines);
-    const kernel::Record original = record;
-
+    kernel::Record original = lockRecord(schema_.get(changes.record), changes.id, lines);
+    kernel::Record record = original;
     try {
         record.applyChanges(changes);
     } catch (const kernel::VersionConflict& conflict) {
         throw RecordConflict(changes.record, changes.id, conflict.expected(), conflict.actual());
     }
-    if (!record.isModified()) {
-        return record;
-    }
-    if (required == RequiredFields::Check && !record.changesOnlyDeletionMark()) {
-        if (std::vector<kernel::ValidationError> errors = record.validate(); !errors.empty()) {
-            throw ValidationFailed(changes.record, changes.id, std::move(errors));
-        }
-    }
+    return {std::move(original), std::move(lines), std::move(record)};
+}
 
+void RecordStorage::check(const kernel::Record& record) const {
+    if (!record.isModified() || record.changesOnlyDeletionMark()) {
+        return;
+    }
+    if (std::vector<kernel::ValidationError> errors = schema_.check(record); !errors.empty()) {
+        throw ValidationFailed(record.descriptor().name, record.id(), std::move(errors));
+    }
+}
+
+void RecordStorage::write(Pending& item, const Uuid& commit, const Uuid& user,
+                          const kernel::DateTime& time) {
+    kernel::Record& record = item.record;
+    const kernel::Record& original = item.original;
+    const kernel::RecordDescriptor& descriptor = record.descriptor();
     // Только то, что действительно отличается от записи в базе.
     const kernel::ChangeSet actual = record.collectChanges();
-    if (descriptor->name == kernel::PlatformUser::kRecordName) {
-        checkUser(actual, record);
-    } else if (descriptor->name == kernel::PlatformRole::kRecordName) {
-        checkRole(actual);
-    }
     const kernel::SaveStamp stamp{record.version() + 1, user, time};
     // При создании значения в журнал не пишутся: они лежат в самой записи.
     std::vector<ValueChange> journal;
@@ -508,14 +619,13 @@ kernel::Record RecordStorage::saveRecord(const kernel::ChangeSet& changes, const
     }
     for (const kernel::TablePartChange& part : actual.tableParts) {
         const auto descriptorOf = std::find_if(
-            descriptor->tableParts.begin(), descriptor->tableParts.end(),
-            [&part](const kernel::TablePartDescriptor& item) { return item.name == part.part; });
+            descriptor.tableParts.begin(), descriptor.tableParts.end(),
+            [&part](const kernel::TablePartDescriptor& own) { return own.name == part.part; });
         saveTablePart(actual, part, original.tablePart(part.part), descriptorOf->fields,
-                      lines[part.part], valueLog);
+                      item.lines[part.part], valueLog);
     }
     writeJournal(actual, stamp, commit, journal);
     record.acceptChanges(stamp);
-    return record;
 }
 
 std::optional<RecordStorage::Stored>

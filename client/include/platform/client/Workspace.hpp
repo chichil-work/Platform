@@ -257,7 +257,9 @@ public:
     void edit(const RecordKey& key, const std::function<void(kernel::Record&)>& change);
     // Сохраняет запись. Нельзя тогда же, когда нельзя править, и если запись isOutdated. Связь
     // оборвалась до ответа - пакет повторяется с тем же id и сохраняется один раз (D-046). После
-    // отказа правки на месте:
+    // отказа правки на месте. Запись не прошла проверку (D-119) - сразу CommitInvalid, до сервера
+    // дело не доходит. Модуль на сервере мог дополнить запись, тогда она здесь уже такая, какой
+    // сохранена.
     // CommitConflict - запись уже изменили, дальше resolve; остальные - как у
     // ServerConnection::commit. Запись больше предельного размера сообщения - сразу
     // protocol::ProtocolError.
@@ -330,6 +332,8 @@ private:
     template <typename T> void request(std::function<void(Callback<T>)> send, Callback<T> done);
     // Пакет с правками записи и с id из sent.commit.
     Request prepareCommit(const Entry& sent, Callback<protocol::SavedRecord> done);
+    // CommitInvalid, если изменённую запись сохранять нельзя, WorkspaceError - сломалась проверка.
+    void checkRecord(const kernel::Record& record) const;
     void sendSubscription(Callback<void> done);
     // Уведомления о Record приходят до конца работы.
     void follow(const std::string& record);

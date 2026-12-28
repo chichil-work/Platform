@@ -508,7 +508,9 @@ OpenedInfobase InfobaseManager::openOne(const Infobase& infobase, std::size_t po
     // Ready здесь значит: реорганизация ничего бы не сделала.
     if (opened.status.state == InfobaseState::Ready) {
         auto connect = [server = server_, database = infobase.database] {
-            return server->connect(database);
+            auto connection = server->connect(database);
+            connection->limitIdleTransactions(storage::kHandlerTimeLimit);
+            return connection;
         };
         opened.infobase = std::make_unique<OpenInfobase>(
             infobase, opened.status.modules.configuration, std::move(updated.connection),
@@ -615,8 +617,9 @@ storage::MoveCounts InfobaseManager::moveColumn(const std::string& name,
     requireTablesLock(*transaction, name);
     // Чтобы два администратора не переносили одновременно.
     transaction->lockDatabase();
-    const storage::MoveCounts counts = storage::moveColumn(
-        *transaction, connection->dialect(), configuration->schema, move, kernel::kSystemUserId);
+    const storage::MoveCounts counts =
+        storage::moveColumn(*transaction, connection->dialect(), configuration->schema, move,
+                            kernel::kSystemUserId, configuration->handlers);
     transaction->commit();
     return counts;
 }
@@ -644,7 +647,7 @@ DemoDataReport InfobaseManager::addDemoData(const std::string& name) {
     }
     std::vector<std::pair<std::string, std::size_t>> created;
     for (const storage::AuthoredCommit& step : steps) {
-        records.save(step.commit, step.user);
+        records.save(step.commit, step.user, configuration->handlers);
         for (const kernel::ChangeSet& changes : step.commit.changes) {
             if (changes.baseVersion != 0) {
                 continue;

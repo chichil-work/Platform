@@ -137,6 +137,9 @@ public:
     virtual std::string selectRecord(const std::string& table,
                                      const std::vector<std::string>& columns,
                                      RowLock lock) const = 0;
+    // Записи, у которых в строковой колонке column этот текст без учёта регистра, по возрастанию
+    // id. Параметр: текст. Колонка: id.
+    virtual std::string selectByText(const std::string& table, const std::string& column) const = 0;
     // Строки табличной части по порядку. id записи-владельца.
     virtual std::string selectPartRows(const std::string& table,
                                        const std::vector<std::string>& columns) const = 0;
@@ -156,8 +159,6 @@ public:
     // Пользователи по логину без учёта регистра, по возрастанию id. Параметр: логин.
     // Колонки: id, name, deleted, хеш пароля или NULL.
     virtual std::string selectAccounts() const = 0;
-    // Только platform_user, без таблицы паролей. Параметр: логин. Колонка: id.
-    virtual std::string selectUsersByLogin() const = 0;
     // Права пользователя по его ролям, не помеченным на удаление (D-066). Параметр: id
     // пользователя, не помеченного на удаление. Колонки: role, record, read, change, mark_deleted;
     // у роли без строк прав последние четыре пусты.

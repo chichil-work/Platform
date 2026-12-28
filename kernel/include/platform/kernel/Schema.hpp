@@ -10,6 +10,10 @@
 
 namespace platform::kernel {
 
+class Module;
+class Record;
+struct ValidationError;
+
 struct ModuleDescriptor {
     // ^[a-z][a-z0-9]{0,15}$ - без подчёркиваний: по первому из них имя модуля отделяется от имени.
     std::string name;
@@ -30,12 +34,18 @@ public:
     // KernelError, если Record нет.
     std::shared_ptr<const RecordDescriptor> get(std::string_view name) const;
 
+    // Можно ли сохранить запись: пустые обязательные поля, а если их нет - ошибки, которые нашли
+    // проверки модулей (D-119). ModuleError, если сломалась сама проверка.
+    std::vector<ValidationError> check(const Record& record) const;
+
 private:
     friend class SchemaBuilder;
     Schema() = default;
 
     std::vector<ModuleDescriptor> modules_;
     std::vector<std::shared_ptr<const RecordDescriptor>> records_;
+    // Модули, чьи проверки входят в схему. Зависимости раньше зависящих.
+    std::vector<const Module*> checks_;
 };
 
 // Описание всех Record текстом: имена, типы, обязательность, сортировка, табличные части. Всё по

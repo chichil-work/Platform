@@ -473,12 +473,12 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
     std::string failure;
     bool refused = false;
     try {
-        auto job = [&registry = server_.registry, opened = infobase_->opened(),
-                    &schema = infobase_->opened()->schema(), user = user_->id,
+        auto job = [&registry = server_.registry, opened = infobase_->opened(), user = user_->id,
                     changes = std::move(changes), postponed = std::move(postponed)] {
             return onInfobase(registry, opened, [&] {
                 const auto save = [&] {
-                    return commitChanges(opened->pool(), schema, user, changes, postponed);
+                    return commitChanges(opened->pool(), opened->configuration(), user, changes,
+                                         postponed);
                 };
                 try {
                     return save();
@@ -512,6 +512,11 @@ asio::awaitable<void> Session::commit(const v1::Commit& request, v1::Envelope& r
         // Изменения не подходят к описанию Record: текст платформы, не СУБД.
         refused = true;
         setError(reply, ErrorCode::BadRequest, error.what());
+    } catch (const kernel::ModuleError& error) {
+        refused = true;
+        server_.log(std::string("Не удалось сохранить пакет. ") + error.what());
+        setError(reply, ErrorCode::Internal,
+                 "Ошибка в модуле " + error.module() + ", обратитесь к администратору");
     } catch (const InfobaseLost&) {
         refused = true;
         replyLost(reply);
