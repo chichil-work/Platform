@@ -113,7 +113,7 @@
 <header class="hero">
   <h1>Руководство администратора</h1>
   <p>Как установить сервер Platform, создавать и обновлять информационные базы, делать копии и разбираться с ошибками. Здесь описано только то, что сервер уже умеет; руководство растёт вместе с ним.</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-28</span><span class="chip">Соответствует подзадаче 6.7</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-28</span><span class="chip">Соответствует подзадаче 6.10</span></div>
 </header>
 <!-- END:hero -->
 
@@ -142,6 +142,9 @@
 sudo -u postgres createuser --createdb "$USER"</pre>
   <p>Если учётная запись уже есть, добавьте ей право:</p>
   <pre>sudo -u postgres psql -c "ALTER ROLE \"$USER\" CREATEDB"</pre>
+  <p id="locks"><b>Больше 1000 картотек в базе.</b> База создаётся одной транзакцией, и PostgreSQL держит блокировку на каждой её таблице. С обычными настройками проверено 1000 картотек, а на 3000 блокировок уже не хватает. Со значением 512 база на 3000 картотек создаётся. Увеличьте предел и перезапустите PostgreSQL, сервер платформы перед этим остановите:</p>
+  <pre>sudo -u postgres psql -c "ALTER SYSTEM SET max_locks_per_transaction = 512"
+sudo systemctl restart postgresql</pre>
   <h3>Программа сервера</h3>
   <p>Установщика пока нет. Сервер собирается из исходников (см. <a href="guide.html#build">инструкции разработчика</a>) и <a href="guide.html#install">ставится</a> вместе с модулями в один каталог, например <code>~/platform-dev/platform</code>. Ниже программа записана коротко, <code>platform_server</code>. Чтобы так и запускать, добавьте её каталог в <code>PATH</code>:</p>
   <pre>echo 'export PATH="$HOME/platform-dev/platform/bin:$PATH"' &gt;&gt; ~/.bashrc
@@ -776,6 +779,7 @@ demo: добавлены демо-данные, сохранений: 9
     <tr><td><code>connection to server on socket ... failed</code></td><td>PostgreSQL не запущен или адрес неверный</td><td><code>sudo systemctl start postgresql</code>; проверить <code>postgres</code> в <a href="#settings">файле настроек</a></td></tr>
     <tr><td><code>role "..." does not exist</code></td><td>Нет учётной записи в PostgreSQL</td><td>Создать её, см. <a href="#install">установку</a></td></tr>
     <tr><td><code>permission denied to create database</code></td><td>Нет права создавать базы</td><td><code>ALTER ROLE ... CREATEDB</code>, см. <a href="#install">установку</a></td></tr>
+    <tr><td>«PostgreSQL не хватило блокировок: в базе слишком много таблиц для его настроек…»</td><td>В базе очень много картотек, а предел блокировок PostgreSQL обычный</td><td>Увеличить <code>max_locks_per_transaction</code>, см. <a href="#locks">установку</a>, и повторить команду</td></tr>
     <tr><td><code>set-password</code>: «База … не обновлена под версию сервера»</td><td>Базу последней обновляла другая сборка сервера</td><td>Сделать <a href="#backup">копию</a> и выполнить <code>update-infobase ИМЯ</code></td></tr>
     <tr><td><code>set-password</code>: «… нет пользователя с логином …»</td><td>Логин набран неверно или у пользователя нет логина</td><td>Посмотреть логины: <code>psql -d infobase_ИМЯ -c 'SELECT name, login FROM platform_user'</code></td></tr>
     <tr><td>У клиента «Неверный логин или пароль»</td><td>Неверный логин или пароль, пользователь помечен на удаление, пароль не задан или это «Система». Причину сервер не называет, чтобы по ней не подбирали логины</td><td>Задать пароль заново: <code>set-password ИМЯ ЛОГИН</code></td></tr>

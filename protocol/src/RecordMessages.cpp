@@ -1,4 +1,3 @@
-#include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/UuidBytes.hpp>
 #include <platform/protocol/records.pb.h>
@@ -6,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <utility>
@@ -86,14 +86,6 @@ v1::Comparison toProto(kernel::Comparison comparison) noexcept {
 void writePosition(const kernel::ListPosition& position, v1::ListPosition& message) {
     std::visit(ValueWriter{*message.mutable_value()}, position.value);
     message.set_id(uuidToBytes(position.id));
-}
-
-template <typename Message> std::string serialize(const Message& message) {
-    const std::size_t size = message.ByteSizeLong();
-    if (size > kMaxMessageBytes) {
-        throw ProtocolError("Сообщение слишком большое: " + std::to_string(size) + " байт");
-    }
-    return message.SerializeAsString();
 }
 
 // --- Protobuf -> Kernel ---
@@ -277,23 +269,6 @@ kernel::ListPage readListPage(const v1::Listed& message) {
     return page;
 }
 
-// Разбирает байты и переводит сообщение в тип Kernel. Наружу выходит только ProtocolError.
-template <typename Message, typename Result>
-Result decode(std::string_view bytes, Result (*read)(const Message&)) {
-    if (bytes.size() > kMaxMessageBytes) {
-        throw ProtocolError("Сообщение слишком большое: " + std::to_string(bytes.size()) + " байт");
-    }
-    Message message;
-    if (!message.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))) {
-        throw ProtocolError("Сообщение повреждено");
-    }
-    try {
-        return read(message);
-    } catch (const kernel::KernelError& error) {
-        throw ProtocolError(error.what());
-    }
-}
-
 } // namespace
 
 void toMessage(const kernel::RecordSnapshot& snapshot, v1::RecordSnapshot& message) {
@@ -326,12 +301,6 @@ kernel::RecordSnapshot fromMessage(const v1::RecordSnapshot& message) {
     } catch (const kernel::KernelError& error) {
         throw ProtocolError(error.what());
     }
-}
-
-std::string encode(const kernel::RecordSnapshot& snapshot) {
-    v1::RecordSnapshot message;
-    toMessage(snapshot, message);
-    return serialize(message);
 }
 
 void toMessage(const kernel::ChangeSet& changes, v1::ChangeSet& message) {
@@ -489,20 +458,6 @@ kernel::ListPage fromMessage(const v1::Listed& message) {
     } catch (const kernel::KernelError& error) {
         throw ProtocolError(error.what());
     }
-}
-
-std::string encode(const kernel::ChangeSet& changes) {
-    v1::ChangeSet message;
-    toMessage(changes, message);
-    return serialize(message);
-}
-
-kernel::RecordSnapshot decodeRecordSnapshot(std::string_view bytes) {
-    return decode(bytes, readSnapshot);
-}
-
-kernel::ChangeSet decodeChangeSet(std::string_view bytes) {
-    return decode(bytes, readChangeSet);
 }
 
 } // namespace platform::protocol

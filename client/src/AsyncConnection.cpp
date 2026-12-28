@@ -2,7 +2,7 @@
 #include "Requests.hpp"
 #include <platform/client/AsyncConnection.hpp>
 #include <platform/protocol/MessageChannel.hpp>
-#include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/Protocol.hpp>
 
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>

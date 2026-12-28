@@ -1,5 +1,5 @@
 #include <platform/protocol/MessageChannel.hpp>
-#include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/Protocol.hpp>
 
 #include <boost/asio/buffer.hpp>
 #include <boost/asio/read.hpp>

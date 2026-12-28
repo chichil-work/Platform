@@ -31,8 +31,8 @@ struct Infobase {
     storage::DatabaseEngine engine = storage::DatabaseEngine::PostgreSql;
     // Имя базы в СУБД.
     std::string database;
-    // Язык сортировки ICU (D-069). Пусто - база создана раньше подзадачи 3.1 и сортирует по
-    // правилам СУБД.
+    // Язык сортировки ICU (D-069). Пусто - база старше этой настройки и сортирует по правилам
+    // СУБД.
     std::string locale = {};
 };
 

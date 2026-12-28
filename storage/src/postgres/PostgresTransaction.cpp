@@ -13,18 +13,29 @@ namespace platform::storage::postgres {
 namespace {
 
 constexpr const char* kError = "Ошибка PostgreSQL";
-// SQLSTATE foreign_key_violation.
+// SQLSTATE foreign_key_violation и deadlock_detected.
 constexpr const char* kForeignKeyViolation = "23503";
+constexpr const char* kDeadlockDetected = "40P01";
 
-// Нарушенная ссылка - MissingReference, остальное - как translateErrors.
-template <typename Action> void checkingReferences(Action action) {
+// Выполняет запрос, превращая исключения libpqxx в исключения платформы.
+template <typename Action> auto runQuery(Action action) {
     try {
-        action();
+        return action();
     } catch (const pqxx::sql_error& error) {
+        const std::string message = error.what();
         if (error.sqlstate() == kForeignKeyViolation) {
-            throw MissingReference(std::string("Ссылка на запись, которой нет: ") + error.what());
+            throw MissingReference("Ссылка на запись, которой нет: " + message);
         }
-        throw StorageError(std::string(kError) + ": " + error.what());
+        if (error.sqlstate() == kDeadlockDetected) {
+            throw Deadlock(std::string(kError) + ": " + message);
+        }
+        // Своего SQLSTATE у нехватки блокировок нет, а имя настройки PostgreSQL не переводит.
+        if (message.find("max_locks_per_transaction") != std::string::npos) {
+            throw StorageError("PostgreSQL не хватило блокировок: в базе слишком много таблиц для "
+                               "его настроек. Увеличьте max_locks_per_transaction в "
+                               "postgresql.conf и перезапустите PostgreSQL");
+        }
+        throw StorageError(std::string(kError) + ": " + message);
     } catch (const std::exception& error) {
         throw StorageError(std::string(kError) + ": " + error.what());
     }
@@ -139,16 +150,16 @@ PostgresTransaction::PostgresTransaction(pqxx::connection& connection, Mode mode
 }
 
 void PostgresTransaction::execute(const std::string& sql) {
-    detail::translateErrors(kError, [&] { work_.exec(sql); });
+    runQuery([&] { work_.exec(sql); });
 }
 
 std::vector<Transaction::Row> PostgresTransaction::query(const std::string& sql) {
-    return detail::translateErrors(kError, [&] { return toRows(work_.exec(sql)); });
+    return runQuery([&] { return toRows(work_.exec(sql)); });
 }
 
 std::vector<Transaction::Row> PostgresTransaction::query(const std::string& sql,
                                                          const Row& parameters) {
-    return detail::translateErrors(kError, [&] {
+    return runQuery([&] {
         pqxx::params values;
         for (const std::optional<std::string>& parameter : parameters) {
             if (parameter) {
@@ -182,7 +193,7 @@ void PostgresTransaction::queryInBatches(
 }
 
 bool PostgresTransaction::tableExists(const std::string& table) {
-    return detail::translateErrors(kError, [&] {
+    return runQuery([&] {
         return work_.query_value<bool>("SELECT EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = "
                                        "current_schema() AND tablename = " +
                                        work_.quote(table) + ")");
@@ -233,12 +244,12 @@ void PostgresTransaction::lockKey(const std::string& key) {
 }
 
 void PostgresTransaction::checkReferences() {
-    checkingReferences([this] { work_.exec("SET CONSTRAINTS ALL IMMEDIATE"); });
+    runQuery([this] { work_.exec("SET CONSTRAINTS ALL IMMEDIATE"); });
     execute("SET CONSTRAINTS ALL DEFERRED");
 }
 
 void PostgresTransaction::commit() {
-    checkingReferences([this] { work_.commit(); });
+    runQuery([this] { work_.commit(); });
 }
 
 } // namespace platform::storage::postgres

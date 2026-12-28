@@ -9,14 +9,16 @@
 
 namespace platform::protocol {
 
-// Снимок записи внутри других сообщений. Заголовок виден через platform::transport: он подключает
-// сгенерированные сообщения.
+// Записи, их изменения и списки внутри других сообщений. Заголовок виден через platform::transport:
+// он подключает сгенерированные сообщения.
+//
 void toMessage(const kernel::RecordSnapshot& snapshot, v1::RecordSnapshot& message);
-// ProtocolError на любые неверные данные, как decodeRecordSnapshot.
+// ProtocolError на любые неверные данные. Имена полей и соответствие типам здесь не проверяются:
+// это делают Record::fromSnapshot и Record::applyChanges.
 kernel::RecordSnapshot fromMessage(const v1::RecordSnapshot& message);
 
 void toMessage(const kernel::ChangeSet& changes, v1::ChangeSet& message);
-// ProtocolError на любые неверные данные, как decodeChangeSet.
+// Так же, как у снимка.
 kernel::ChangeSet fromMessage(const v1::ChangeSet& message);
 
 void toMessage(const Form& form, v1::Form& message);

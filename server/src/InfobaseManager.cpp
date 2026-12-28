@@ -150,7 +150,7 @@ storage::Target catalogTarget() {
             requiredString("engine", kEngineLength),
             requiredString("database_name", kernel::kMaxNameLength),
             createdAt,
-            // Пусто у баз, созданных раньше подзадачи 3.1.
+            // Пусто у баз старше этой настройки.
             {"locale", {storage::ColumnKind::String, 0, 0, kLocaleLength}},
         }};
     return {{infobases}, {}, std::vector<storage::ModuleUpdates>{{"catalog", 1, {}}}};

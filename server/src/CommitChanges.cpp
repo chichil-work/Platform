@@ -14,6 +14,9 @@ namespace platform::server {
 
 namespace {
 
+// Сколько раз пробовать пакет, который СУБД отменяет из-за взаимной блокировки.
+constexpr int kDeadlockAttempts = 3;
+
 // Изменения полей и строк и создание - право на изменение, пометка удаления - своё право.
 void checkRights(const storage::AccessRights& rights, const kernel::Commit& commit) {
     for (const kernel::ChangeSet& changes : commit.changes) {
@@ -122,6 +125,13 @@ commitChanges(ConnectionPool& pool, const Configuration& configuration, const ke
               const kernel::Commit& commit, const std::vector<kernel::Uuid>& postponed) {
     const ConnectionPool::Lease connection = pool.acquire();
     try {
+        for (int attempt = 1; attempt < kDeadlockAttempts; ++attempt) {
+            try {
+                return commitOn(*connection, configuration, user, commit, postponed);
+            } catch (const storage::Deadlock&) {
+                // Отменённый пакет ничего не изменил, а тот, кого он ждал, уже идёт дальше.
+            }
+        }
         return commitOn(*connection, configuration, user, commit, postponed);
     } catch (const storage::StorageError& error) {
         if (connection->isOpen()) {

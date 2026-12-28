@@ -3,6 +3,7 @@ platform_add_test(
     SOURCES
         AsyncConnectionTest.cpp
         CommandLineTest.cpp
+        CommitChangesTest.cpp
         ConfiguredModulesTest.cpp
         ConnectionPoolTest.cpp
         ConsoleClientTest.cpp

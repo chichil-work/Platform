@@ -12,7 +12,6 @@
 #include <unistd.h>
 
 #include <csignal>
-#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -88,10 +87,6 @@ int main(int argc, char* argv[]) {
         platform::server::Settings settings =
             platform::server::loadSettings(platform::server::takeSettingsFile(arguments));
 
-        if (std::getenv("PLATFORM_POSTGRES") != nullptr) {
-            std::cerr << "Переменная PLATFORM_POSTGRES больше не читается: адрес PostgreSQL "
-                         "задаётся строкой «postgres = …» в файле настроек\n";
-        }
         platform::server::InstalledModules installed = platform::server::loadInstalledModules(
             settings.modulesDir.empty() ? platform::passport::defaultModulesFolder()
                                         : std::filesystem::path(settings.modulesDir));

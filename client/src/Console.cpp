@@ -8,7 +8,7 @@
 #include <platform/kernel/Schema.hpp>
 #include <platform/kernel/Uuid.hpp>
 #include <platform/kernel/ValueText.hpp>
-#include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/Protocol.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -50,8 +50,8 @@ constexpr const char* kHelp =
     "rows:ЧИСЛО - строк в части, deleted - и помеченные на удаление.\n"
     "Команды для текущей записи:\n"
     "  show                          показать\n"
-    "  set ПОЛЕ [ЗНАЧЕНИЕ]          изменить поле, без значения - очистить\n"
-    "  add ЧАСТЬ ПОЛЕ=ЗНАЧЕНИЕ ...  добавить строку табличной части\n"
+    "  set ПОЛЕ [ЗНАЧЕНИЕ]           изменить поле, без значения - очистить\n"
+    "  add ЧАСТЬ ПОЛЕ=ЗНАЧЕНИЕ ...   добавить строку табличной части\n"
     "  remove ЧАСТЬ НОМЕР            удалить строку\n"
     "  mark, unmark                  поставить и снять пометку на удаление\n"
     "  save                          сохранить\n"

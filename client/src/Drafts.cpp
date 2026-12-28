@@ -2,7 +2,7 @@
 
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/ValueText.hpp>
-#include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/Protocol.hpp>
 #include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/records.pb.h>
 

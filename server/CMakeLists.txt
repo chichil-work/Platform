@@ -24,7 +24,7 @@ add_library(platform_server_backup_proto STATIC ${generatedFiles})
 target_include_directories(platform_server_backup_proto SYSTEM PUBLIC "${generatedRoot}")
 target_link_libraries(platform_server_backup_proto PUBLIC protobuf::libprotobuf)
 
-# Функции сервера отдельно от main: их вызывают команды, тесты, а позже и менеджер сервера.
+# Функции сервера отдельно от main: их вызывают и команды, и тесты.
 add_library(platform_server_core STATIC
     src/BackgroundRun.cpp
     src/BackgroundRun.hpp

@@ -1,6 +1,6 @@
 #include "Replies.hpp"
 
-#include <platform/protocol/RecordCodec.hpp>
+#include <platform/protocol/Protocol.hpp>
 #include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/UuidBytes.hpp>
 

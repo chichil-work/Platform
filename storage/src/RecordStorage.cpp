@@ -369,7 +369,8 @@ public:
         }
         return time_.measure([&] {
             // Без блокировки не увидеть такое же значение, которое сейчас сохраняет другой (D-084).
-            // Записи пакета заблокированы раньше, поэтому два пакета друг друга не ждут.
+            // Два пакета могут взять такие блокировки в разном порядке. Тогда СУБД отменит один
+            // из них исключением Deadlock, и сервер его повторит.
             storage_.transaction_.lockKey(descriptor->name + "." + found->name);
             std::vector<Uuid> ids;
             for (const Transaction::Row& row : storage_.transaction_.query(

@@ -18,4 +18,10 @@ public:
     using StorageError::StorageError;
 };
 
+// Транзакция и другая транзакция ждали друг друга, и СУБД отменила эту. Её можно повторить.
+class PLATFORM_STORAGE_EXPORT Deadlock : public StorageError {
+public:
+    using StorageError::StorageError;
+};
+
 } // namespace platform::storage

@@ -1,6 +1,5 @@
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/RecordList.hpp>
-#include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/UuidBytes.hpp>
 #include <platform/protocol/envelope.pb.h>
@@ -13,16 +12,11 @@
 #include <functional>
 #include <limits>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
 using namespace platform::kernel;
-using platform::protocol::decodeChangeSet;
-using platform::protocol::decodeRecordSnapshot;
-using platform::protocol::encode;
 using platform::protocol::fromMessage;
-using platform::protocol::kMaxMessageBytes;
 using platform::protocol::ProtocolError;
 using platform::protocol::toMessage;
 
@@ -82,41 +76,43 @@ ChangeSet fullChangeSet() {
     return changes;
 }
 
-// Верный ChangeSet, испорченный на уровне сообщения Protobuf.
-std::string spoiledChangeSet(const std::function<void(proto::ChangeSet&)>& spoil) {
+proto::RecordSnapshot messageOf(const RecordSnapshot& snapshot) {
+    proto::RecordSnapshot message;
+    toMessage(snapshot, message);
+    return message;
+}
+
+proto::ChangeSet messageOf(const ChangeSet& changes) {
     proto::ChangeSet message;
-    if (!message.ParseFromString(encode(fullChangeSet()))) {
-        throw std::logic_error("неверная заготовка");
-    }
-    spoil(message);
-    return message.SerializeAsString();
+    toMessage(changes, message);
+    return message;
 }
 
 } // namespace
 
-TEST(RecordCodec, RoundTrip) {
+TEST(RecordMessages, RoundTrip) {
     {
         SCOPED_TRACE("снимок");
         const RecordSnapshot snapshot = fullSnapshot();
-        EXPECT_EQ(decodeRecordSnapshot(encode(snapshot)), snapshot);
+        EXPECT_EQ(fromMessage(messageOf(snapshot)), snapshot);
     }
     {
         SCOPED_TRACE("изменения");
         const ChangeSet changes = fullChangeSet();
-        EXPECT_EQ(decodeChangeSet(encode(changes)), changes);
+        EXPECT_EQ(fromMessage(messageOf(changes)), changes);
     }
     {
         SCOPED_TRACE("нет значения и пустое - разное");
         ChangeSet changes = fullChangeSet();
         changes.deleted = std::nullopt;
         changes.tableParts[0].order = std::nullopt;
-        ChangeSet decoded = decodeChangeSet(encode(changes));
+        ChangeSet decoded = fromMessage(messageOf(changes));
         EXPECT_FALSE(decoded.deleted.has_value());
         EXPECT_FALSE(decoded.tableParts[0].order.has_value());
 
         changes.deleted = false;
         changes.tableParts[0].order = std::vector<Uuid>{};
-        decoded = decodeChangeSet(encode(changes));
+        decoded = fromMessage(messageOf(changes));
         EXPECT_EQ(decoded.deleted, std::optional<bool>(false));
         ASSERT_TRUE(decoded.tableParts[0].order.has_value());
         EXPECT_TRUE(decoded.tableParts[0].order->empty());
@@ -125,7 +121,7 @@ TEST(RecordCodec, RoundTrip) {
         SCOPED_TRACE("снимок без автора");
         RecordSnapshot snapshot = fullSnapshot();
         snapshot.audit.reset();
-        EXPECT_FALSE(decodeRecordSnapshot(encode(snapshot)).audit.has_value());
+        EXPECT_FALSE(fromMessage(messageOf(snapshot)).audit.has_value());
     }
     {
         SCOPED_TRACE("запрос списка");
@@ -173,41 +169,11 @@ TEST(RecordCodec, RoundTrip) {
     }
 }
 
-TEST(RecordCodec, RejectsDamagedAndTooLargeBytes) {
-    {
-        SCOPED_TRACE("повреждённые");
-        const std::string garbage = "\xFF\xFF\xFF\xFF";
-        EXPECT_THROW(decodeChangeSet(garbage), ProtocolError);
-        EXPECT_THROW(decodeRecordSnapshot(garbage), ProtocolError);
-        EXPECT_THROW(decodeChangeSet(""), ProtocolError);
-        EXPECT_THROW(decodeRecordSnapshot(""), ProtocolError);
-
-        std::string changes = encode(fullChangeSet());
-        changes.pop_back();
-        EXPECT_THROW(decodeChangeSet(changes), ProtocolError);
-        std::string snapshot = encode(fullSnapshot());
-        snapshot.pop_back();
-        EXPECT_THROW(decodeRecordSnapshot(snapshot), ProtocolError);
-    }
-    {
-        SCOPED_TRACE("слишком большие");
-        const std::string large(kMaxMessageBytes + 1, 'a');
-        EXPECT_THROW(decodeChangeSet(large), ProtocolError);
-        EXPECT_THROW(decodeRecordSnapshot(large), ProtocolError);
-
-        RecordSnapshot snapshot = fullSnapshot();
-        snapshot.fields.push_back({"text", large});
-        EXPECT_THROW(encode(snapshot), ProtocolError);
-        ChangeSet changes = fullChangeSet();
-        changes.fields.push_back({"text", large});
-        EXPECT_THROW(encode(changes), ProtocolError);
-    }
-}
-
-TEST(RecordCodec, RejectsInvalidMessages) {
+TEST(RecordMessages, RejectsInvalidMessages) {
     {
         SCOPED_TRACE("изменения");
-        ASSERT_NO_THROW(decodeChangeSet(spoiledChangeSet([](proto::ChangeSet&) {})));
+        const proto::ChangeSet valid = messageOf(fullChangeSet());
+        ASSERT_NO_THROW(fromMessage(valid));
 
         const std::string shortId(15, 'a');
         const auto setValue = [](const std::function<void(proto::Value&)>& set) {
@@ -266,23 +232,23 @@ TEST(RecordCodec, RejectsInvalidMessages) {
             {"неизвестный вид изменения", setKind(99)},
         };
         for (const Case& item : cases) {
-            const std::string bytes = spoiledChangeSet(item.spoil);
-            EXPECT_THROW(decodeChangeSet(bytes), ProtocolError) << item.name;
+            proto::ChangeSet message = valid;
+            item.spoil(message);
+            EXPECT_THROW(fromMessage(message), ProtocolError) << item.name;
         }
     }
     {
         SCOPED_TRACE("автор в снимке");
-        proto::RecordSnapshot valid;
-        ASSERT_TRUE(valid.ParseFromString(encode(fullSnapshot())));
+        const proto::RecordSnapshot valid = messageOf(fullSnapshot());
         proto::RecordSnapshot message = valid;
         message.mutable_audit()->set_created_by("abc");
-        EXPECT_THROW(decodeRecordSnapshot(message.SerializeAsString()), ProtocolError);
+        EXPECT_THROW(fromMessage(message), ProtocolError);
         message = valid;
         message.mutable_audit()->clear_updated_by();
-        EXPECT_THROW(decodeRecordSnapshot(message.SerializeAsString()), ProtocolError);
+        EXPECT_THROW(fromMessage(message), ProtocolError);
         message = valid;
         message.mutable_audit()->set_updated_at(std::numeric_limits<std::int64_t>::max());
-        EXPECT_THROW(decodeRecordSnapshot(message.SerializeAsString()), ProtocolError);
+        EXPECT_THROW(fromMessage(message), ProtocolError);
     }
     {
         SCOPED_TRACE("список");

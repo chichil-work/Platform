@@ -34,10 +34,9 @@ endif()
 
 add_library(platform_protocol STATIC
     include/platform/protocol/Protocol.hpp
-    include/platform/protocol/RecordCodec.hpp
     include/platform/protocol/UuidBytes.hpp
     src/Protocol.cpp
-    src/RecordCodec.cpp
+    src/RecordMessages.cpp
     src/UuidBytes.cpp
 )
 add_library(platform::protocol ALIAS platform_protocol)

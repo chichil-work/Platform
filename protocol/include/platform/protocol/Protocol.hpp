@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -18,6 +19,9 @@ namespace platform::protocol {
 inline constexpr std::uint32_t kProtocolVersion = 4;
 
 inline constexpr std::uint16_t kDefaultPort = 7430;
+
+// Предел любого сообщения.
+inline constexpr std::size_t kMaxMessageBytes = 16 * 1024 * 1024;
 
 // Предел сообщения до входа пользователя: незнакомому клиенту большие сообщения не нужны.
 inline constexpr std::size_t kMaxGreetingBytes = 64 * 1024;
@@ -43,6 +47,12 @@ inline constexpr std::size_t kMaxPostponed = 200;
 
 // Форм в каждом поле одного ChangeForms.
 inline constexpr std::size_t kMaxFormChanges = 1000;
+
+// Сообщение не разобрать, оно слишком большое или с неверными данными.
+class ProtocolError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
 
 // Почему сервер отказал. Те же числа - в envelope.proto.
 enum class ErrorCode : int {

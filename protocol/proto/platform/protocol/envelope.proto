@@ -43,7 +43,7 @@ message Handshake {
   uint32 protocol_version = 1;
   string platform_version = 2;
   string infobase = 3;
-  // В версии протокола 1 клиент присылал отпечаток своей схемы.
+  // Отпечаток схемы клиента в версии протокола 1.
   reserved 4;
 }
 

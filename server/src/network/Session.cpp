@@ -11,7 +11,6 @@
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/Version.hpp>
 #include <platform/protocol/Protocol.hpp>
-#include <platform/protocol/RecordCodec.hpp>
 #include <platform/protocol/UuidBytes.hpp>
 #include <platform/storage/RecordStorage.hpp>
 #include <platform/storage/StorageError.hpp>

@@ -1,5 +1,4 @@
 #include <platform/protocol/Protocol.hpp>
-#include <platform/protocol/RecordCodec.hpp>
 
 #include <openssl/evp.h>
 
