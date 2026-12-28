@@ -24,9 +24,15 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
+#include <filesystem>
+#include <fstream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
+#include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -64,6 +70,29 @@ auto onInfobase(InfobaseRegistry& registry, const std::shared_ptr<OpenInfobase>&
         }
         throw InfobaseLost();
     }
+}
+
+// Столько байт файла уходит одним ответом. Больше - и на медленной связи часть не успеет за
+// timeouts.filePart.
+constexpr std::size_t kFilePartBytes = 256 * 1024;
+
+// nullopt - файл не прочитан. Пусто - offset не меньше размера.
+std::optional<std::string> readPart(const std::filesystem::path& path, std::uint64_t offset) {
+    std::error_code error;
+    const std::uintmax_t size = std::filesystem::file_size(path, error);
+    std::ifstream file(path, std::ios::binary);
+    if (error || !file) {
+        return std::nullopt;
+    }
+    if (offset >= size) {
+        return std::string();
+    }
+    std::string part(std::min<std::uintmax_t>(kFilePartBytes, size - offset), '\0');
+    file.seekg(static_cast<std::streamoff>(offset));
+    if (!file.read(part.data(), static_cast<std::streamsize>(part.size()))) {
+        return std::nullopt;
+    }
+    return part;
 }
 
 } // namespace
@@ -140,10 +169,20 @@ asio::awaitable<void> Session::serve() {
         // После входа срок идёт от сообщения клиента, уведомления его не продлевают. Ответ тоже
         // пишется под ним: перед ним может застрять уведомление. До входа задержка могла выйти за
         // greetingDeadline_, а отказ всё равно нужно отправить.
-        channel_.expiresAfter(user_ && !ending() ? server_.timeouts.idle : server_.timeouts.reply);
+        const bool filePart = reply.has_file_part();
+        if (ending()) {
+            channel_.expiresAfter(server_.timeouts.reply);
+        } else if (user_) {
+            channel_.expiresAfter(server_.timeouts.idle);
+        } else {
+            channel_.expiresAfter(filePart ? server_.timeouts.filePart : server_.timeouts.reply);
+        }
         co_await send(reply);
         busy_ = false;
         if (!user_) {
+            if (filePart) {
+                greetingDeadline_ = std::chrono::steady_clock::now() + server_.timeouts.handshake;
+            }
             channel_.expiresAt(greetingDeadline_);
         }
     }
@@ -246,8 +285,10 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
     reply.set_request(request.request());
     switch (request.body_case()) {
     case v1::Envelope::kServerInfoRequest:
-        // Файлы клиента сервер начнёт раздавать на этапе 6 (D-071).
-        reply.mutable_server_info()->set_platform_version(std::string(kernel::version()));
+        setServerInfo(reply, request.server_info_request().target(), server_.delivery.get());
+        break;
+    case v1::Envelope::kFilePartRequest:
+        co_await readFilePart(request.file_part_request(), reply);
         break;
     case v1::Envelope::kPing:
         reply.mutable_pong();
@@ -296,6 +337,31 @@ asio::awaitable<v1::Envelope> Session::answer(const v1::Envelope& request) {
         break;
     }
     co_return reply;
+}
+
+// Файл ищется по хешу, а не по пути: получить можно только то, что сервер раздаёт.
+asio::awaitable<void> Session::readFilePart(const v1::FilePartRequest& request,
+                                            v1::Envelope& reply) {
+    std::filesystem::path file;
+    if (server_.delivery) {
+        if (const auto found = server_.delivery->files.find(request.sha256());
+            found != server_.delivery->files.end()) {
+            file = found->second;
+        }
+    }
+    if (file.empty()) {
+        setError(reply, ErrorCode::BadRequest, "Такого файла в поставке сервера нет");
+        co_return;
+    }
+    std::optional<std::string> part;
+    auto job = [file, offset = request.offset()] { return readPart(file, offset); };
+    part = co_await runOnWorkers(*server_.workers, std::move(job));
+    if (!part) {
+        server_.log("Не прочитан файл поставки " + file.string());
+        setError(reply, ErrorCode::Internal, "Ошибка сервера, обратитесь к администратору");
+        co_return;
+    }
+    reply.mutable_file_part()->set_data(*part);
 }
 
 asio::awaitable<void> Session::handshake(const v1::Handshake& request, v1::Envelope& reply) {

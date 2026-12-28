@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Delivery.hpp"
 #include "InfobaseRegistry.hpp"
 #include "NetworkServer.hpp"
 #include "TestCertificate.hpp"
@@ -22,7 +23,8 @@ public:
     explicit RunningServer(
         InfobaseManager manager, OpenedInfobases opened = {}, NetworkTimeouts timeouts = {},
         std::unique_ptr<storage::Connection> serverLock = nullptr,
-        std::shared_ptr<const TestCertificate> certificate = std::make_shared<TestCertificate>())
+        std::shared_ptr<const TestCertificate> certificate = std::make_shared<TestCertificate>(),
+        std::shared_ptr<const Delivery> delivery = nullptr)
         : certificate_(std::move(certificate)), manager_(std::move(manager)),
           registry_(manager_, 1, std::move(opened.infobases), std::move(serverLock),
                     [](const std::string&) {}),
@@ -32,7 +34,7 @@ public:
                   const std::lock_guard lock(logMutex_);
                   log_ += text + '\n';
               },
-              timeouts) {
+              timeouts, std::move(delivery)) {
         server_.start();
     }
 

@@ -60,7 +60,7 @@ void loadCertificate(asio::ssl::context& tls, const NetworkSettings& settings) {
 
 struct NetworkServer::State {
     State(const NetworkSettings& settings, InfobaseRegistry& infobases, Log logLine,
-          NetworkTimeouts limits);
+          NetworkTimeouts limits, std::shared_ptr<const Delivery> delivery);
 
     asio::awaitable<void> accept();
     asio::awaitable<void> watch();
@@ -78,8 +78,9 @@ struct NetworkServer::State {
 };
 
 NetworkServer::State::State(const NetworkSettings& settings, InfobaseRegistry& infobases,
-                            Log logLine, NetworkTimeouts limits)
-    : shared{infobases, std::move(logLine), limits} {
+                            Log logLine, NetworkTimeouts limits,
+                            std::shared_ptr<const Delivery> delivery)
+    : shared{infobases, std::move(logLine), limits, std::move(delivery)} {
     shared.closeLost = [this] { closeLost(); };
     protocol::requireModernTls(tls);
     loadCertificate(tls, settings);
@@ -152,8 +153,9 @@ void NetworkServer::State::closeLost() {
 }
 
 NetworkServer::NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry, Log log,
-                             NetworkTimeouts timeouts)
-    : state_(std::make_unique<State>(settings, registry, std::move(log), timeouts)) {}
+                             NetworkTimeouts timeouts, std::shared_ptr<const Delivery> delivery)
+    : state_(std::make_unique<State>(settings, registry, std::move(log), timeouts,
+                                     std::move(delivery))) {}
 
 NetworkServer::~NetworkServer() {
     stop();

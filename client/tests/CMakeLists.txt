@@ -8,6 +8,7 @@ platform_add_test(
         ClientModulesTest.cpp
         ConsoleInputTest.cpp
         DraftsTest.cpp
+        OwnFilesTest.cpp
         SameSchema.hpp
         StubServer.hpp
         TestCertificate.hpp

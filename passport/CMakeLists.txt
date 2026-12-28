@@ -1,10 +1,12 @@
 # Паспорта модулей (D-088): каталог модулей сверяется с программой до того, как загружен их код. Для
 # сервера и клиента. Модулям эта библиотека не нужна, поэтому она остаётся внутри программ (D-118).
 add_library(platform_passport STATIC
+    include/platform/passport/FileHash.hpp
     include/platform/passport/KeyValueText.hpp
     include/platform/passport/ModuleCatalog.hpp
     include/platform/passport/ModuleLoader.hpp
     include/platform/passport/Passport.hpp
+    src/FileHash.cpp
     src/KeyValueText.cpp
     src/ModuleCatalog.cpp
     src/ModuleLoader.cpp

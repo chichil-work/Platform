@@ -13,13 +13,15 @@ namespace platform::server {
 struct ServerProcess {
     int id = 0; // 0 - неизвестен: сервер прежней версии, или СУБД скрыла имя подключения
     std::string host;
+    // Версия поставки. Пусто - сборка разработчика, или не поместилась в имя подключения.
+    std::string delivery = {};
     bool local = false; // работает на этой машине
     // Когда занял список баз: при запуске или после потери связи с PostgreSQL.
     std::optional<kernel::DateTime> since = std::nullopt;
 };
 
-// Имя подключения для этого процесса.
-std::string processConnectionName();
+// Имя подключения для этого процесса. delivery - версия поставки или пусто.
+std::string processConnectionName(const std::string& delivery = {});
 ServerProcess parseConnectionName(const std::string& name);
 
 // Файл, в который процесс этой машины пишет вывод. Пусто - пишет не в файл, или его не узнать.

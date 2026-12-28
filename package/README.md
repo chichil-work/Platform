@@ -106,6 +106,26 @@ echo 'modules = example' > ~/platform-dev/infobases/demo.conf
 
 Из заголовков чужого модуля берут имена Record и ключи полей, а вызвать его функции нельзя: сборка остановится на `undefined reference`.
 
+## Выпустить модуль
+
+Архив модуля — библиотеки, паспорт и открытые заголовки, для каждой среды свой. С ним собирают модули, которые зависят от вашего. Сначала модуль ставится в пустой каталог, потом упаковывается. `СИСТЕМА` — `ubuntu-24.04`, `ubuntu-26.04` или `windows-release`:
+
+```bash
+cmake --install build --prefix "$PWD/build/installed"
+cmake -DINSTALLED=build/installed -DSYSTEM=СИСТЕМА -DOUTPUT=build/archives \
+  -P ПАКЕТ/lib/cmake/Platform/PackModules.cmake
+```
+
+Администратору нужен архив для поставки: в нём модуль сразу и для сервера, и для клиентов под обе ОС. Соберите три архива в одном месте. `SERVER` — для той Ubuntu, на которой работает сервер, `LINUX_CLIENT` — всегда для 24.04, такой клиент работает и на 26.04:
+
+```bash
+cmake -DSERVER=acme-1.0.0-ubuntu-26.04.tar.gz -DLINUX_CLIENT=acme-1.0.0-ubuntu-24.04.tar.gz \
+  -DWINDOWS_CLIENT=acme-1.0.0-windows-release.zip -DOUTPUT=. \
+  -P ПАКЕТ/lib/cmake/Platform/BuildDelivery.cmake
+```
+
+Получится `acme-1.0.0-ubuntu-26.04-delivery.tar.gz`. Администратор распаковывает его поверх поставки платформы и проверяет командой `check-delivery`. Серверная часть модуля на компьютеры пользователей не попадает.
+
 ## Проверка на ошибки памяти
 
 Пакет с `asan` в имени собран с AddressSanitizer и UndefinedBehaviorSanitizer. Модуль с ним собирается так же, нужные флаги включатся сами. Для работы такой пакет слишком медленный.

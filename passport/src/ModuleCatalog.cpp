@@ -1,14 +1,11 @@
 #include <platform/kernel/ModuleEntry.hpp>
+#include <platform/passport/FileHash.hpp>
 #include <platform/passport/ModuleCatalog.hpp>
 
-#include <openssl/evp.h>
-
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <fstream>
 #include <map>
-#include <memory>
 #include <sstream>
 #include <system_error>
 #include <utility>
@@ -18,36 +15,6 @@ namespace platform::passport {
 namespace {
 
 constexpr const char* kPlatformName = "platform";
-
-// SHA-256 файла шестнадцатеричными цифрами. nullopt - файл не прочитан.
-std::optional<std::string> fileHash(const std::filesystem::path& path) {
-    std::ifstream file(path, std::ios::binary);
-    const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(),
-                                                                          &EVP_MD_CTX_free);
-    if (!file || !context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1) {
-        return std::nullopt;
-    }
-    std::vector<char> buffer(64 * 1024);
-    while (file) {
-        file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
-        if (EVP_DigestUpdate(context.get(), buffer.data(),
-                             static_cast<std::size_t>(file.gcount())) != 1) {
-            return std::nullopt;
-        }
-    }
-    std::array<unsigned char, EVP_MAX_MD_SIZE> digest{};
-    unsigned int size = 0;
-    if (file.bad() || EVP_DigestFinal_ex(context.get(), digest.data(), &size) != 1) {
-        return std::nullopt;
-    }
-    constexpr std::string_view kDigits = "0123456789abcdef";
-    std::string text;
-    for (std::size_t i = 0; i < size; ++i) {
-        text += kDigits[digest.at(i) >> 4U];
-        text += kDigits[digest.at(i) & 0x0FU];
-    }
-    return text;
-}
 
 // "kernel:0123 compiler:gnu-13" по частям.
 std::map<std::string, std::string> keyParts(const std::string& key) {
@@ -170,7 +137,7 @@ private:
     }
 
     static void checkFile(CatalogModule& module, const ModuleLibrary& library) {
-        const std::optional<std::string> hash = fileHash(module.folder / library.file);
+        const std::optional<std::string> hash = fileSha256(module.folder / library.file);
         if (!hash) {
             module.problems.push_back("файл " + library.file + " не прочитан");
         } else if (*hash != library.sha256) {

@@ -46,6 +46,8 @@ constexpr const char* kHelp =
     "      --force                             завершить сразу, если он не отвечает\n"
     "  platform_server check-modules           показать модули сервера и чем не подходят те,\n"
     "                                          которые он не загрузил\n"
+    "  platform_server check-delivery          проверить поставку: целы ли файлы сервера и\n"
+    "                                          клиентов, все ли модули получат клиенты\n"
     "  platform_server create-infobase ИМЯ     создать информационную базу; её модули задаёт\n"
     "                                          файл infobases/ИМЯ.conf рядом с файлом настроек\n"
     "      --locale ЯЗЫК                       язык сортировки, по умолчанию ru-RU\n"
@@ -233,6 +235,40 @@ std::string localTime(std::chrono::system_clock::time_point time) {
     return text.str();
 }
 
+void printLines(const std::vector<std::string>& lines, std::ostream& output) {
+    for (const std::string& line : lines) {
+        output << "    " << line << '\n';
+    }
+}
+
+// "linux-x86_64 0.0.1-3fa9c12e, windows-x86_64 0.0.1-51b07d44"
+std::string clientVersions(const Delivery& delivery) {
+    std::vector<std::string> versions;
+    for (const DeliveredClient& client : delivery.clients) {
+        versions.push_back(client.target + ' ' + client.version);
+    }
+    return joined(versions, ", ");
+}
+
+// Печатает, что с поставкой. false - с такой работать нельзя.
+bool printDelivery(const Delivery& delivery, std::ostream& output, std::ostream& errors) {
+    if (!delivery.problems.empty()) {
+        errors << "Поставка " << delivery.folder.string() << " испорчена, сервер не запущен\n";
+        printLines(delivery.problems, errors);
+        errors << "Распакуйте архив платформы заново, в новый каталог\n";
+        return false;
+    }
+    if (!delivery.version.empty()) {
+        output << "Поставка: " << delivery.version << "\nКлиенты: " << clientVersions(delivery)
+               << '\n';
+    }
+    if (!delivery.warnings.empty()) {
+        output << "Модули, которых не получат клиенты:\n";
+        printLines(delivery.warnings, output);
+    }
+    return true;
+}
+
 int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::ostream& output,
               std::ostream& errors) {
     const Settings& settings = environment.settings;
@@ -241,6 +277,10 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
            << (settings.loaded ? settings.path
                                : "файла " + settings.path + " нет, значения по умолчанию")
            << '\n';
+    const Delivery* const delivery = environment.delivery.get();
+    if (delivery != nullptr && !printDelivery(*delivery, output, errors)) {
+        return 1;
+    }
     // Объявлена раньше баз: отпускается после них. Дальше ею владеет реестр.
     std::unique_ptr<storage::Connection> serverLock = manager.lockServer();
     if (!serverLock) {
@@ -278,7 +318,8 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
                               std::move(serverLock), log);
     std::unique_ptr<NetworkServer> network;
     if (settings.network.enabled()) {
-        network = std::make_unique<NetworkServer>(settings.network, registry, log);
+        network = std::make_unique<NetworkServer>(settings.network, registry, log,
+                                                  NetworkTimeouts{}, environment.delivery);
     }
     const std::string started = "Сервер работает, открыто баз: " + std::to_string(openCount) +
                                 ", " + processText(parseConnectionName(processConnectionName()));
@@ -297,7 +338,9 @@ int runServer(InfobaseManager& manager, const RunEnvironment& environment, std::
             environment.background->detach();
             detached = true;
         }
-        log(started + ", сборка " + std::string(kernel::version()));
+        log(started + (delivery != nullptr && !delivery->version.empty()
+                           ? ", поставка " + delivery->version
+                           : ", сборка " + std::string(kernel::version())));
         log(access);
     }
     environment.waitForStop();
@@ -323,6 +366,9 @@ int showStatus(InfobaseManager& manager, std::ostream& output) {
                       server->since->timePoint()));
     }
     output << '\n';
+    if (!server->delivery.empty()) {
+        output << "Поставка: " << server->delivery << '\n';
+    }
     std::vector<std::string> open;
     std::vector<std::string> closed;
     for (const Infobase& infobase : manager.list()) {
@@ -400,8 +446,8 @@ int backupInfobase(const std::string& name, const std::string& file, InfobaseMan
 void printBackup(const BackupContents& contents, std::ostream& output) {
     const BackupHeader& header = contents.header;
     output << "    копия базы " << header.infobase << " от " << header.createdAt << ", сборка "
-           << header.platformVersion << ", таблиц: " << contents.tables.size()
-           << ", строк: " << contents.rows << '\n';
+           << (header.delivery.empty() ? header.platformVersion : header.delivery)
+           << ", таблиц: " << contents.tables.size() << ", строк: " << contents.rows << '\n';
 }
 
 int restoreInfobase(const std::string& name, const std::string& file, DataLossPolicy policy,
@@ -729,6 +775,35 @@ int checkModules(const InstalledModules& installed, std::ostream& output) {
         std::all_of(installed.catalog.modules.begin(), installed.catalog.modules.end(),
                     [](const passport::ModuleReport& report) { return report.problems.empty(); });
     return usable ? 0 : 1;
+}
+
+int checkDelivery(const Delivery& delivery, std::ostream& output) {
+    output << "Поставка: " << delivery.folder.string() << '\n';
+    if (!delivery.problems.empty()) {
+        output << "Испорчена:\n";
+        printLines(delivery.problems, output);
+        return 1;
+    }
+    if (delivery.version.empty()) {
+        output << "Это не поставка, а пакет или сборка разработчика: файла SHA256SUMS здесь нет.\n"
+                  "Клиентов сервер отсюда не раздаёт\n";
+        return 1;
+    }
+    output << "Версия " << delivery.version << ", файлы целы\n";
+    for (const DeliveredClient& client : delivery.clients) {
+        std::uint64_t bytes = 0;
+        for (const DeliveredFile& file : client.files) {
+            bytes += file.size;
+        }
+        output << "Клиент " << client.target << ' ' << client.version
+               << ": файлов: " << client.files.size() << ", " << sizeText(bytes) << '\n';
+    }
+    if (!delivery.warnings.empty()) {
+        output << "Модули, которых не получат клиенты:\n";
+        printLines(delivery.warnings, output);
+        return 1;
+    }
+    return 0;
 }
 
 void printModuleProblems(const InstalledModules& installed, std::ostream& errors) {

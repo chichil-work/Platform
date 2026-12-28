@@ -1,6 +1,6 @@
 set(protoRoot "${CMAKE_CURRENT_SOURCE_DIR}/proto")
 set(generatedRoot "${CMAKE_CURRENT_BINARY_DIR}/generated")
-set(protoNames envelope records server_info)
+set(protoNames delivery envelope records server_info)
 set(protoFiles "")
 set(generatedFiles "")
 foreach(name IN LISTS protoNames)

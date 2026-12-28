@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Delivery.hpp"
 #include "InfobaseManager.hpp"
 #include <platform/kernel/ChangeSet.hpp>
 #include <platform/kernel/RecordList.hpp>
@@ -30,6 +31,9 @@ public:
 // Неотправленные уведомления соединения: (Record, id) и самая новая версия.
 using ChangeQueue = std::map<std::pair<std::string, kernel::Uuid>, std::int64_t>;
 
+// Файлы - клиента под ОС target. Нет поставки или такого клиента в ней - только номер версии.
+void setServerInfo(protocol::v1::Envelope& reply, const std::string& target,
+                   const Delivery* delivery);
 void setHandshakeAccepted(protocol::v1::Envelope& reply, const OpenInfobase& infobase);
 void setError(protocol::v1::Envelope& reply, protocol::ErrorCode code, const std::string& message);
 

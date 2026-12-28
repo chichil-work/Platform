@@ -114,6 +114,7 @@ void toProto(const storage::TableDefinition& table, pb::TableStart& start) {
 void toProto(const BackupHeader& header, pb::Header& target) {
     target.set_format(header.format);
     target.set_platform_version(header.platformVersion);
+    target.set_delivery(header.delivery);
     target.set_source_engine(header.sourceEngine);
     target.set_infobase(header.infobase);
     target.set_locale(header.locale);
@@ -129,6 +130,7 @@ BackupHeader fromProto(const pb::Header& header) {
     BackupHeader result;
     result.format = header.format();
     result.platformVersion = header.platform_version();
+    result.delivery = header.delivery();
     result.sourceEngine = header.source_engine();
     result.infobase = header.infobase();
     result.locale = header.locale();

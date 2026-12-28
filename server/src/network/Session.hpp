@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ConnectionPool.hpp"
+#include "Delivery.hpp"
 #include "InfobaseRegistry.hpp"
 #include "Login.hpp"
 #include "NetworkServer.hpp"
@@ -32,12 +33,14 @@ namespace platform::server {
 
 class Session;
 
-// Общее для всех соединений сервера. Всё, кроме log, workers и registry, - только из потока
-// сети.
+// Общее для всех соединений сервера. Всё, кроме log, workers, registry и delivery, - только из
+// потока сети.
 struct SessionContext {
     InfobaseRegistry& registry;
     NetworkServer::Log log;
     NetworkTimeouts timeouts;
+    // nullptr - клиентов сервер не раздаёт.
+    std::shared_ptr<const Delivery> delivery = nullptr;
     // Базы, у которых сейчас есть сессии.
     ServedInfobases served = {};
     // Общие потоки: открытие закрытой базы и проверка пароля (D-083). Создаёт start.
@@ -94,6 +97,8 @@ private:
     boost::asio::awaitable<void> waitForWriter();
 
     boost::asio::awaitable<protocol::v1::Envelope> answer(const protocol::v1::Envelope& request);
+    boost::asio::awaitable<void> readFilePart(const protocol::v1::FilePartRequest& request,
+                                              protocol::v1::Envelope& reply);
     boost::asio::awaitable<void> handshake(const protocol::v1::Handshake& request,
                                            protocol::v1::Envelope& reply);
     boost::asio::awaitable<void> login(const protocol::v1::Auth& request,
@@ -131,7 +136,8 @@ private:
     SessionContext& server_;
     protocol::MessageChannel channel_;
     boost::asio::steady_timer delay_;
-    // До входа срок общий на всё: отказы и Ping его не продлевают.
+    // До входа срок общий на всё: отказы и Ping его не продлевают. После каждой части файла он
+    // начинается заново: клиент качается дольше.
     std::chrono::steady_clock::time_point greetingDeadline_;
     // Выбирается в Handshake.
     std::shared_ptr<ServedInfobase> infobase_;

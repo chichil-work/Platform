@@ -91,8 +91,22 @@ private:
     std::vector<kernel::ValidationError> errors_;
 };
 
+// Файл клиента в поставке сервера.
+struct DeliveryFile {
+    // От каталога, в котором лежит bin клиента, через "/".
+    std::string path;
+    std::uint64_t size = 0;
+    // 32 байта.
+    std::string sha256;
+};
+
 struct ServerInfo {
     std::string platformVersion;
+    // Версия клиента под эту ОС в поставке сервера, например "1.4.2-3fa9c12e" (D-139). Пусто -
+    // сервер клиентов не раздаёт.
+    std::string clientVersion = {};
+    // Из каких файлов этот клиент состоит.
+    std::vector<DeliveryFile> files = {};
 };
 
 // Пользователь, который вошёл.

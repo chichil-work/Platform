@@ -64,6 +64,8 @@ key = @PLATFORM_KERNEL_KEY@
 install(FILES
     "${CMAKE_BINARY_DIR}/package-files/PlatformConfig.cmake"
     "${CMAKE_BINARY_DIR}/package-files/PlatformConfigVersion.cmake"
+    cmake/BuildDelivery.cmake
+    cmake/PackModules.cmake
     cmake/PlatformBuildKey.cmake
     cmake/PlatformCompiler.cmake
     cmake/PlatformLibraries.cmake
@@ -72,6 +74,7 @@ install(FILES
     cmake/PlatformSanitizers.cmake
     cmake/PlatformWarnings.cmake
     cmake/WriteModulePassport.cmake
+    package/DeliveryReadme.md
     DESTINATION ${cmakeDir}
 )
 install(FILES "${CMAKE_BINARY_DIR}/package-files/platform.txt" package/README.md DESTINATION .)

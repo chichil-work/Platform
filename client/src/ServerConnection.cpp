@@ -224,6 +224,10 @@ ServerInfo ServerConnection::serverInfo() {
     return readServerInfo(state_->request(serverInfoRequest()));
 }
 
+std::string ServerConnection::readFilePart(const DeliveryFile& file, std::uint64_t offset) {
+    return client::readFilePart(state_->request(filePartRequest(file, offset)));
+}
+
 OpenedInfobase ServerConnection::openInfobase(const std::string& name, const SchemaOf& schemaOf) {
     // Сервер другой версии может не понять Handshake, а ServerInfo не меняется никогда.
     requireSameVersion(serverInfo());

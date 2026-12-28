@@ -40,6 +40,8 @@ add_library(platform_server_core STATIC
     src/ConfiguredModules.hpp
     src/ConnectionPool.cpp
     src/ConnectionPool.hpp
+    src/Delivery.cpp
+    src/Delivery.hpp
     src/Fetch.cpp
     src/Fetch.hpp
     src/History.cpp

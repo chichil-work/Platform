@@ -1,13 +1,17 @@
 #include "Requests.hpp"
 
+#include "OwnFiles.hpp"
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/Version.hpp>
+#include <platform/passport/FileHash.hpp>
+#include <platform/passport/ModuleLoader.hpp>
 #include <platform/protocol/Protocol.hpp>
 #include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/UuidBytes.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <mutex>
 #include <utility>
 
 namespace platform::client {
@@ -17,6 +21,8 @@ namespace v1 = protocol::v1;
 namespace {
 
 constexpr std::size_t kDraftKeyBytes = 32;
+// Сколько цифр хеша видно в версии поставки, как у сервера.
+constexpr std::size_t kShownDigits = 8;
 
 void require(bool expected) {
     if (!expected) {
@@ -60,13 +66,23 @@ void throwIfRefused(const v1::Envelope& reply) {
 
 v1::Envelope serverInfoRequest() {
     v1::Envelope message;
-    message.mutable_server_info_request();
+    message.mutable_server_info_request()->set_target(PLATFORM_CLIENT_TARGET);
     return message;
 }
 
 ServerInfo readServerInfo(const v1::Envelope& reply) {
     require(reply.has_server_info());
-    return {reply.server_info().platform_version()};
+    const v1::ServerInfo& message = reply.server_info();
+    ServerInfo info{message.platform_version()};
+    if (message.delivery_hash().empty()) {
+        return info;
+    }
+    info.clientVersion = message.platform_version() + "-" +
+                         passport::toHex(message.delivery_hash()).substr(0, kShownDigits);
+    for (const v1::DeliveryFile& file : message.files()) {
+        info.files.push_back({file.path(), file.size(), file.sha256()});
+    }
+    return info;
 }
 
 void requireSameVersion(const ServerInfo& server) {
@@ -76,6 +92,37 @@ void requireSameVersion(const ServerInfo& server) {
                           "Версия клиента " + version + ", а сервера " + server.platformVersion +
                               ": нужен клиент той же версии");
     }
+    if (server.clientVersion.empty()) {
+        return;
+    }
+    // Читать все свои файлы при каждом подключении незачем: у запущенной программы они те же.
+    static std::mutex mutex;
+    static std::string checked;
+    const std::lock_guard lock(mutex);
+    if (checked == server.clientVersion) {
+        return;
+    }
+    if (const std::optional<std::string> file =
+            differentFile(passport::programRoot(), server.files)) {
+        throw ServerError(protocol::ErrorCode::VersionMismatch,
+                          "Этот клиент не из поставки сервера: другой файл " + *file +
+                              ". Нужен клиент " + server.clientVersion +
+                              " из её каталога clients/" + PLATFORM_CLIENT_TARGET);
+    }
+    checked = server.clientVersion;
+}
+
+v1::Envelope filePartRequest(const DeliveryFile& file, std::uint64_t offset) {
+    v1::Envelope message;
+    v1::FilePartRequest& request = *message.mutable_file_part_request();
+    request.set_sha256(file.sha256);
+    request.set_offset(offset);
+    return message;
+}
+
+std::string readFilePart(const v1::Envelope& reply) {
+    require(reply.has_file_part());
+    return reply.file_part().data();
 }
 
 v1::Envelope handshakeRequest(const std::string& infobase) {

@@ -28,6 +28,8 @@ message Header {
   // Время начала копии в UTC: "2026-12-20T10:20:30.123456Z".
   string created_at = 6;
   repeated Module modules = 7;
+  // Версия поставки сервера. Пусто - сборка разработчика.
+  string delivery = 8;
 }
 
 message Column {

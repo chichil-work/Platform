@@ -34,6 +34,8 @@ struct BackupModule {
 struct BackupHeader {
     std::uint32_t format = kBackupFormat;
     std::string platformVersion;
+    // Версия поставки. Пусто - сборка разработчика.
+    std::string delivery = {};
     // "postgresql".
     std::string sourceEngine;
     std::string infobase;

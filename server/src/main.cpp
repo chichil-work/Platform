@@ -1,6 +1,7 @@
 #include "BackgroundRun.hpp"
 #include "CommandLine.hpp"
 #include "ConfiguredModules.hpp"
+#include "Delivery.hpp"
 #include "InfobaseManager.hpp"
 #include "InstalledModules.hpp"
 #include "Settings.hpp"
@@ -94,6 +95,16 @@ int main(int argc, char* argv[]) {
         if (arguments == std::vector<std::string>{"check-modules"}) {
             return platform::server::checkModules(installed, std::cout);
         }
+        // Остальным командам версия поставки не нужна, а читать пришлось бы её всю.
+        std::shared_ptr<const platform::server::Delivery> delivery;
+        if (!arguments.empty() && (arguments[0] == "run" || arguments[0] == "backup-infobase" ||
+                                   arguments[0] == "check-delivery")) {
+            delivery = std::make_shared<const platform::server::Delivery>(
+                platform::server::readDelivery(platform::passport::programRoot(), installed));
+        }
+        if (arguments == std::vector<std::string>{"check-delivery"}) {
+            return platform::server::checkDelivery(*delivery, std::cout);
+        }
         platform::server::printModuleProblems(installed, std::cerr);
         auto database = platform::storage::DatabaseServer::create(
             platform::storage::DatabaseEngine::PostgreSql, settings.postgres);
@@ -104,11 +115,13 @@ int main(int argc, char* argv[]) {
         platform::server::InfobaseManager manager(
             std::move(database),
             std::make_unique<platform::server::ConfiguredModules>(
-                platform::server::infobasesFolder(settings), std::move(installed)));
+                platform::server::infobasesFolder(settings), std::move(installed)),
+            platform::server::kDefaultCatalog, delivery ? delivery->version : std::string());
         const std::string configuredLog = settings.log;
         platform::server::RunEnvironment environment{.settings = std::move(settings),
                                                      .waitForStop = waitForTerminationSignal,
-                                                     .readPassword = readPassword};
+                                                     .readPassword = readPassword,
+                                                     .delivery = delivery};
         const auto execute = [&] {
             return platform::server::runCommand(arguments, manager, std::cout, std::cerr,
                                                 environment);

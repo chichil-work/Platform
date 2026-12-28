@@ -1,5 +1,6 @@
 # Тест пакета платформы: создаёт его, распаковывает и собирает с ним пример модуля, как это сделал
-# бы прикладной разработчик. Потом спрашивает сервер из пакета, годен ли модуль.
+# бы прикладной разработчик. Потом спрашивает сервер из пакета, годен ли модуль, и собирает из
+# архивов поставку с ним (D-139).
 #   cmake -DBUILD_DIR=... -DPACKAGE_NAME=... -DCPACK=... -DGENERATOR=... -DCOMPILER=...
 #         -DBUILD_TYPE=... -P CheckPackage.cmake
 cmake_minimum_required(VERSION 3.22)
@@ -64,4 +65,47 @@ if(EXISTS "${platform}/bin/platform_server")
     if(NOT output MATCHES "example 1\\.0\\.0: годен")
         message(FATAL_ERROR "Сервер из пакета не принял модуль:\n${output}")
     endif()
+endif()
+
+# Архив модуля.
+set(scripts "${platform}/lib/cmake/Platform")
+run("${CMAKE_COMMAND}" --install "${work}/build" --prefix "${work}/installed")
+run("${CMAKE_COMMAND}" "-DINSTALLED=${work}/installed" -DSYSTEM=test "-DOUTPUT=${work}/archives"
+    -P "${scripts}/PackModules.cmake")
+set(module "${work}/archives/example-1.0.0-test.tar.gz")
+if(NOT EXISTS "${platform}/bin/platform_server")
+    if(NOT EXISTS "${module}")
+        message(FATAL_ERROR "Нет архива ${module}")
+    endif()
+    return()
+endif()
+
+set(delivery "${work}/delivery")
+foreach(archive IN ITEMS "${archives}" "${module}")
+    run("${CMAKE_COMMAND}" "-DSERVER=${archive}" "-DLINUX_CLIENT=${archive}"
+        "-DOUTPUT=${work}/archives" -P "${scripts}/BuildDelivery.cmake")
+endforeach()
+file(ARCHIVE_EXTRACT INPUT "${work}/archives/${PACKAGE_NAME}-delivery.tar.gz" DESTINATION "${work}")
+file(RENAME "${work}/${PACKAGE_NAME}-delivery" "${delivery}")
+set(check "${delivery}/bin/platform_server" --config "${work}/server.conf" check-delivery)
+run(${check})
+if(NOT output MATCHES "файлы целы\nКлиент linux-x86_64 .*: файлов: 3,")
+    message(FATAL_ERROR "Поставка не та:\n${output}")
+endif()
+string(REGEX MATCH "Версия [^,]+" empty "${output}")
+
+# Модуль распаковывают поверх поставки, без верхнего каталога архива.
+file(ARCHIVE_EXTRACT INPUT "${work}/archives/example-1.0.0-test-delivery.tar.gz"
+    DESTINATION "${work}")
+file(COPY "${work}/example-1.0.0-test-delivery/" DESTINATION "${delivery}")
+run(${check})
+string(REGEX MATCH "Версия [^,]+" filled "${output}")
+if(NOT output MATCHES "файлов: 5," OR filled STREQUAL empty)
+    message(FATAL_ERROR "Модуль не попал в поставку:\n${output}")
+endif()
+
+file(APPEND "${delivery}/clients/linux-x86_64/bin/platform_client" "лишнее")
+execute_process(COMMAND ${check} RESULT_VARIABLE result OUTPUT_VARIABLE output)
+if(result EQUAL 0 OR NOT output MATCHES "clients/linux-x86_64/bin/platform_client испорчен")
+    message(FATAL_ERROR "Испорченный файл не замечен:\n${output}")
 endif()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Delivery.hpp"
 #include "InfobaseManager.hpp"
 #include "InstalledModules.hpp"
 #include "Settings.hpp"
@@ -7,6 +8,7 @@
 #include <chrono>
 #include <functional>
 #include <iosfwd>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,6 +37,8 @@ struct RunEnvironment {
     std::chrono::milliseconds stopTimeout = std::chrono::seconds(30);
     // Пусто - run работает в терминале.
     std::optional<Background> background = std::nullopt;
+    // Поставка, из которой запущен сервер. nullptr - run раздаёт только номер версии.
+    std::shared_ptr<const Delivery> delivery = nullptr;
 };
 
 // Выполняет команду администратора и возвращает код завершения процесса: 0 - успех.
@@ -46,6 +50,9 @@ int runCommand(const std::vector<std::string>& arguments, InfobaseManager& manag
 // Команда check-modules (D-088): какие модули сервер загрузит, а какие нет и почему. PostgreSQL ей
 // не нужен. Возвращает код завершения: 0 - годны все.
 int checkModules(const InstalledModules& installed, std::ostream& output);
+// Команда check-delivery (D-139): цела ли поставка и какие клиенты в ней есть. PostgreSQL ей не
+// нужен. Возвращает код завершения: 0 - цела, и клиенты получат все модули сервера.
+int checkDelivery(const Delivery& delivery, std::ostream& output);
 // Только негодные модули: предупреждение перед остальными командами.
 void printModuleProblems(const InstalledModules& installed, std::ostream& errors);
 

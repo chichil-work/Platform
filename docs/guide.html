@@ -719,6 +719,16 @@ cmake --build --preset asan &amp;&amp; ctest --preset asan</pre>
   <h3 id="modules-ci">CI модулей</h3>
   <p>Проверяет модули на обеих Ubuntu и в Windows, с двумя платформами: с последней выпущенной и с предварительным пакетом. Пока выпущенной версии нет, задания <code>Platform release</code> ничего не собирают и пишут об этом. Идёт после каждого push и раз в неделю, а кнопкой <code>Run workflow</code> — когда угодно. Секреты ему не нужны: пакеты лежат в открытом репозитории <code>platform-releases</code> того же владельца. Другое место задаёт переменная <code>RELEASES_REPOSITORY</code>.</p>
   <p>CI платформы модули не собирает. Не сломала ли правка API наш <code>trade</code>, показывает CI модулей: после такой правки запустите его кнопкой.</p>
+  <p>После зелёного push в <code>main</code> CI заменяет в этом же репозитории предварительный релиз <code>dev</code>: архивы модулей, собранные с предварительной платформой. Вышел новый предварительный пакет платформы — запустите CI модулей кнопкой, иначе архивы к нему не подойдут.</p>
+  <h3 id="modules-release">Выпустить модуль</h3>
+  <p>Нужна хотя бы одна выпущенная версия платформы: модуль собирается с последней из них.</p>
+  <ol>
+    <li>Номер — в <code>ИМЯ/CMakeLists.txt</code>, строка <code>VERSION</code>. Отправьте его в <code>main</code> и дождитесь зелёного CI.</li>
+    <li>Поставьте метку «модуль, <code>-v</code>, номер»:
+      <pre>git tag trade-v2.0.0
+git push origin trade-v2.0.0</pre></li>
+  </ol>
+  <p>CI сверит метку с номером и создаст релиз модуля. Архивы с <code>-delivery</code> — в <a href="admin.html#delivery">поставку</a>, остальные — для сборки модулей, которые зависят от этого. Выпущенный релиз не заменяется.</p>
   <h3 id="modules-debug">Отладка с модулями</h3>
   <p>Сервер и клиент из каталога сборки ищут модули в её <code>lib/modules</code>. Чтобы запустить под отладчиком сборку <code>debug</code>, поставьте туда модули, собранные тоже в <code>debug</code>: тогда точки останова сработают и в них.</p>
   <pre>cmake --install build/debug --prefix ПУТЬ_К_ПЛАТФОРМЕ/build/debug</pre>
@@ -748,6 +758,11 @@ cmake --build --preset asan &amp;&amp; ctest --preset asan</pre>
   <p>После каждого зелёного push в <code>dev</code> CI заменяет файлы релиза <code>dev</code>. Ссылки на них не меняются:</p>
   <pre>https://github.com/ВЛАДЕЛЕЦ/platform-releases/releases/download/dev/platform-dev-ubuntu-24.04.tar.gz</pre>
   <p>Из какого коммита он собран, видно в описании релиза и в файле <code>platform.txt</code> внутри.</p>
+  <h3 id="package-delivery">Поставка для администратора</h3>
+  <p>Рядом с пакетами в каждом релизе лежат два архива с <code>-delivery</code> в имени, для Ubuntu 24.04 и 26.04: сервер и клиенты под обе ОС, без заголовков (D-139). CI собирает их из пакетов и проверяет командой <code>check-delivery</code>. Как их ставить — в <a href="admin.html#delivery">руководстве администратора</a>. Собрать поставку самому из трёх пакетов, каталог для результата — последний параметр:</p>
+  <pre>cmake -DSERVER=platform-dev-ubuntu-24.04.tar.gz -DLINUX_CLIENT=platform-dev-ubuntu-24.04.tar.gz \
+  -DWINDOWS_CLIENT=platform-dev-windows-release.zip -DOUTPUT="$PWD" -P cmake/BuildDelivery.cmake</pre>
+  <p>Клиент для Linux берётся из пакета для 24.04 и для сервера на 26.04. Без <code>WINDOWS_CLIENT</code> получится поставка только с клиентом для Linux. Пакеты должны быть одной версии и из одного коммита, иначе сценарий откажет.</p>
   <h3 id="package-release">Выпустить версию</h3>
   <ol>
     <li>Номер — в <code>CMakeLists.txt</code>, строка <code>project(Platform VERSION …)</code>. Третье число — исправление, открытые заголовки <code>kernel</code> и <code>storage</code> при этом не меняются. Изменились — увеличьте второе.</li>

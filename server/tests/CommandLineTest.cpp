@@ -3,6 +3,7 @@
 #include "BackgroundRun.hpp"
 #include "BackupFile.hpp"
 #include "InfobaseTest.hpp"
+#include "TestDelivery.hpp"
 #include "TestFolder.hpp"
 #include <platform/kernel/PlatformModule.hpp>
 #include <platform/kernel/SchemaBuilder.hpp>
@@ -32,6 +33,7 @@ using platform::kernel::FieldType;
 using platform::server::BackupContents;
 using platform::server::BackupError;
 using platform::server::Configuration;
+using platform::server::Delivery;
 using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
 using platform::server::readBackup;
@@ -40,6 +42,7 @@ using platform::server::RunEnvironment;
 using platform::server::runInBackground;
 using platform::server::test::InfobaseTest;
 using platform::server::test::SameModules;
+using platform::server::test::TestDelivery;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
 
@@ -468,6 +471,38 @@ TEST_F(InfobaseTest, RunWaitsForUpdateThenHoldsInfobase) {
         << other.errors;
 
     EXPECT_EQ(run({"update-infobase", name_}, manager(second)).code, 0);
+}
+
+// Версию поставки видно в status, даже если его спросили у программы из другой, и в копии. С
+// испорченной поставкой сервер не запускается (D-139).
+TEST_F(InfobaseTest, ServerShowsDelivery) {
+    const TestDelivery folder;
+    RunEnvironment environment;
+    environment.delivery = std::make_shared<const Delivery>(folder.read());
+    const std::string& version = environment.delivery->version;
+    const auto delivered = [&] {
+        return manager(std::make_unique<SameModules>(Configuration{firstVersion(), {}}), version);
+    };
+    Result status;
+    environment.waitForStop = [&] { status = run({"status"}, manager()); };
+    const Result running = run({"run"}, delivered(), environment);
+    EXPECT_EQ(running.code, 0) << running.errors;
+    EXPECT_TRUE(contains(running.output, "Поставка: " + version + "\nКлиенты: linux-x86_64 "))
+        << running.output;
+    EXPECT_TRUE(contains(status.output, "Поставка: " + version + '\n')) << status.output;
+
+    manager(firstVersion()).create(name_);
+    const TestFolder copies;
+    const std::string file = (copies.path() / "copy.backup").string();
+    ASSERT_EQ(run({"backup-infobase", name_, file}, delivered()).code, 0);
+    EXPECT_TRUE(contains(run({"restore-infobase", name_, file}, manager(firstVersion())).output,
+                         "сборка " + version + ", таблиц"));
+
+    folder.write("bin/platform_server", "испорчен");
+    environment.delivery = std::make_shared<const Delivery>(folder.read());
+    const Result refused = run({"run"}, manager(), environment);
+    EXPECT_EQ(refused.code, 1);
+    EXPECT_TRUE(contains(refused.errors, "bin/platform_server испорчен")) << refused.errors;
 }
 
 // Сервер уходит в фон, его видно по status и останавливают через stop (D-113).

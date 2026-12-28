@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Delivery.hpp"
 #include "InfobaseManager.hpp"
 #include "InfobaseRegistry.hpp"
 #include "Settings.hpp"
@@ -32,6 +33,8 @@ struct NetworkTimeouts {
     // На отправку ответа до входа и последнего ответа перед закрытием соединения: клиент может его
     // не читать.
     std::chrono::milliseconds reply = std::chrono::seconds(10);
+    // На отправку одной части файла клиенту, который ещё не вошёл (D-121).
+    std::chrono::milliseconds filePart = std::chrono::seconds(60);
 };
 
 // Принимает клиентов по TCP + TLS. Соединения обслуживает один поток. Запросы к базе идут в её
@@ -41,9 +44,11 @@ public:
     // Строка в вывод сервера. Вызывается из разных потоков.
     using Log = std::function<void(const std::string&)>;
 
-    // Занимает адрес и читает сертификат: NetworkError. registry должен жить дольше.
+    // Занимает адрес и читает сертификат: NetworkError. registry должен жить дольше. delivery -
+    // клиенты, которых сервер раздаёт; nullptr - никаких.
     NetworkServer(const NetworkSettings& settings, InfobaseRegistry& registry, Log log,
-                  NetworkTimeouts timeouts = {});
+                  NetworkTimeouts timeouts = {},
+                  std::shared_ptr<const Delivery> delivery = nullptr);
     NetworkServer(const NetworkServer&) = delete;
     NetworkServer& operator=(const NetworkServer&) = delete;
     // Останавливает, если не остановлен.

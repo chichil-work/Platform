@@ -23,8 +23,12 @@ void throwIfRefused(const protocol::v1::Envelope& reply);
 
 protocol::v1::Envelope serverInfoRequest();
 ServerInfo readServerInfo(const protocol::v1::Envelope& reply);
-// Клиент другой версии не работает: ServerError с кодом VersionMismatch (D-071).
+// Клиент другой версии или не из поставки сервера не работает: ServerError с кодом VersionMismatch
+// (D-071, D-139).
 void requireSameVersion(const ServerInfo& server);
+
+protocol::v1::Envelope filePartRequest(const DeliveryFile& file, std::uint64_t offset);
+std::string readFilePart(const protocol::v1::Envelope& reply);
 
 protocol::v1::Envelope handshakeRequest(const std::string& infobase);
 // Собирает схему базы и сверяет её отпечаток: ServerError с кодом SchemaMismatch (D-064).

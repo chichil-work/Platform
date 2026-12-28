@@ -27,10 +27,14 @@ public:
     ServerConnection& operator=(const ServerConnection&) = delete;
     ~ServerConnection();
 
-    // Можно до Handshake.
+    // Можно до openInfobase.
     ServerInfo serverInfo();
+    // Байты файла из ServerInfo::files, начиная с offset; сколько их, решает сервер. Можно до
+    // входа. ServerError с кодом BadRequest - такого файла в поставке сервера нет.
+    std::string readFilePart(const DeliveryFile& file, std::uint64_t offset);
     // Сверяет версии, выбирает информационную базу и собирает её схему, один раз на соединение.
-    // Клиент другой версии не работает: ServerError с кодом VersionMismatch (D-071). Нет модуля
+    // Клиент другой версии или не из поставки сервера не работает: ServerError с кодом
+    // VersionMismatch (D-071, D-139). Нет модуля
     // базы или его описание другое - ServerError с кодом SchemaMismatch (D-064), соединение больше
     // не нужно.
     OpenedInfobase openInfobase(const std::string& name, const SchemaOf& schemaOf);

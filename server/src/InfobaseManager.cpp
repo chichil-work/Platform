@@ -266,9 +266,9 @@ std::string describeFailure(const InfobaseStatus& status) {
 
 InfobaseManager::InfobaseManager(std::unique_ptr<storage::DatabaseServer> server,
                                  std::unique_ptr<const InfobaseModules> modules,
-                                 std::string catalogDatabase)
+                                 std::string catalogDatabase, std::string delivery)
     : server_(std::move(server)), modules_(std::move(modules)),
-      catalogDatabase_(std::move(catalogDatabase)) {}
+      catalogDatabase_(std::move(catalogDatabase)), delivery_(std::move(delivery)) {}
 
 std::vector<Infobase> InfobaseManager::list() {
     const auto catalog = openCatalog();
@@ -372,6 +372,7 @@ BackupContents InfobaseManager::backup(const std::string& name, const std::files
     }
     BackupHeader header;
     header.platformVersion = std::string(kernel::version());
+    header.delivery = delivery_;
     header.sourceEngine = engineName(infobase.engine);
     header.infobase = infobase.name;
     header.locale = infobase.locale;
@@ -521,7 +522,7 @@ OpenedInfobase InfobaseManager::openOne(const Infobase& infobase, std::size_t po
 
 std::unique_ptr<storage::Connection> InfobaseManager::lockServer() {
     // Блокировка таблиц в служебной базе: её не берёт больше никто.
-    std::unique_ptr<storage::Connection> catalog = openCatalog(processConnectionName());
+    std::unique_ptr<storage::Connection> catalog = openCatalog(processConnectionName(delivery_));
     if (!catalog->tryLockTables()) {
         return nullptr;
     }

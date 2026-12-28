@@ -19,6 +19,8 @@ add_library(platform_client_core STATIC
     src/DelayedTask.hpp
     src/Drafts.cpp
     src/Drafts.hpp
+    src/OwnFiles.cpp
+    src/OwnFiles.hpp
     src/Requests.cpp
     src/Requests.hpp
     src/ServerConnection.cpp
@@ -32,6 +34,11 @@ target_include_directories(platform_client_core PUBLIC "${CMAKE_CURRENT_SOURCE_D
 target_link_libraries(platform_client_core
     PUBLIC platform::kernel platform::passport platform::protocol
     PRIVATE platform::transport OpenSSL::SSL OpenSSL::Crypto Threads::Threads
+)
+# Имя клиента в поставке сервера (D-139): ОС и процессор. Пока собирается только x86_64.
+string(TOLOWER "${CMAKE_SYSTEM_NAME}-x86_64" clientTarget)
+set_source_files_properties(src/Requests.cpp PROPERTIES
+    COMPILE_DEFINITIONS "PLATFORM_CLIENT_TARGET=\"${clientTarget}\""
 )
 platform_set_warnings(platform_client_core)
 platform_asio_sources(src/AsyncConnection.cpp src/Connect.cpp src/ServerConnection.cpp)

@@ -1,5 +1,7 @@
 #include "Replies.hpp"
 
+#include <platform/kernel/Version.hpp>
+#include <platform/passport/FileHash.hpp>
 #include <platform/protocol/Protocol.hpp>
 #include <platform/protocol/RecordMessages.hpp>
 #include <platform/protocol/UuidBytes.hpp>
@@ -47,6 +49,22 @@ std::vector<kernel::Uuid> readPostponedIds(const Ids& ids, std::size_t limit) {
 }
 
 } // namespace
+
+void setServerInfo(v1::Envelope& reply, const std::string& target, const Delivery* delivery) {
+    v1::ServerInfo& info = *reply.mutable_server_info();
+    info.set_platform_version(std::string(kernel::version()));
+    const DeliveredClient* const client = delivery == nullptr ? nullptr : delivery->find(target);
+    if (client == nullptr) {
+        return;
+    }
+    info.set_delivery_hash(passport::fromHex(client->hash));
+    for (const DeliveredFile& file : client->files) {
+        v1::DeliveryFile& added = *info.add_files();
+        added.set_path(file.path);
+        added.set_size(file.size);
+        added.set_sha256(passport::fromHex(file.sha256));
+    }
+}
 
 void setHandshakeAccepted(v1::Envelope& reply, const OpenInfobase& infobase) {
     v1::HandshakeAccepted& accepted = *reply.mutable_handshake_accepted();

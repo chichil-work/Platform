@@ -4,6 +4,7 @@ syntax = "proto3";
 
 package platform.protocol.v1;
 
+import "platform/protocol/delivery.proto";
 import "platform/protocol/records.proto";
 import "platform/protocol/server_info.proto";
 
@@ -37,8 +38,7 @@ message Error {
 message Ping {}
 message Pong {}
 
-// Выбор информационной базы. Первое сообщение соединения, раньше него - только ServerInfoRequest
-// и Ping.
+// Выбор информационной базы. Раньше него - только ServerInfoRequest, FilePartRequest и Ping.
 message Handshake {
   uint32 protocol_version = 1;
   string platform_version = 2;
@@ -410,5 +410,7 @@ message Envelope {
     History history = 33;
     FetchVersion fetch_version = 34;
     RecordVersion record_version = 35;
+    FilePartRequest file_part_request = 36;
+    FilePart file_part = 37;
   }
 }

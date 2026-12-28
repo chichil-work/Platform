@@ -60,7 +60,11 @@ int main(int argc, char* argv[]) {
         if (arguments.size() == 4 && arguments[0] == "server-info") {
             platform::client::ServerConnection connection(
                 {arguments[1], parsePort(arguments[2]), arguments[3]});
-            std::cout << "Platform server " << connection.serverInfo().platformVersion << '\n';
+            const platform::client::ServerInfo server = connection.serverInfo();
+            std::cout << "Platform server " << server.platformVersion << '\n';
+            if (!server.clientVersion.empty()) {
+                std::cout << "Клиент в поставке сервера: " << server.clientVersion << '\n';
+            }
             return 0;
         }
         if (arguments.size() == 6 && arguments[0] == "connect") {

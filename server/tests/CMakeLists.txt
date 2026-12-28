@@ -7,6 +7,7 @@ platform_add_test(
         ConfiguredModulesTest.cpp
         ConnectionPoolTest.cpp
         ConsoleClientTest.cpp
+        DeliveryTest.cpp
         InfobaseManagerTest.cpp
         InstalledModulesTest.cpp
         NetworkServerTest.cpp

@@ -35,9 +35,13 @@ std::string hostName() {
     return name.data();
 }
 
-std::string connectionName(int process) {
+// Имя машины важнее поставки: по нему stop отличает свой сервер от чужого.
+std::string connectionName(int process, const std::string& delivery) {
     const std::string name =
         std::string(kProgram) + ' ' + std::to_string(process) + ' ' + hostName();
+    if (!delivery.empty() && name.size() + 1 + delivery.size() <= kMaxConnectionName) {
+        return name + ' ' + delivery;
+    }
     return name.substr(0, kMaxConnectionName);
 }
 
@@ -105,8 +109,8 @@ private:
 
 } // namespace
 
-std::string processConnectionName() {
-    return connectionName(getpid());
+std::string processConnectionName(const std::string& delivery) {
+    return connectionName(getpid(), delivery);
 }
 
 ServerProcess parseConnectionName(const std::string& name) {
@@ -117,7 +121,8 @@ ServerProcess parseConnectionName(const std::string& name) {
         process.id <= 0) {
         return {};
     }
-    process.local = name == connectionName(process.id);
+    words >> process.delivery;
+    process.local = name == connectionName(process.id, process.delivery);
     return process;
 }
 

@@ -39,6 +39,9 @@ struct Infobase {
 // Язык новой базы, если он не задан.
 constexpr const char* kDefaultLocale = "ru-RU";
 
+// Служебная база со списком информационных баз.
+constexpr const char* kDefaultCatalog = "platform_catalog";
+
 enum class InfobaseState {
     // Таблицы в порядке, с базой можно работать.
     Ready,
@@ -170,9 +173,10 @@ struct OpenedInfobase {
 // Любая неудача - storage::StorageError.
 class InfobaseManager {
 public:
+    // delivery - версия поставки, она видна в status и в копиях. Пусто - сборка разработчика.
     InfobaseManager(std::unique_ptr<storage::DatabaseServer> server,
                     std::unique_ptr<const InfobaseModules> modules,
-                    std::string catalogDatabase = "platform_catalog");
+                    std::string catalogDatabase = kDefaultCatalog, std::string delivery = {});
 
     // По алфавиту.
     std::vector<Infobase> list();
@@ -281,6 +285,7 @@ private:
     std::shared_ptr<storage::DatabaseServer> server_;
     std::unique_ptr<const InfobaseModules> modules_;
     std::string catalogDatabase_;
+    std::string delivery_;
 };
 
 } // namespace platform::server

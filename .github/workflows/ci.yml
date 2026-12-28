@@ -186,6 +186,13 @@ jobs:
           pattern: package-*
           merge-multiple: true
 
+      # Библиотеки - для сервера из поставки: он сам её и проверяет.
+      - name: Build deliveries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libpqxx-dev libprotobuf-dev
+          bash .github/scripts/build-deliveries.sh packages
+
       - name: Publish
         env:
           GH_REPO: ${{ vars.RELEASES_REPOSITORY }}

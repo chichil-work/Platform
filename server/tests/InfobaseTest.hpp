@@ -53,8 +53,9 @@ protected:
     }
 
     // У каждой базы свой набор модулей.
-    InfobaseManager manager(std::unique_ptr<const InfobaseModules> modules) {
-        return InfobaseManager(server(), std::move(modules), catalog_);
+    InfobaseManager manager(std::unique_ptr<const InfobaseModules> modules,
+                            const std::string& delivery = {}) {
+        return InfobaseManager(server(), std::move(modules), catalog_, delivery);
     }
 
     std::string query(const std::string& infobase, const std::string& sql) {

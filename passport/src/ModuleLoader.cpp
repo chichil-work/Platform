@@ -59,8 +59,12 @@ const ModuleReport* CatalogReport::find(const std::string& name) const {
     return found == modules.end() ? nullptr : &*found;
 }
 
+std::filesystem::path programRoot() {
+    return programFile().parent_path().parent_path();
+}
+
 std::filesystem::path defaultModulesFolder() {
-    return programFile().parent_path().parent_path() / "lib" / "modules";
+    return programRoot() / "lib" / "modules";
 }
 
 CatalogReport loadCatalog(const std::filesystem::path& folder, const Host& host,

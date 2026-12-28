@@ -4,6 +4,7 @@
 #include "RunningServer.hpp"
 #include "SameSchema.hpp"
 #include "TestCertificate.hpp"
+#include "TestDelivery.hpp"
 #include "TestProxy.hpp"
 #include <platform/client/ServerConnection.hpp>
 #include <platform/kernel/PlatformModule.hpp>
@@ -28,6 +29,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <future>
 #include <memory>
@@ -41,8 +43,10 @@ using namespace std::chrono_literals;
 using platform::client::CommitConflict;
 using platform::client::CommitInvalid;
 using platform::client::ConnectionError;
+using platform::client::DeliveryFile;
 using platform::client::ServerConnection;
 using platform::client::ServerError;
+using platform::client::ServerInfo;
 using platform::client::User;
 using platform::client::test::sameSchema;
 using platform::client::test::TestCertificate;
@@ -69,6 +73,7 @@ using platform::protocol::RecordRef;
 using platform::protocol::SavedRecord;
 using platform::server::Configuration;
 using platform::server::DataLossPolicy;
+using platform::server::Delivery;
 using platform::server::InfobaseManager;
 using platform::server::InfobaseState;
 using platform::server::NetworkTimeouts;
@@ -76,6 +81,7 @@ using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
 using platform::server::test::SameModules;
+using platform::server::test::TestDelivery;
 using platform::server::test::TestProxy;
 using platform::storage::DatabaseEngine;
 using platform::storage::DatabaseServer;
@@ -125,6 +131,40 @@ TEST_F(InfobaseTest, ClientChoosesInfobase) {
     ServerConnection second(server.address());
     EXPECT_EQ(refusal([&] { second.openInfobase(name_, sameSchema(firstVersion())); }),
               ErrorCode::SchemaMismatch);
+}
+
+// Клиента скачивают до входа, и это может занять больше времени, чем дано на вход (D-121). Клиент
+// не из поставки сервера к базе не подключится (D-139).
+TEST_F(InfobaseTest, ClientDownloadsDelivery) {
+    const std::string program(600'000, 'x');
+    const TestDelivery folder(program);
+    const RunningServer server(manager(firstVersion()), {}, {500ms}, nullptr,
+                               std::make_shared<TestCertificate>(),
+                               std::make_shared<const Delivery>(folder.read()));
+
+    ServerConnection connection(server.address());
+    const ServerInfo info = connection.serverInfo();
+    EXPECT_EQ(info.clientVersion, folder.read().find("linux-x86_64")->version);
+    ASSERT_EQ(info.files.size(), 4U);
+    const DeliveryFile& file = info.files[0];
+    EXPECT_EQ(file.path, "bin/platform_client");
+    std::string downloaded;
+    while (downloaded.size() < file.size) {
+        const std::string part = connection.readFilePart(file, downloaded.size());
+        ASSERT_FALSE(part.empty());
+        downloaded += part;
+        std::this_thread::sleep_for(300ms);
+    }
+    EXPECT_EQ(downloaded, program + " linux-x86_64");
+    EXPECT_EQ(connection.readFilePart(file, file.size), "");
+
+    DeliveryFile unknown = file;
+    unknown.sha256[0] = static_cast<char>(unknown.sha256[0] + 1);
+    EXPECT_EQ(refusal([&] { connection.readFilePart(unknown, 0); }), ErrorCode::BadRequest);
+    std::filesystem::remove(folder.path("clients/linux-x86_64/bin/platform_client"));
+    EXPECT_EQ(refusal([&] { connection.readFilePart(file, 0); }), ErrorCode::Internal);
+    EXPECT_EQ(refusal([&] { connection.openInfobase(name_, sameSchema(firstVersion())); }),
+              ErrorCode::VersionMismatch);
 }
 
 // Неверный пароль удлиняет ожидание следующей попытки к той же учётной записи (D-065).

@@ -31,6 +31,9 @@ struct CatalogReport {
     const ModuleReport* find(const std::string& name) const;
 };
 
+// Каталог, в котором лежит bin с этой программой: пакет, поставка или каталог версии клиента.
+std::filesystem::path programRoot();
+
 // Каталог модулей рядом с программой: ../lib/modules.
 std::filesystem::path defaultModulesFolder();
 
