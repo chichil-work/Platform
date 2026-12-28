@@ -49,9 +49,12 @@ run("${CMAKE_COMMAND}" -S "${work}/example" -B "${work}/build" -G "${GENERATOR}"
     -DPLATFORM_WARNINGS_AS_ERRORS=ON)
 run("${CMAKE_COMMAND}" --build "${work}/build" --parallel 2)
 run("${CMAKE_COMMAND}" --install "${work}/build")
-if(NOT EXISTS "${platform}/lib/modules/example/module.conf")
-    message(FATAL_ERROR "Модуль не установлен: нет ${platform}/lib/modules/example/module.conf")
-endif()
+foreach(file lib/modules/example/module.conf
+        include/modules/example/platform/example/records/Note.hpp)
+    if(NOT EXISTS "${platform}/${file}")
+        message(FATAL_ERROR "Модуль не установлен: нет ${platform}/${file}")
+    endif()
+endforeach()
 
 run("${platform}/bin/platform_client")
 if(EXISTS "${platform}/bin/platform_server")

@@ -610,53 +610,74 @@ kernel::RecordDescriptor Supplier::describe() {
 <!-- BEGIN:new-module -->
 <section id="new-module">
   <h2>Новый модуль</h2>
-  <p>Файлы платформы и других модулей для него не правятся (D-058): новый подкаталог в <a href="#modules-repository">репозитории модулей</a> сборка находит сама. Модуль, которому нужна только платформа, может жить и в своём репозитории: готовый образец с корневым <code>CMakeLists.txt</code> — каталог <code>example</code> в <a href="#package">пакете</a>. Модуль, который зависит от другого, например от <code>trade</code>, пока собирается только рядом с ним.</p>
-  <p><b>1. Каталог модуля</b>, например <code>acme</code> в <code>platform-modules</code>, по образцу <code>trade</code>:</p>
-  <pre>acme/
+  <p>Файлы платформы и других модулей для него не правятся (D-058): новый подкаталог в <a href="#modules-repository">репозитории модулей</a> сборка находит сама. Модуль может жить и в своём репозитории: образец с корневым <code>CMakeLists.txt</code> — каталог <code>example</code> в <a href="#package">пакете</a>, а для модуля поверх другого — <a href="#customer-module">пример <code>acme</code></a>. Здесь — модуль <code>crm</code> рядом с <code>trade</code>.</p>
+  <p><b>1. Каталог модуля</b>, например <code>crm</code> в <code>platform-modules</code>, по образцу <code>trade</code>:</p>
+  <pre>crm/
   CMakeLists.txt
-  shared/include/platform/acme/AcmeModule.hpp      class AcmeModule : public kernel::Module
-  shared/include/platform/acme/records/*.hpp      ключи полей Record
-  shared/src/AcmeModule.cpp                       descriptor(): имя "acme", зависимости; check(); точка входа
-  shared/src/records/*.cpp                        describe() каждого Record
-  server/include/platform/acme/AcmeServerModule.hpp
-  server/src/AcmeServerModule.cpp                 shared(), updates(), beforeSave(), afterSave(), точка входа</pre>
+  shared/include/platform/crm/CrmModule.hpp      class CrmModule : public kernel::Module
+  shared/include/platform/crm/records/*.hpp     ключи полей Record
+  shared/src/CrmModule.cpp                       descriptor(): имя "crm", зависимости; check(); точка входа
+  shared/src/records/*.cpp                       describe() каждого Record
+  server/include/platform/crm/CrmServerModule.hpp
+  server/src/CrmServerModule.cpp                 shared(), updates(), beforeSave(), afterSave(), точка входа</pre>
   <p>Методы <code>check</code>, <code>beforeSave</code> и <code>afterSave</code> нужны, только если у модуля есть правила сохранения. Поля в чужом Record добавляет <code>extend</code> общей части: <code>extendRecord</code>, а в список этого Record — <code>extendList</code>.</p>
-  <p><b>2. Точки входа.</b> Общая и серверная части — две разные библиотеки, <code>.so</code> или <code>.dll</code>, у каждой своя точка входа: в конце файла, вне пространств имён. В <code>AcmeModule.cpp</code>:</p>
+  <p><b>2. Точки входа.</b> Общая и серверная части — две разные библиотеки, <code>.so</code> или <code>.dll</code>, у каждой своя точка входа: в конце файла, вне пространств имён. В <code>CrmModule.cpp</code>:</p>
   <pre>#include &lt;platform/kernel/ModuleEntry.hpp&gt;
 ...
-PLATFORM_SHARED_MODULE(acme, platform::acme::AcmeModule)</pre>
-  <p>В <code>AcmeServerModule.cpp</code>. Общую часть серверная тоже получает через точку входа:</p>
+PLATFORM_SHARED_MODULE(crm, platform::crm::CrmModule)</pre>
+  <p>В <code>CrmServerModule.cpp</code>. Общую часть серверная тоже получает через точку входа:</p>
   <pre>#include &lt;platform/storage/ModuleEntry.hpp&gt;
 
-extern "C" const platform::kernel::Module* platform_shared_module_acme();
+extern "C" const platform::kernel::Module* platform_shared_module_crm();
 ...
-const kernel::Module&amp; AcmeServerModule::shared() const { return *platform_shared_module_acme(); }
+const kernel::Module&amp; CrmServerModule::shared() const { return *platform_shared_module_crm(); }
 ...
-PLATFORM_SERVER_MODULE(acme, platform::acme::AcmeServerModule)</pre>
+PLATFORM_SERVER_MODULE(crm, platform::crm::CrmServerModule)</pre>
   <p>Кроме точки входа, из библиотеки модуля ничего не видно, поэтому макросы экспорта его классам не нужны. Другой модуль может пользоваться именами и ключами полей из его заголовков (<code>trade::Product::kTitle</code>), но не вызывать его функции: такая сборка остановится на <code>undefined reference</code>.</p>
-  <p><b>3. CMakeLists.txt модуля</b> — как <code>trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>acme</code>. Обе цели — <code>add_library(… SHARED …)</code>. Модуль регистрируют два вызова:</p>
-  <pre>platform_add_module(acme
+  <p><b>3. CMakeLists.txt модуля</b> — как <code>trade/CMakeLists.txt</code> с заменой <code>trade</code> на <code>crm</code>. Обе цели — <code>add_library(… SHARED …)</code>. Модуль регистрируют два вызова:</p>
+  <pre>platform_add_module(crm
     VERSION 1.0.0
-    SHARED_TARGET platform_acme
+    SHARED_TARGET platform_crm
     REQUIRES "platform &gt;=0.0.1 &lt;1" "trade &gt;=2 &lt;3"
 )
 
 if(PLATFORM_BUILD_SERVER)
-    # цель platform_acme_server
-    platform_add_server_module(acme platform_acme_server)
+    # цель platform_crm_server
+    platform_add_server_module(crm platform_crm_server)
 endif()</pre>
   <p>Серверная часть — внутри <code>if</code>: в пакете для Windows сервера нет, а с ним и <code>platform::storage</code> (D-108).</p>
   <p><code>SHARED_TARGET</code> — цель общей части модуля. Только её загружает клиент (D-128), поэтому зависит лишь от <code>platform::kernel</code> и общих частей других модулей.</p>
   <p><code>VERSION</code> — версия модуля, три числа. <code>REQUIRES</code> — с какими версиями платформы и других модулей он работает: <code>&gt;=</code> и <code>&lt;</code>, любую из границ можно не писать. Здесь должны быть все модули, которые названы в <code>descriptor()</code>, и <code>platform</code>. Версию меняют при каждом выпуске: третье число — исправление без изменения открытых заголовков, второе — новые возможности, первое — прежние модули с этим уже не работают (D-088).</p>
-  <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>acme_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиент загружает модули из <code>lib/modules</code> рядом со своей программой. Без модуля, который включён в базе, он к ней не подключится.</p>
+  <p>Имя модуля — до 16 строчных латинских букв и цифр, с него начинаются имена таблиц: <code>crm_…</code>. Зависит модуль от <code>platform</code> и от тех, чьи Record расширяет; порядок сервер и клиент вычислят сами. Клиент загружает модули из <code>lib/modules</code> рядом со своей программой. Без модуля, который включён в базе, он к ней не подключится.</p>
   <p><b>4. Собрать, поставить и включить в базе.</b> Строка <code>modules</code> перечисляет все модули базы, см. <a href="admin.html#infobase-modules">модули базы</a>:</p>
   <pre>cmake --build --preset release &amp;&amp; cmake --install build/release
 ~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf check-modules
-echo 'modules = trade, acme' &gt; ~/platform-dev/infobases/demo.conf
+echo 'modules = trade, crm' &gt; ~/platform-dev/infobases/demo.conf
 ~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf update-infobase demo</pre>
-  <p>Библиотеки модуля и паспорт <code>module.conf</code> окажутся в <code>~/platform-dev/platform/lib/modules/acme</code>, оттуда их загрузят сервер и клиент. <code>check-modules</code> должен написать «acme 1.0.0: годен»; если нет, причина в выводе, а что с ней делать — в <a href="admin.html#troubles">руководстве администратора</a>.</p>
-  <p>Сервер создаст таблицы модуля и напишет «версия модуля acme: 1» — это версия данных из <code>updates()</code>, а не <code>VERSION</code>. Чтобы убрать модуль, сначала <a href="admin.html#infobase-modules">выключите его</a> в базах, где он есть, потом удалите его каталог из <code>lib/modules</code>.</p>
+  <p>Библиотеки модуля и паспорт <code>module.conf</code> окажутся в <code>~/platform-dev/platform/lib/modules/crm</code>, оттуда их загрузят сервер и клиент. <code>check-modules</code> должен написать «crm 1.0.0: годен»; если нет, причина в выводе, а что с ней делать — в <a href="admin.html#troubles">руководстве администратора</a>.</p>
+  <p>Сервер создаст таблицы модуля и напишет «версия модуля crm: 1» — это версия данных из <code>updates()</code>, а не <code>VERSION</code>. Чтобы убрать модуль, сначала <a href="admin.html#infobase-modules">выключите его</a> в базах, где он есть, потом удалите его каталог из <code>lib/modules</code>.</p>
   <p><b>5. Когда пересобирать.</b> Паспорт хранит ключ сборки: хеши открытых заголовков <code>kernel</code> и <code>storage</code>, компилятор и санитайзеры. Изменился хотя бы один открытый заголовок платформы или модуля, от которого зависит ваш, — модуль надо собрать заново, старый сервер не загрузит. Правка в <code>.cpp</code> платформы этого не требует.</p>
+  <h3 id="customer-module">Модуль заказчика: пример acme</h3>
+  <p>Доработка под заказчика — отдельный модуль поверх нашего, обычно в своём репозитории (D-020). Исходники <code>trade</code> ему не нужны: <code>cmake --install</code> кладёт рядом с платформой и его открытые заголовки, в <code>include/modules/trade</code>, а находит их функция <code>platform_find_module(trade)</code> (D-132).</p>
+  <p>Готовый пример — <code>examples/acme</code> в репозитории модулей: скидка в товаре, не больше 20 %. Это самостоятельный проект, полная инструкция для разработчика — в его <code>README.md</code>. Попробовать у себя: поставьте <a href="#install">платформу и модули</a>, остановите сервер и выполните в каталоге <code>platform-modules</code>:</p>
+  <pre>cmake -S examples/acme -B build/acme -DCMAKE_PREFIX_PATH=$HOME/platform-dev/platform -DCMAKE_BUILD_TYPE=Release
+cmake --build build/acme &amp;&amp; cmake --install build/acme
+~/platform-dev/platform/bin/platform_server check-modules</pre>
+  <p>Ожидаются «trade 2.0.0: годен» и «acme 1.0.0: годен». В VS Code то же делает задача модулей <code>Example acme: install</code>.</p>
+  <p>Отдельная база <code>shop</code>, в которой включены оба модуля. Третья команда спросит новый пароль, четвёртая добавит товары:</p>
+  <pre>echo 'modules = trade, acme' &gt; ~/platform-dev/infobases/shop.conf
+~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf create-infobase shop
+~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf set-password shop admin
+~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf add-demo-data shop</pre>
+  <p>Запустите сервер и подключитесь к <code>shop</code>. Откройте товар из списка и попробуйте две скидки:</p>
+  <pre>list trade_product
+open 1
+set acme_discount 25
+save
+set acme_discount 20
+save</pre>
+  <p>Первый <code>save</code> ответит «acme_discount: Скидка должна быть от 0 до 20 %», второй сохранит. В базе <code>demo</code>, где модуль не включён, такого поля нет.</p>
+  <p>Поменялись открытые заголовки <code>trade</code> — <code>acme</code> нужно собрать заново: до этого <code>check-modules</code> пишет «собран с другими заголовками модуля trade», а базы с ним закрыты.</p>
 </section>
 <!-- END:new-module -->
 
@@ -727,6 +748,7 @@ cmake --build --preset asan &amp;&amp; ctest --preset asan</pre>
 git push or v1.4.2</pre></li>
   </ol>
   <p>CI соберёт всё заново, сверит метку с номером и заголовки с прошлым исправлением и создаст релиз. Выпущенный релиз не заменяется: нашлась ошибка — выпустите следующий номер.</p>
+  <p>После самого первого выпуска поправьте <code>README.md</code> в <code>platform-releases</code>: там написано, что версий ещё нет, а быстрый старт берёт пакет <code>dev</code>.</p>
 </section>
 <!-- END:package -->
 

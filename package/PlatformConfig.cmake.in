@@ -1,7 +1,8 @@
 # Пакет платформы: сборка модулей. Подключается в корневом CMakeLists.txt модуля, после project():
 #   find_package(Platform REQUIRED)
 # Даёт цели platform::kernel и platform::storage, функции platform_add_records, platform_add_module,
-# platform_add_server_module, platform_set_warnings и platform_enable_sanitizers.
+# platform_add_server_module, platform_find_module, platform_set_warnings и
+# platform_enable_sanitizers.
 cmake_minimum_required(VERSION 3.22)
 
 @PACKAGE_INIT@

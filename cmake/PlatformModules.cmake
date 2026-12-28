@@ -111,6 +111,59 @@ function(platform_add_server_module name target)
     set_property(GLOBAL PROPERTY PLATFORM_MODULE_${name}_SERVER_TARGET "${target}")
 endfunction()
 
+# Модуль, от которого зависит этот, собран отдельно (D-132): он поставлен к платформе или в каталог
+# из CMAKE_PREFIX_PATH. Вызывать после find_package(Platform):
+#   platform_find_module(trade)
+#   target_link_libraries(platform_acme PUBLIC platform::kernel platform::trade)
+# Цель platform::trade - только открытые заголовки: функции модуля снаружи не видны (D-124).
+# PLATFORM_trade_DIR - каталог с библиотеками и паспортом модуля, он нужен тестам.
+function(platform_find_module name)
+    get_property(names GLOBAL PROPERTY PLATFORM_MODULE_NAMES)
+    if(name IN_LIST names OR TARGET "platform::${name}")
+        message(FATAL_ERROR "Модуль ${name} в этом проекте уже есть, platform_find_module не нужен")
+    endif()
+
+    # Функция лежит в lib/cmake/Platform пакета.
+    get_filename_component(platform "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../.." ABSOLUTE)
+    set(prefixes ${CMAKE_PREFIX_PATH} "${platform}")
+    list(REMOVE_DUPLICATES prefixes)
+    set(found "")
+    foreach(prefix IN LISTS prefixes)
+        if(EXISTS "${prefix}/lib/modules/${name}/module.conf")
+            set(found "${prefix}")
+            break()
+        endif()
+    endforeach()
+    if(NOT found)
+        list(JOIN prefixes "\n  " prefixes)
+        message(FATAL_ERROR "Модуль ${name} не найден. Поставьте его к платформе. "
+                            "Каталог lib/modules/${name} искали в:\n  ${prefixes}")
+    endif()
+    set(folder "${found}/lib/modules/${name}")
+    set(headers "${found}/include/modules/${name}")
+    if(NOT IS_DIRECTORY "${headers}")
+        message(FATAL_ERROR "Модуль ${name} поставлен без открытых заголовков, нет каталога "
+                            "${headers}. Соберите его с этой платформой и поставьте заново")
+    endif()
+
+    # Поставили другую версию модуля - конфигурация запустится заново.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${folder}/module.conf")
+    file(STRINGS "${folder}/module.conf" expected REGEX "^headers = ")
+    platform_hash_headers(hash "${headers}")
+    if(NOT expected STREQUAL "headers = ${hash}")
+        message(FATAL_ERROR "Заголовки модуля ${name} не те, с которыми он собран: ${headers}. "
+                            "Поставьте модуль заново")
+    endif()
+
+    add_library("platform::${name}" INTERFACE IMPORTED GLOBAL)
+    set_target_properties("platform::${name}" PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${headers}"
+        INTERFACE_LINK_LIBRARIES platform::kernel
+    )
+    set_property(GLOBAL PROPERTY PLATFORM_FOUND_MODULE_${name} "${hash}")
+    set(PLATFORM_${name}_DIR "${folder}" PARENT_SCOPE)
+endfunction()
+
 # Создаёт паспорта всех модулей (D-088): файл module.conf рядом с библиотеками модуля. Вызывать один
 # раз, после всех platform_add_module и platform_add_server_module. Цель platform_module_passports
 # собирает модули вместе с паспортами.
@@ -143,8 +196,11 @@ function(platform_write_passports)
         set(builtWith "")
         foreach(requirement IN LISTS requires)
             string(REGEX MATCH "^[a-z0-9]+" required "${requirement}")
+            get_property(installed GLOBAL PROPERTY PLATFORM_FOUND_MODULE_${required})
             if(required IN_LIST names)
                 list(APPEND builtWith "${required}:${headers_${required}}")
+            elseif(installed)
+                list(APPEND builtWith "${required}:${installed}")
             endif()
         endforeach()
         list(JOIN requires ", " requires)
@@ -194,7 +250,8 @@ function(platform_write_passports)
 endfunction()
 
 # Для модулей, которые собираются с пакетом платформы: cmake --install кладёт в lib/modules/ИМЯ то,
-# что нужно серверу и клиенту. Вызывать после platform_write_passports.
+# что нужно серверу и клиенту, а в include/modules/ИМЯ - открытые заголовки общей части: с ними
+# собирают модули, которые зависят от этого (D-132). Вызывать после platform_write_passports.
 function(platform_install_modules)
     get_property(names GLOBAL PROPERTY PLATFORM_MODULE_NAMES)
     foreach(name IN LISTS names)
@@ -206,5 +263,16 @@ function(platform_install_modules)
             list(APPEND files "$<TARGET_FILE:${serverTarget}>")
         endif()
         install(FILES ${files} "${folder}/module.conf" DESTINATION "lib/modules/${name}")
+
+        set(headers "include/modules/${name}")
+        # Заголовок, которого в модуле больше нет, не должен остаться от прежней установки.
+        install(CODE "file(REMOVE_RECURSE \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${headers}\")")
+        get_target_property(dirs "${target}" INTERFACE_INCLUDE_DIRECTORIES)
+        if(dirs)
+            foreach(dir IN LISTS dirs)
+                install(DIRECTORY "${dir}/" DESTINATION "${headers}"
+                    FILES_MATCHING PATTERN "*.hpp")
+            endforeach()
+        endif()
     endforeach()
 endfunction()
