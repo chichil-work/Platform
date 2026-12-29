@@ -21,8 +21,8 @@ message DeliveryFile {
 
 message ServerInfo {
   string platform_version = 1;
-  // SHA-256 списка файлов. Вместе с platform_version - версия поставки. Пусто - сервер файлы
-  // клиента не раздаёт (до этапа 6).
+  // SHA-256 списка файлов. Вместе с platform_version - версия поставки. Пусто - сервер запущен не из
+  // поставки и файлы клиента не раздаёт.
   bytes delivery_hash = 2;
   repeated DeliveryFile files = 3;
 }

@@ -151,6 +151,11 @@ git clone АДРЕС_РЕПОЗИТОРИЯ_МОДУЛЕЙ platform-modules</pre
   <h3>3. Адрес PostgreSQL для тестов</h3>
   <p>Без этой переменной тесты хранилища и сервера с PostgreSQL пропускаются. Чтобы не задавать её в каждом терминале, запишите её в <code>~/.bashrc</code> и откройте терминал заново:</p>
   <pre>echo 'export PLATFORM_TEST_POSTGRES="host=/var/run/postgresql"' &gt;&gt; ~/.bashrc</pre>
+  <h3 id="qt-linux">4. Qt, к этапу 7</h3>
+  <p>Нужен для окон клиента. Команда одна для обеих Ubuntu: на 24.04 поставится Qt 6.4, на 26.04 — 6.10. Второй пакет — русские подписи стандартных кнопок и окон. На диске понадобится около 450 МБ.</p>
+  <pre>sudo apt install qt6-base-dev qt6-translations-l10n</pre>
+  <p>Проверка, должна напечататься версия Qt:</p>
+  <pre>qmake6 -query QT_VERSION</pre>
 </section>
 <!-- END:setup -->
 
@@ -193,7 +198,10 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <pre>ssh platform-stand "whoami; nproc; g++ --version | head -1; cmake --version | head -1; podman --version; psql -d postgres -Atc 'show server_version'"</pre>
   <p>Должны напечататься <code>cl</code>, число ядер, GCC 15, версии CMake и podman и PostgreSQL 18, без запроса пароля.</p>
   <h3 id="stand-24">Проверка на Ubuntu 24.04</h3>
-  <p>На этом же стенде архитектор собирает проект и в Ubuntu 24.04: GCC 13.3, libpqxx 7.8 и PostgreSQL 16, как у вас и в CI. Это контейнер <code>podman</code>, он работает под пользователем <code>cl</code>, без root. От вас нужен только пакет <code>podman</code>. Образ занимает около 1 ГБ, исходники видит только для чтения, базы держит в памяти.</p>
+  <p>На этом же стенде архитектор собирает проект и в Ubuntu 24.04: GCC 13.3, libpqxx 7.8 и PostgreSQL 16, как у вас и в CI. Это контейнер <code>podman</code>, он работает под пользователем <code>cl</code>, без root. От вас нужен только пакет <code>podman</code>. Образ занимает около 2 ГБ, исходники видит только для чтения, базы держит в памяти.</p>
+  <h3 id="stand-qt">Qt на стенде, к этапу 7</h3>
+  <p>Под своей учётной записью с sudo. Экран стенду не нужен: тесты рисуют окна в памяти. Для этого, кроме Qt, понадобится шрифт с русскими буквами. В образ Ubuntu 24.04 архитектор добавит то же самое сам.</p>
+  <pre>sudo apt install qt6-base-dev qt6-translations-l10n fonts-dejavu-core</pre>
   <h3>Закрыть доступ</h3>
   <p>На стенде удалите ключ, вход прекратится сразу. Или просто выключите машину.</p>
   <pre>sudo rm /home/cl/.ssh/authorized_keys</pre>
@@ -264,6 +272,15 @@ show</pre>
       Ожидается «Сохранено, версия N», а в <code>show</code> — то же название. Клиент на Linux по команде <code>open</code> той же записи показывает его так же.</li>
   </ol>
   <p>Черновики лежат в <code>%LOCALAPPDATA%\platform\drafts</code>.</p>
+  <h3 id="qt-windows">7. Qt, к этапу 7</h3>
+  <p>Готовая сборка Qt 6.10.3 для MSVC, подходит и для Clang. Скачивает её с сервера Qt программа <a href="https://github.com/miurahr/aqtinstall">aqt</a>: в отличие от установщика Qt, ей не нужна учётная запись. Вместе займёт около 350 МБ в <code>C:\Qt</code>. В обычном PowerShell, прав администратора не нужно:</p>
+  <pre>New-Item -ItemType Directory -Force C:\Qt
+Invoke-WebRequest https://github.com/miurahr/aqtinstall/releases/download/v3.3.0/aqt_x64.exe -OutFile C:\Qt\aqt.exe
+(Get-FileHash C:\Qt\aqt.exe).Hash -eq '4f74d4c95c464d238d7e17ec2d9b7f22a7c333f0f5270a62584e2b47fc765150'</pre>
+  <p>Последняя команда должна напечатать <code>True</code>. Если <code>False</code>, файл не тот: удалите его и дальше не идите. Установка идёт около минуты:</p>
+  <pre>C:\Qt\aqt.exe install-qt windows desktop 6.10.3 win64_msvc2022_64 --outputdir C:\Qt --archives qtbase qttranslations</pre>
+  <p>Проверка, должно напечататься <code>6.10.3</code>:</p>
+  <pre>C:\Qt\6.10.3\msvc2022_64\bin\qmake.exe -query QT_VERSION</pre>
 </section>
 <!-- END:windows-setup -->
 
@@ -781,7 +798,7 @@ set acme_discount 25
 save
 set acme_discount 20
 save</pre>
-  <p>Первый <code>save</code> ответит «acme_discount: Скидка должна быть от 0 до 20 %», второй сохранит. В базе <code>demo</code>, где модуль не включён, такого поля нет.</p>
+  <p>Первый <code>save</code> ответит «Скидка, % (acme_discount): Скидка должна быть от 0 до 20 %», второй сохранит. В базе <code>demo</code>, где модуль не включён, такого поля нет.</p>
   <p>Поменялись открытые заголовки <code>trade</code> — <code>acme</code> нужно собрать заново: до этого <code>check-modules</code> пишет «собран с другими заголовками модуля trade», а базы с ним закрыты.</p>
 </section>
 <!-- END:new-module -->
@@ -868,7 +885,13 @@ git push origin trade-v2.0.0</pre></li>
 git push or v1.4.2</pre></li>
   </ol>
   <p>CI соберёт всё заново, сверит метку с номером и заголовки с прошлым исправлением и создаст релиз. Выпущенный релиз не заменяется: нашлась ошибка — выпустите следующий номер.</p>
-  <p>После самого первого выпуска поправьте <code>README.md</code> в <code>platform-releases</code>: там написано, что версий ещё нет, а быстрый старт берёт пакет <code>dev</code>.</p>
+  <p><b>Самый первый выпуск.</b> Репозиторий релизов открытый, а выпущенное не заменяется, поэтому до метки решите:</p>
+  <ul>
+    <li>название платформы и условия, на которых отдаётся пакет, — оба в <a href="architecture.html#questions">открытых вопросах</a>;</li>
+    <li>можно ли раздавать библиотеки Visual C++, они лежат рядом с клиентом для Windows (D-140): проверьте условия лицензии Visual Studio;</li>
+    <li>номер: сейчас <code>0.0.1</code>, предлагается <code>0.1.0</code>. Модули <code>trade</code> и <code>acme</code> его принимают, их требование — <code>&gt;=0.0.1 &lt;1</code>.</li>
+  </ul>
+  <p>После него поправьте <code>README.md</code> в <code>platform-releases</code>: там написано, что версий ещё нет, а быстрый старт берёт пакет <code>dev</code>.</p>
 </section>
 <!-- END:package -->
 
