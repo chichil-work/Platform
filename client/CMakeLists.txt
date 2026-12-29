@@ -65,6 +65,7 @@ add_library(platform_client_console STATIC
     src/ConsoleInput.hpp
     src/RecordText.cpp
     src/RecordText.hpp
+    src/RestartCode.hpp
 )
 add_library(platform::client_console ALIAS platform_client_console)
 
@@ -87,6 +88,7 @@ platform_enable_sanitizers(platform_client)
 # Загрузчик (D-121, D-140). Из библиотеки берёт только то, чему не нужна platform_kernel: рядом с ним
 # на компьютере пользователя её нет. Проверяет это тест Package.BuildsModule.
 add_executable(platform_loader
+    src/RestartCode.hpp
     src/loader.cpp
     src/Terminal.hpp
     src/Terminal${CMAKE_SYSTEM_NAME}.cpp

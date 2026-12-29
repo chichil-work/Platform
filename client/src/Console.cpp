@@ -2,6 +2,7 @@
 
 #include "ConsoleInput.hpp"
 #include "RecordText.hpp"
+#include "RestartCode.hpp"
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
@@ -152,9 +153,15 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
                },
            .refused =
                [this](const ServerError& error) {
+                   restart_ = error.code() == protocol::ErrorCode::VersionMismatch ||
+                              error.code() == protocol::ErrorCode::SchemaMismatch;
                    refused_ = error.what();
+                   if (error.code() == protocol::ErrorCode::VersionMismatch) {
+                       refused_ = "Сервер обновили. " + *refused_;
+                   }
                    if (reading_) {
-                       notice(*refused_ + ". Нажмите Enter, чтобы выйти");
+                       notice(*refused_ + (restart_ ? ". Нажмите Enter, чтобы продолжить"
+                                                    : ". Нажмите Enter, чтобы выйти"));
                    }
                },
            .draftsFailed =
@@ -312,6 +319,13 @@ void Console::printRecovered() {
 
 void Console::runUntil(const std::function<bool()>& done) {
     while (!queue_.runUntil([&] { return refused_ || done(); }, std::chrono::hours(1))) {
+    }
+    requireAccepted();
+}
+
+void Console::requireAccepted() const {
+    if (refused_ && restart_) {
+        throw RestartNeeded(*refused_);
     }
     if (refused_) {
         throw ConnectionError(*refused_);
@@ -923,9 +937,7 @@ void Console::watch(const Arguments& arguments) {
         queue_.runUntil([this] { return !heard_.empty() || refused_; },
                         std::chrono::ceil<std::chrono::milliseconds>(end - now));
         print(std::exchange(heard_, {}));
-        if (refused_) {
-            throw ConnectionError(*refused_);
-        }
+        requireAccepted();
     }
     output_ << "Ожидание закончено\n";
 }
@@ -1065,6 +1077,7 @@ const RecordKey& Console::confirmed(const Arguments& arguments) const {
 
 int runConsole(const ConsoleOptions& options, std::string password, std::istream& input,
                std::ostream& output, std::ostream& errors) {
+    const int restart = options.prompt ? kRestartCode : 1;
     try {
         Console console(options, password, output);
         for (;;) {
@@ -1073,6 +1086,13 @@ int runConsole(const ConsoleOptions& options, std::string password, std::istream
                 return 0;
             }
         }
+    } catch (const RestartNeeded& error) {
+        errors << error.what() << '\n';
+        return restart;
+    } catch (const ServerError& error) {
+        // Сервер обновили, пока вводили пароль.
+        errors << error.what() << '\n';
+        return error.code() == protocol::ErrorCode::VersionMismatch ? restart : 1;
     } catch (const std::exception& error) {
         errors << error.what() << '\n';
         return 1;

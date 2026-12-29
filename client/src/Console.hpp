@@ -28,6 +28,12 @@ struct ConsoleOptions {
     SchemaOf schemaOf = {};
 };
 
+// Этот клиент серверу больше не подходит, работу продолжит только запущенный заново.
+class RestartNeeded : public ConnectionError {
+public:
+    using ConnectionError::ConnectionError;
+};
+
 // Диалог с рабочим местом (D-086, D-096). Открытых записей может быть несколько, команды работают с
 // текущей.
 class Console {
@@ -40,7 +46,7 @@ public:
     std::optional<std::string> readLine(std::istream& input);
     // Выполняет одну строку и печатает ответ, в том числе отказ сервера. false - пора выходить.
     // Связи нет - ждёт, пока она восстановится. ConnectionError, если рабочее место больше не
-    // подключается: пароль не подошёл или у сервера другая версия.
+    // подключается: пароль не подошёл. RestartNeeded, если сервер тем временем обновили.
     bool execute(const std::string& line);
 
 private:
@@ -56,6 +62,8 @@ private:
     // Выполняет задачи очереди, пока done не вернёт true. ConnectionError, если рабочее место
     // больше не подключается.
     void runUntil(const std::function<bool()>& done);
+    // Рабочее место больше не подключается - ConnectionError или RestartNeeded.
+    void requireAccepted() const;
     // Как waitReply, но через runUntil: обрыв связи ожидание не прерывает.
     template <typename T, typename Request> T wait(const Request& request);
 
@@ -134,6 +142,8 @@ private:
     std::optional<std::string> lost_;
     // Почему рабочее место больше не подключается.
     std::optional<std::string> refused_;
+    // Поможет запустить клиента заново: сервер или модули базы обновили.
+    bool restart_ = false;
     Workspace workspace_;
     std::optional<RecordKey> current_;
     // Что показала последняя команда postponed. Список мог с тех пор измениться, а номер всё равно
@@ -154,7 +164,8 @@ private:
 
 // platform_client connect: выполняет строки input, пока не встретит quit или конец ввода.
 // Возвращает код выхода: 1, если не удалось войти или подключиться заново нельзя, причина - в
-// errors.
+// errors. Если поможет клиент другой версии, человеку за терминалом (options.prompt) -
+// kRestartCode. Скрипту всегда 1: следующую его команду новый клиент принял бы за пароль.
 int runConsole(const ConsoleOptions& options, std::string password, std::istream& input,
                std::ostream& output, std::ostream& errors);
 

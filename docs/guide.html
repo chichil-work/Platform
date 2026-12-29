@@ -129,7 +129,7 @@
 <header class="hero">
   <h1>Инструкции</h1>
   <p>Команды для работы с проектом. Выполняются на Linux-машине из корня проекта (<code>/Platform</code>).</p>
-  <div class="meta"><span class="chip">Обновлено: 2026-12-28</span></div>
+  <div class="meta"><span class="chip">Обновлено: 2026-12-29</span></div>
 </header>
 
 <!-- BEGIN:setup -->
@@ -612,6 +612,102 @@ kernel::RecordDescriptor Supplier::describe() {
   <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf update-infobase demo
 ~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf purge-deleted demo</pre>
   <p>Записи и историю смотрите запросами из руководства администратора: <a href="admin.html#demo-data">демо-данные</a> и <a href="admin.html#history">история изменений</a>.</p>
+  <h3 id="update-check">Проверить обновление сервера и клиентов</h3>
+  <p>Сквозной сценарий этапа 6: сервер дважды обновляют и один раз возвращают назад, а клиенты на Linux и Windows всё это время открыты. Нужны три поставки, они отличаются модулями:</p>
+  <table>
+    <tr><th>Поставка</th><th>Модули</th></tr>
+    <tr><td>1</td><td><code>trade 2.0.0</code> и <code>acme 1.0.0</code>, как сейчас</td></tr>
+    <tr><td>2</td><td><code>acme 1.1.0</code>: в товаре ещё одно поле, <code>acme_note</code></td></tr>
+    <tr><td>3</td><td><code>trade 2.1.0</code>: поле товара <code>title</code> называется <code>name</code></td></tr>
+  </table>
+  <p>Базы свои, <code>update_demo</code> только с торговлей и <code>update_shop</code> с торговлей и <code>acme</code>. Остальные ваши базы сервер тоже покажет, с поставкой 3 — «нужно обновление»: не обновляйте их, после возврата на поставку 1 они откроются как прежде.</p>
+  <p><b>Подготовка.</b> Нужны <a href="#dev-settings">настройки сервера</a> и зелёный CI платформы: он выкладывает пакет и поставку. Всё лежит в <code>~/platform-update</code>.</p>
+  <ol>
+    <li>На Linux скачайте пакет и поставку одной сборки:
+      <pre>mkdir -p ~/platform-update/package &amp;&amp; cd ~/platform-update
+curl -fLO https://github.com/ВЛАДЕЛЕЦ/platform-releases/releases/download/dev/platform-dev-ubuntu-24.04.tar.gz
+curl -fLO https://github.com/ВЛАДЕЛЕЦ/platform-releases/releases/download/dev/platform-dev-ubuntu-24.04-delivery.tar.gz
+tar xzf platform-dev-ubuntu-24.04.tar.gz -C package --strip-components=1</pre></li>
+    <li>Соберите модули, из каталога <code>platform-modules</code>. Исходники команда не меняет, новые версии она делает из копий:
+      <pre>cmake -DPLATFORM=$HOME/platform-update/package -DSYSTEM=ubuntu-24.04 \
+  -DOUTPUT=$HOME/platform-update/linux -P examples/update/BuildVersions.cmake</pre></li>
+    <li>В Windows — то же для её клиентов, в окне <code>x64 Native Tools</code>, из каталога <code>platform-modules</code>:
+      <pre>mkdir C:\platform-update\package
+curl -fL -o C:\platform-update\package.zip https://github.com/ВЛАДЕЛЕЦ/platform-releases/releases/download/dev/platform-dev-windows-release.zip
+tar xf C:\platform-update\package.zip -C C:\platform-update\package --strip-components=1
+cmake -DPLATFORM=C:/platform-update/package -DSYSTEM=windows-release -DOUTPUT=C:/platform-update/windows -P examples/update/BuildVersions.cmake
+scp -r C:\platform-update\windows ЛОГИН@АДРЕС:platform-update/</pre></li>
+    <li>На Linux соберите три поставки, снова из каталога <code>platform-modules</code>:
+      <pre>cmake -DPLATFORM=$HOME/platform-update/package \
+  -DDELIVERY=$HOME/platform-update/platform-dev-ubuntu-24.04-delivery.tar.gz \
+  -DLINUX_MODULES=$HOME/platform-update/linux -DWINDOWS_MODULES=$HOME/platform-update/windows \
+  -DOUTPUT=$HOME/platform-update/deliveries -P examples/update/MakeDeliveries.cmake
+ln -sfn ~/platform-update/deliveries/1 ~/platform-update/current</pre></li>
+    <li>Сократите команду сервера, это действует до закрытия терминала. Прежний сервер остановите:
+      <pre>server() { ~/platform-update/current/bin/platform_server --config ~/platform-dev/server.conf "$@"; }
+server stop
+server check-delivery</pre>
+      Ожидаются «файлы целы» и клиенты под обе ОС.</li>
+    <li>Создайте базы. Пароль задайте одинаковый:
+      <pre>echo 'modules = trade' &gt; ~/platform-dev/infobases/update_demo.conf
+echo 'modules = trade, acme' &gt; ~/platform-dev/infobases/update_shop.conf
+for base in update_demo update_shop; do
+  server create-infobase $base &amp;&amp; server set-password $base admin &amp;&amp; server add-demo-data $base
+done
+server run</pre></li>
+    <li>Клиент Л, на Linux в другом терминале:
+      <pre>~/platform-update/deliveries/1/loaders/linux-x86_64/platform connect 127.0.0.1 7430 ~/platform-dev/server.crt update_demo admin</pre></li>
+    <li>Клиент В, в PowerShell. Связь с сервером — как в разделе <a href="#windows-client">«Запустить клиент»</a>, шаги 2 и 3:
+      <pre>scp -r ЛОГИН@АДРЕС:platform-update/deliveries/1/loaders/windows-x86_64 C:\platform-update\loader</pre>
+      <pre>C:\platform-update\loader\platform.exe connect 127.0.0.1 7430 "$env:USERPROFILE\server.crt" update_shop admin</pre>
+      Оба печатают «Скачивается клиент…», «Клиент … установлен» и спрашивают пароль.</li>
+  </ol>
+  <p><b>Новая версия модуля заказчика.</b></p>
+  <ol>
+    <li>В Л измените товар и не сохраняйте:
+      <pre>list trade_product
+open 1
+set title "Правка до обновления"</pre></li>
+    <li>Обновите сервер:
+      <pre>server stop
+ln -sfn ~/platform-update/deliveries/2 ~/platform-update/current
+server run</pre>
+      <code>update_demo</code> открывается сразу: <code>acme</code> в неё не включён. <code>update_shop</code> — «закрыта, нужно обновление».</li>
+    <li>Л и В сами печатают «Сервер обновили…» и просят нажать Enter. Нажмите в обоих: загрузчик скачивает новую версию, клиент спрашивает пароль.</li>
+    <li>В Л после входа — «Осталось с прошлого запуска: trade_product …», <code>show</code> показывает «Правка до обновления», <code>save</code> сохраняет.</li>
+    <li>В В после входа — «Информационная база не обновлена под версию сервера, обратитесь к администратору», клиент закрылся. Обновите базу и запустите В той же командой:
+      <pre>server update-infobase update_shop</pre></li>
+    <li>В В откройте товар: в карточке появилось «Примечание (acme_note)». <code>set acme_discount 25</code> и <code>save</code> — «Скидка должна быть от 0 до 20 %».</li>
+  </ol>
+  <p><b>Новая версия торговли.</b> Базу <code>update_demo</code> теперь обновите до запуска сервера, чтобы её пользователь ничего не ждал.</p>
+  <ol>
+    <li>В обоих клиентах откройте товар и измените название, в Л — <code>set title "Правка Linux"</code>, в В — <code>set title "Правка Windows"</code>. Не сохраняйте. Скидку в В задайте 20.</li>
+    <li>Обновите сервер:
+      <pre>server stop
+ln -sfn ~/platform-update/deliveries/3 ~/platform-update/current
+server update-infobase update_demo
+server run</pre>
+      Ожидается «колонка trade_product.title переименована в name».</li>
+    <li>В Л нажмите Enter и войдите: <code>show</code> показывает «Наименование (name) = Правка Linux», <code>save</code> сохраняет.</li>
+    <li>В В нажмите Enter и войдите — база не обновлена. После <code>server update-infobase update_shop</code> запустите В снова: правка и скидка на месте, <code>save</code> сохраняет.</li>
+  </ol>
+  <p><b>Возврат.</b></p>
+  <ol>
+    <li>Верните первую поставку:
+      <pre>server stop
+ln -sfn ~/platform-update/deliveries/1 ~/platform-update/current
+server update-infobase update_demo
+server update-infobase update_shop
+server run</pre></li>
+    <li>В Л и В нажмите Enter и войдите. Строки «Скачивается клиент…» нет: прежняя версия осталась на диске. Откройте товар снова, <code>use 1</code>: поле опять называется <code>title</code>, названия и скидка — те, что сохранены.</li>
+  </ol>
+  <p><b>Убрать за собой.</b> Закройте клиенты командой <code>quit</code>. Базы удаляются безвозвратно:</p>
+  <pre>server stop
+server drop-infobase update_demo --allow-data-loss
+server drop-infobase update_shop --allow-data-loss
+rm ~/platform-dev/infobases/update_demo.conf ~/platform-dev/infobases/update_shop.conf
+rm -r ~/platform-update</pre>
+  <p>В Windows удалите каталог <code>C:\platform-update</code>. Скачанные клиенты лежат в <code>~/.local/share/platform/versions</code> и <code>%LOCALAPPDATA%\platform\versions</code>.</p>
 </section>
 
 <!-- END:new-step -->

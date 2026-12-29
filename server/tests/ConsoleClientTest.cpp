@@ -1,7 +1,9 @@
 #include "Console.hpp"
 #include "InfobaseTest.hpp"
+#include "RestartCode.hpp"
 #include "RunningServer.hpp"
 #include "SampleModules.hpp"
+#include "TestDelivery.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
 #include <platform/client/ClientModules.hpp>
@@ -11,24 +13,31 @@
 
 #include <chrono>
 #include <cstddef>
+#include <functional>
+#include <istream>
+#include <memory>
 #include <sstream>
+#include <streambuf>
 #include <string>
 #include <utility>
 #include <vector>
 
 using platform::client::Console;
 using platform::client::ConsoleOptions;
+using platform::client::kRestartCode;
 using platform::client::loadClientModules;
 using platform::client::runConsole;
 using platform::client::schemaFrom;
 using platform::client::test::TestFolder;
 using platform::kernel::kRegularUserId;
 using platform::server::configurationOf;
+using platform::server::Delivery;
 using platform::server::InfobaseManager;
 using platform::server::OpenedInfobases;
 using platform::server::test::InfobaseTest;
 using platform::server::test::RunningServer;
 using platform::server::test::sampleModules;
+using platform::server::test::TestDelivery;
 using platform::server::test::TestProxy;
 
 namespace {
@@ -52,6 +61,29 @@ private:
     std::ostringstream output_;
     Console console_;
     std::string greeting_;
+};
+
+// Человек за клавиатурой: набирает команды, потом что-то происходит, а он всё смотрит на запись.
+class Keyboard : public std::streambuf {
+public:
+    Keyboard(std::string commands, std::function<void()> then)
+        : line_(std::move(commands)), then_(std::move(then)) {
+        setg(line_.data(), line_.data(), line_.data() + line_.size());
+    }
+
+protected:
+    int_type underflow() override {
+        if (then_) {
+            std::exchange(then_, nullptr)();
+        }
+        line_ = "show\n";
+        setg(line_.data(), line_.data(), line_.data() + line_.size());
+        return traits_type::to_int_type(line_.front());
+    }
+
+private:
+    std::string line_;
+    std::function<void()> then_;
 };
 
 bool contains(const std::string& text, const std::string& part) {
@@ -336,4 +368,30 @@ TEST_F(InfobaseTest, ConsoleClientsEditSameRecord) {
     EXPECT_EQ(runConsole(withDrafts, "секрет", finished, output, errors), 0);
     EXPECT_TRUE(contains(output.str(), "Осталось с прошлого запуска: sample_unit"));
     EXPECT_TRUE(contains(output.str(), "Сохранено, версия 1")) << output.str();
+
+    // Сервер обновили при открытом клиенте (D-141).
+    const TestDelivery delivery;
+    const RunningServer updated(manager(configurationOf(sampleModules().modules)), {}, {}, nullptr,
+                                server.certificate(),
+                                std::make_shared<const Delivery>(delivery.read()));
+    TestProxy gate(server.port());
+    withDrafts.address = gate.address(server.address());
+    for (const bool human : {true, false}) {
+        gate.connectTo(server.port());
+        withDrafts.prompt = human;
+        Keyboard keyboard("new sample_unit\nset title литр\n", [&gate, &updated] {
+            gate.connectTo(updated.port());
+            gate.cut();
+        });
+        std::istream typed(&keyboard);
+        errors.str({});
+        EXPECT_EQ(runConsole(withDrafts, "секрет", typed, output, errors),
+                  human ? kRestartCode : 1);
+        EXPECT_TRUE(contains(errors.str(), "поставит и запустит загрузчик")) << errors.str();
+    }
+    gate.connectTo(server.port());
+    output.str({});
+    std::istringstream after("opened\nquit\n");
+    EXPECT_EQ(runConsole(withDrafts, "секрет", after, output, errors), 0);
+    EXPECT_TRUE(contains(output.str(), "Осталось с прошлого запуска: sample_unit"));
 }

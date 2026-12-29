@@ -1,6 +1,7 @@
 #include "CommandAddress.hpp"
 #include "DeliveryConnection.hpp"
 #include "InstallClient.hpp"
+#include "RestartCode.hpp"
 #include "RunProgram.hpp"
 #include "Terminal.hpp"
 #include <platform/client/UserFiles.hpp>
@@ -69,10 +70,17 @@ int main(int argc, char* argv[]) {
             std::cerr << "Неверная команда\n" << kHelp;
             return 1;
         }
-        const std::filesystem::path folder =
-            prepareClient(platform::client::commandAddress(arguments));
-        std::cerr.flush();
-        return platform::client::runProgram(folder / "bin" / PLATFORM_CLIENT_PROGRAM, arguments);
+        const platform::client::ServerAddress address = platform::client::commandAddress(arguments);
+        // Пока клиент работал, сервер могли обновить: тогда клиент просит запустить нужную версию.
+        for (;;) {
+            const std::filesystem::path folder = prepareClient(address);
+            std::cerr.flush();
+            const int code =
+                platform::client::runProgram(folder / "bin" / PLATFORM_CLIENT_PROGRAM, arguments);
+            if (code != platform::client::kRestartCode) {
+                return code;
+            }
+        }
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -61,7 +61,8 @@ void requireSameVersion(const ServerInfo& server) {
                           "Версия клиента " + version + ", а сервера " + server.platformVersion +
                               (server.clientVersion.empty()
                                    ? ": нужен клиент той же версии"
-                                   : ": запустите клиента загрузчиком platform"));
+                                   : ". Нужный клиент, " + server.clientVersion +
+                                         ", поставит и запустит загрузчик platform"));
     }
     if (server.clientVersion.empty()) {
         return;

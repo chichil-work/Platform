@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <future>
 #include <memory>
 #include <string>
@@ -52,7 +53,7 @@ Finished run(const std::string& command) {
 } // namespace
 
 // Программа platform с настоящим сервером (D-121). Клиент в поставке - скрипт, который печатает
-// свои аргументы.
+// свои аргументы. Один раз он просит запустить его снова (D-141): если рядом есть файл restart.
 TEST(Loader, InstallsAndRunsClientOfServer) {
     const auto manager = [] {
         return InfobaseManager(
@@ -60,7 +61,8 @@ TEST(Loader, InstallsAndRunsClientOfServer) {
             std::make_unique<SameModules>(
                 Configuration{platform::kernel::SchemaBuilder().build(), {}}));
     };
-    const TestDelivery delivery("#!/bin/sh\nprintf '[%s]' \"$@\"\nexit 7 #");
+    const TestDelivery delivery("#!/bin/sh\nprintf '[%s]' \"$@\"\n"
+                                "rm \"$XDG_DATA_HOME/restart\" 2>/dev/null && exit 75\nexit 7 #");
     const RunningServer server(manager(), {}, NetworkTimeouts{}, nullptr,
                                std::make_shared<TestCertificate>(),
                                std::make_shared<const Delivery>(delivery.read()));
@@ -83,6 +85,11 @@ TEST(Loader, InstallsAndRunsClientOfServer) {
     const std::string version = delivery.read().find("linux-x86_64")->version;
     EXPECT_TRUE(std::filesystem::exists(home.path() / "platform" / "versions" / version / "lib" /
                                         "modules" / "trade" / "module.conf"));
+
+    std::ofstream(home.path() / "restart") << "да";
+    const Finished restarted = run(command(server));
+    EXPECT_EQ(restarted.code, 7);
+    EXPECT_EQ(restarted.output, expected + expected);
 
     const RunningServer withoutDelivery(manager());
     const Finished refused = run(command(withoutDelivery) + " 2>&1");
