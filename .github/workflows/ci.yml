@@ -46,6 +46,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev libpqxx-dev libboost-dev libssl-dev pkg-config postgresql
 
+      # Под TSan окна не собираются (D-151): заодно проверяется сборка на машине без Qt.
+      - name: Install Qt
+        if: matrix.preset != 'tsan'
+        run: sudo apt-get install -y --no-install-recommends qt6-base-dev qt6-translations-l10n fonts-dejavu-core
+
       # Из пакетов Ubuntu, а не образом: Docker Hub ограничивает скачивания с общих адресов GitHub.
       - name: Start PostgreSQL
         run: |
@@ -111,6 +116,31 @@ jobs:
           key: vcpkg-${{ steps.vs.outputs.image }}-${{ hashFiles('vcpkg.json', 'CMakePresets.json') }}
           restore-keys: vcpkg-
 
+      # Отдельно от библиотек vcpkg: меняется только с версией Qt и составом архивов.
+      - name: Restore Qt
+        id: qt
+        uses: actions/cache/restore@v5
+        with:
+          path: C:/Qt
+          key: qt-6.10.3-win64_msvc2022_64-qtbase-qttranslations
+
+      # Как в docs/guide.html, «Машина с Windows».
+      - name: Install Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          New-Item -ItemType Directory -Force C:\Qt | Out-Null
+          Invoke-WebRequest https://github.com/miurahr/aqtinstall/releases/download/v3.3.0/aqt_x64.exe -OutFile C:\Qt\aqt.exe
+          if ((Get-FileHash C:\Qt\aqt.exe).Hash -ne '4f74d4c95c464d238d7e17ec2d9b7f22a7c333f0f5270a62584e2b47fc765150') { throw 'aqt.exe: hash mismatch' }
+          C:\Qt\aqt.exe install-qt windows desktop 6.10.3 win64_msvc2022_64 --outputdir C:\Qt --archives qtbase qttranslations
+          if ($LASTEXITCODE -ne 0) { throw 'aqt failed' }
+
+      - name: Save Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: C:/Qt
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+
       - name: Install libraries and configure
         id: configure
         run: cmake --preset windows-debug $env:PACKAGE_OPTIONS.Split()
@@ -167,7 +197,7 @@ jobs:
 
       - name: Check format
         run: |
-          find kernel passport protocol storage server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
+          find kernel passport protocol storage server client ui package \( -name '*.cpp' -o -name '*.hpp' \) -print0 \
             | xargs -0 clang-format-18 --dry-run --Werror
 
   # Пока переменная RELEASES_REPOSITORY не задана, пакеты только проверяются.

@@ -13,6 +13,7 @@
 - Boost ≥ 1.81 (Asio) и OpenSSL 3: пакеты `libboost-dev libssl-dev` (Debian/Ubuntu)
 - PostgreSQL 16 или 18: пакеты `postgresql libpqxx-dev pkg-config` (Debian/Ubuntu)
 - Для тестов без доступа в интернет: пакеты `libgtest-dev libgmock-dev` (Debian/Ubuntu)
+- Qt 6.4 или новее для клиента с окнами: пакеты `qt6-base-dev qt6-translations-l10n` (Debian/Ubuntu), для тестов ещё `fonts-dejavu-core`; под Windows — `docs/guide.html`, «Машина с Windows». Без Qt: `-DPLATFORM_BUILD_DESKTOP=OFF`
 
 ## Сборка
 

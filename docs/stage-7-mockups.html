@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Platform — макеты окон этапа 7</title>
+<style>
+  body { font: 15px/1.5 "Segoe UI", "DejaVu Sans", sans-serif; color: #1d1d1b; background: #f7f7f5; margin: 0; }
+  main { max-width: 1080px; margin: 0 auto; padding: 32px 24px 80px; }
+  h2 { margin: 32px 0 8px; font-size: 20px; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { border: 1px solid #dddcd6; padding: 4px 8px; text-align: left; vertical-align: top; }
+  th { background: #eeeeea; }
+  .muted { color: #6b6b66; }
+  .win { background: #fff; border: 1px solid #a9a9a3; border-radius: 6px; margin: 10px 0 18px; overflow: hidden; font-size: 13px; }
+  .small { max-width: 520px; }
+  .bar { background: #e4e4df; padding: 6px 12px; font-weight: 600; }
+  .cols { display: flex; }
+  .side { width: 200px; flex: none; border-right: 1px solid #dddcd6; padding: 10px; background: #fafaf8; }
+  .body { flex: 1; padding: 10px 12px; min-width: 0; }
+  .tabs span { display: inline-block; padding: 4px 10px; border: 1px solid #ccc; border-bottom: none; background: #eee; }
+  .tabs .on { background: #fff; font-weight: 600; }
+  .tools { margin: 8px 0; }
+  .b { display: inline-block; border: 1px solid #a9a9a3; border-radius: 4px; padding: 3px 10px; background: #f4f4f1; }
+  .b.main { background: #2f5bd3; border-color: #2f5bd3; color: #fff; }
+  .in { display: inline-block; border: 1px solid #a9a9a3; padding: 3px 8px; background: #fff; min-width: 150px; }
+  .errtext { color: #b23a3a; }
+  .form { display: grid; grid-template-columns: 130px 1fr 130px 1fr; gap: 8px 10px; align-items: center; margin: 10px 0; }
+  .sel td { background: #dfe8fd; }
+  .warn { background: #fbf0d6; padding: 6px 10px; margin: 8px 0; }
+  .status { border-top: 1px solid #dddcd6; padding: 4px 12px; color: #6b6b66; }
+</style>
+</head>
+<body>
+<main>
+<h1>Макеты окон этапа 7</h1>
+<p>Приняты владельцем 2026-12-31 вместе с планом этапа. Показывают состав и расположение, точный вид зависит от системы. План — в <a href="architecture.html#stage-7">архитектуре</a>.</p>
+
+<h2>1. Главное окно и список</h2>
+<div class="win"><div class="bar">Platform — demo — Иванова</div><div class="cols">
+<div class="side"><span class="in">Найти картотеку…</span><p><b>▾ Торговля</b><br>&nbsp;&nbsp;Единицы измерения<br>&nbsp;&nbsp;Поступления<br>&nbsp;&nbsp;Склады<br>&nbsp;&nbsp;<b>Товары</b></p><p>▸ Платформа</p><hr><p>Отложенные: 2</p></div>
+<div class="body"><div class="tabs"><span class="on">Товары ×</span> <span>Болт М8 • ×</span> <span>Поступления ×</span></div>
+<div class="tools"><span class="b main">Создать</span> <span class="b">Открыть</span> <span class="b">Пометить на удаление</span> <span class="in">Поиск…</span> <span class="b">Отбор</span></div>
+<table><tr><th>Наименование ▲</th><th>Единица измерения</th><th>Создано</th></tr>
+<tr><td>Болт М6</td><td>шт</td><td>29.12.2026 10:14</td></tr>
+<tr class="sel"><td>Болт М8</td><td>шт</td><td>29.12.2026 10:15</td></tr>
+<tr><td>Гайка М8</td><td>шт</td><td>30.12.2026 09:02</td></tr></table></div></div>
+<div class="status">Загружено строк: 100, есть ещё · Связь есть</div></div>
+<p class="muted">Insert — создать, Enter — открыть, Ctrl+F — поиск, Ctrl+W — закрыть вкладку. На узком экране меню сворачивается.</p>
+
+<h2>2. Карточка с табличной частью</h2>
+<div class="win"><div class="bar">Поступление от 30.12.2026 • не сохранено</div><div class="body">
+<div class="tools"><span class="b main">Сохранить</span> <span class="b">Отложить</span> <span class="b">История</span> <span class="b">Пометить на удаление</span></div>
+<div class="form"><span>Дата *</span><span class="in">30.12.2026</span><span>Склад *</span><span class="in">Основной ▾ …</span><span>Комментарий</span><span class="in" style="grid-column:span 3">Поставка по телефону</span></div>
+<div class="tabs"><span class="on">Товары (2)</span></div>
+<div class="tools"><span class="b">Добавить строку</span> <span class="b">Удалить</span> <span class="b">↑</span> <span class="b">↓</span></div>
+<table><tr><th>№</th><th>Товар *</th><th>Количество *</th><th>Закупочная цена *</th></tr>
+<tr><td>1</td><td>Болт М8</td><td>100,000</td><td>4,50</td></tr>
+<tr><td>2</td><td>Гайка М8</td><td class="errtext">заполните поле</td><td>2,10</td></tr></table>
+<p class="errtext">Не сохранено. Товары, строка 2, Количество: заполните поле</p></div></div>
+<p class="muted">Ctrl+S — сохранить, Tab и Enter — следующее поле или ячейка, F4 — выбор по ссылке.</p>
+
+<h2>3. Запись изменили: выбор правок</h2>
+<div class="win"><div class="bar">Болт М8</div><div class="body">
+<div class="warn">Запись уже изменили. Ваши правки на месте. <span class="b main">Перенести мои</span> <span class="b">Сравнить</span> <span class="b">Открыть заново</span></div>
+<table><tr><th>Поле</th><th>Было</th><th>Моё</th><th>На сервере</th></tr>
+<tr><td>Наименование</td><td>Болт М8</td><td>◉ Болт М8×40</td><td>○ Болт М8 оцинк.</td></tr>
+<tr><td>Единица измерения</td><td>шт</td><td>◉ кг</td><td>○ шт</td></tr></table>
+<div class="tools"><span class="b main">Применить выбор</span> <span class="b">Начать заново</span></div></div></div>
+
+<h2>4. История записи</h2>
+<div class="win"><div class="bar">Болт М8 — история</div><div class="body">
+<table><tr><th>Версия</th><th>Когда</th><th>Кто</th><th>Что изменилось</th></tr>
+<tr><td>3</td><td>30.12.2026 15:40</td><td>Петров</td><td>Наименование: «Болт М8» → «Болт М8 оцинк.»</td></tr>
+<tr class="sel"><td>2</td><td>30.12.2026 11:05</td><td>Иванова</td><td>Единица измерения: «кг» → «шт»</td></tr>
+<tr><td>1</td><td>29.12.2026 10:15</td><td>Иванова</td><td>Создана</td></tr></table>
+<div class="tools"><span class="b">Показать ещё</span> <span class="b main">Вернуть эту версию</span></div>
+<p class="muted">Возврат — обычная правка: её нужно сохранить.</p></div></div>
+
+<h2>5. Закрытие с правками и потеря связи</h2>
+<div class="win small"><div class="bar">Закрыть «Болт М8»?</div><div class="body"><p>В записи есть несохранённые правки.</p><span class="b main">Сохранить</span> <span class="b">Отложить</span> <span class="b">Не сохранять</span> <span class="b">Отмена</span></div></div>
+<div class="win small"><div class="bar">Нет связи с сервером</div><div class="body"><p>Подключаемся заново. Правки сохранены на этом компьютере.</p><span class="b">Выйти</span></div></div>
+</main>
+</body>
+</html>

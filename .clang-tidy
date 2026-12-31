@@ -5,7 +5,7 @@ Checks: >
   modernize-*,
   -modernize-use-trailing-return-type,
   readability-identifier-naming
-HeaderFilterRegex: '(kernel|passport|protocol|storage|server|client)/'
+HeaderFilterRegex: '(kernel|passport|protocol|storage|server|client|ui)/'
 CheckOptions:
   readability-identifier-naming.ClassCase: CamelCase
   readability-identifier-naming.StructCase: CamelCase

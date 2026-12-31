@@ -47,6 +47,7 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
         "PLATFORM_ENABLE_THREAD_SANITIZER": "ON",
+        "PLATFORM_BUILD_DESKTOP": "OFF",
         "PLATFORM_WARNINGS_AS_ERRORS": "ON"
       }
     },
@@ -65,6 +66,7 @@
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "PLATFORM_WARNINGS_AS_ERRORS": "ON",
         "PLATFORM_FETCH_DEPENDENCIES": "OFF",
+        "CMAKE_PREFIX_PATH": "C:/Qt/6.10.3/msvc2022_64",
         "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
         "VCPKG_HOST_TRIPLET": "x64-windows-static-md",
         "VCPKG_INSTALLED_DIR": "C:/platform-build/vcpkg_installed",
