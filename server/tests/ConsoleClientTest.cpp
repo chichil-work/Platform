@@ -1,12 +1,12 @@
 #include "Console.hpp"
 #include "InfobaseTest.hpp"
-#include "RestartCode.hpp"
 #include "RunningServer.hpp"
 #include "SampleModules.hpp"
 #include "TestDelivery.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
 #include <platform/client/ClientModules.hpp>
+#include <platform/client/RestartCode.hpp>
 #include <platform/kernel/PlatformModule.hpp>
 
 #include <gtest/gtest.h>

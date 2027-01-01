@@ -1,5 +1,6 @@
 #pragma once
 
+#include <platform/client/ClientModules.hpp>
 #include <platform/ui/ModuleForms.hpp>
 
 #include <filesystem>
@@ -13,14 +14,22 @@ struct ModuleForm {
     const ModuleForms* forms = nullptr;
 };
 
-struct LoadedForms {
-    // Зависимости раньше зависящих.
-    std::vector<ModuleForm> forms;
-    // Почему клиентские части не загружены. О негодной общей части клиент молчит (D-128).
-    std::vector<std::string> problems;
+// Почему клиентская часть модуля не загружена.
+struct ModuleProblem {
+    std::string module;
+    std::string text;
 };
 
-// Клиентские части модулей из каталога folder. Общие части загружаются вместе с ними.
+struct LoadedForms {
+    // Общие части, из них строится схема базы.
+    client::ClientModules modules;
+    // Зависимости раньше зависящих.
+    std::vector<ModuleForm> forms;
+    // О негодной общей части клиент молчит, пока она не понадобится базе (D-128).
+    std::vector<ModuleProblem> problems;
+};
+
+// Модули из каталога folder вместе с клиентскими частями.
 LoadedForms loadForms(const std::filesystem::path& folder);
 
 } // namespace platform::ui

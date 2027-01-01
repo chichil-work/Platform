@@ -156,22 +156,7 @@ git clone АДРЕС_РЕПОЗИТОРИЯ_МОДУЛЕЙ platform-modules</pre
   <pre>sudo apt install qt6-base-dev qt6-translations-l10n</pre>
   <p>Проверка, должна напечататься версия Qt:</p>
   <pre>qmake6 -query QT_VERSION</pre>
-  <p>Без Qt платформа собирается с <code>-DPLATFORM_BUILD_DESKTOP=OFF</code>. Окно клиента пока показывает только версию, запускается из каталога платформы:</p>
-  <pre>cmake --preset release &amp;&amp; cmake --build --preset release
-./build/release/bin/platform_desktop</pre>
-  <h3 id="qt-sample">Элемент окна из модуля</h3>
-  <p>Свои элементы окна даёт клиентская часть модуля. Пока она есть только у тестового модуля <code>sample</code>, а программы его не видят. Чтобы посмотреть, после сборки скопируйте его в каталог модулей программы:</p>
-  <pre>mkdir -p build/release/lib/modules
-cp -r build/release/test-modules/sample build/release/lib/modules/
-./build/release/bin/platform_desktop</pre>
-  <p>Под версией клиента появятся поле и кнопка «Сообщить платформе», по нажатию текст поля виден внизу окна. Потом копию удалите, иначе тестовый модуль увидят и сервер, и консоль этой сборки:</p>
-  <pre>rm -r build/release/lib/modules/sample</pre>
-  <p>В Windows то же в PowerShell:</p>
-  <pre>New-Item -ItemType Directory -Force C:\platform-build\windows-debug\lib\modules
-Copy-Item -Recurse C:\platform-build\windows-debug\test-modules\sample C:\platform-build\windows-debug\lib\modules\
-C:\platform-build\windows-debug\bin\platform_desktop.exe</pre>
-  <p>После просмотра:</p>
-  <pre>Remove-Item -Recurse C:\platform-build\windows-debug\lib\modules\sample</pre>
+  <p>Без Qt платформа собирается с <code>-DPLATFORM_BUILD_DESKTOP=OFF</code>. Окно клиента входит в базу, ему нужен работающий сервер: см. <a href="#desktop-check">проверку входа в окне</a>.</p>
 </section>
 <!-- END:setup -->
 
@@ -269,6 +254,8 @@ cmake --preset windows-debug &amp;&amp; cmake --build --preset windows-debug &am
   <pre>cmake --preset windows-release -DCMAKE_PREFIX_PATH=C:/platform-dev/platform
 cmake --build --preset windows-release &amp;&amp; ctest --preset windows-release
 cmake --install C:/platform-build/modules/windows-release</pre>
+  <p>Ошибка <code>does not match the source … used to generate cache</code> значит, что каталог модулей переносили, а сборка помнит прежнее место и прежний каталог установки. Удалите каталог сборки, в нём только результаты сборки, и повторите команды:</p>
+  <pre>rmdir /s /q C:\platform-build\modules</pre>
   <h3 id="windows-client">6. Запустить клиент</h3>
   <p>Сервер работает на Linux с базой <code>demo</code> и слушает <code>127.0.0.1</code>, как в <a href="#network-check">проверке по сети</a>. Открывать его для сети не нужно: порт пробрасывает <code>ssh</code>. Если сервер уже <a href="#network-remote">доступен по сети</a>, пропустите шаг 3, а в шаге 4 вместо <code>127.0.0.1</code> укажите его адрес. На Linux для этого должен стоять <code>openssh-server</code>. <code>ЛОГИН@АДРЕС</code> — ваша учётная запись на Linux-машине и её адрес.</p>
   <ol>
@@ -298,9 +285,7 @@ Invoke-WebRequest https://github.com/miurahr/aqtinstall/releases/download/v3.3.0
   <pre>C:\Qt\aqt.exe install-qt windows desktop 6.10.3 win64_msvc2022_64 --outputdir C:\Qt --archives qtbase qttranslations</pre>
   <p>Проверка, должно напечататься <code>6.10.3</code>:</p>
   <pre>C:\Qt\6.10.3\msvc2022_64\bin\qmake.exe -query QT_VERSION</pre>
-  <p>Окно клиента пока показывает только версию. После сборки <code>windows-debug</code> (<a href="#windows-build">раздел 4</a>) запускается прямо из неё, консоль рядом не появляется:</p>
-  <pre>C:\platform-build\windows-debug\bin\platform_desktop.exe</pre>
-  <p>Как увидеть <a href="#qt-sample">элемент окна из модуля</a>.</p>
+  <p>Окно клиента запускается прямо из сборки, консоль рядом не появляется. Как его запустить, описано в <a href="#desktop-check">проверке входа в окне</a>.</p>
 </section>
 <!-- END:windows-setup -->
 
@@ -408,6 +393,44 @@ psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__pass
   <pre class="out">demo: пароль пользователя «Администратор» задан
 admin|scrypt$15$8$1$</pre>
   <p>Войти по сети с этим паролем — в следующей проверке.</p>
+  <h3 id="desktop-check">Проверить вход и связь в окне</h3>
+  <p>Нужны <a href="#qt-linux">Qt</a>, <a href="#dev-settings">настройки с сертификатом</a>, <a href="#install">поставленные платформа и модули</a> из этой же сборки и база <code>demo</code>. Окно клиента пока не входит в пакет и запускается из сборки, поэтому модуль <code>trade</code> нужно скопировать к нему. Из каталога платформы:</p>
+  <pre>mkdir -p build/release/lib/modules &amp;&amp; cp -r ~/platform-dev/platform/lib/modules/trade build/release/lib/modules/</pre>
+  <ol>
+    <li>Если сервер запущен, остановите его. Обновите базу:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf stop
+~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf update-infobase demo</pre>
+      Задайте пароль. Эта команда спрашивает его в терминале, поэтому выполняется отдельно:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf set-password demo admin</pre>
+      Запустите сервер:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
+    <li>Запустите окно:
+      <pre>./build/release/bin/platform_desktop connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre>
+      Введите неверный пароль — причина видна в окне входа. Введите верный — открывается главное окно с заголовком «Platform — demo — Администратор», внизу справа «Связь есть».</li>
+    <li>В другом терминале остановите сервер:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf stop</pre>
+      Поверх главного окна появляется «Нет связи с сервером», внизу «Нет связи». Запустите сервер снова:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre>
+      Окно связи закрывается само, не позже чем через полминуты.</li>
+    <li>Снова остановите сервер:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf stop</pre>
+      Смените пароль:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf set-password demo admin</pre>
+      Запустите сервер:
+      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre>
+      Окно просит пароль, логин изменить нельзя. С новым паролем работа продолжается.</li>
+    <li>Черновик. Закройте окно. Войдите консольным клиентом, выполните по очереди <code>new trade_unit</code>, <code>set title кг</code>, <code>quit</code>:
+      <pre>~/platform-dev/platform/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre>
+      Запустите окно командой из шага 2: под версией написано, что с прошлого запуска осталось несохранённым. Открыть эту запись в окне пока нечем: это подзадача 7.6, а консоль её по-прежнему видит.</li>
+  </ol>
+  <p>После проверки удалите копию модуля, чтобы сборка осталась прежней:</p>
+  <pre>rm -r build/release/lib/modules/trade</pre>
+  <p>В Windows окно собирается пресетом <code>windows-release</code>. Сервер доступен так же, как для <a href="#windows-client">консольного клиента</a>, модули берутся из <a href="#windows-install">поставленных</a>. В PowerShell:</p>
+  <pre>New-Item -ItemType Directory -Force C:\platform-build\windows-release\lib\modules
+Copy-Item -Recurse C:\platform-dev\platform\lib\modules\trade C:\platform-build\windows-release\lib\modules\
+C:\platform-build\windows-release\bin\platform_desktop.exe connect 127.0.0.1 7430 "$env:USERPROFILE\server.crt" demo admin</pre>
+  <p>После проверки:</p>
+  <pre>Remove-Item -Recurse C:\platform-build\windows-release\lib\modules\trade</pre>
   <h3 id="console-check">Проверить два клиента: конфликт, уведомление, права</h3>
   <p>Нужны <a href="#dev-settings">настройки с сертификатом</a> и база <code>demo</code>, обновлённая под эту сборку. Команды — из корня проекта. Пока сервер остановлен, добавьте демо-данные и задайте два пароля:</p>
   <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf update-infobase demo

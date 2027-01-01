@@ -33,7 +33,7 @@ std::string warningsOf(const MainWindow& window) {
 // Классы Qt платформы и модуля работают по разные стороны границы библиотек.
 TEST(ModuleForms, ElementOfModuleLivesInPlatformWindow) {
     const LoadedForms loaded = loadForms(PLATFORM_TEST_MODULES);
-    ASSERT_TRUE(loaded.problems.empty()) << loaded.problems.front();
+    ASSERT_TRUE(loaded.problems.empty()) << loaded.problems.front().text;
     ASSERT_EQ(loaded.forms.size(), 1U);
     EXPECT_EQ(loaded.forms.front().module, "sample");
 
@@ -102,9 +102,9 @@ TEST(ModuleForms, ForeignClientKeyLeavesSharedPart) {
     const LoadedForms loaded = loadForms(folder.path());
     EXPECT_TRUE(loaded.forms.empty());
     ASSERT_EQ(loaded.problems.size(), 1U);
-    EXPECT_NE(loaded.problems.front().find("Модуль sample: собран не с этой платформой: "),
+    EXPECT_NE(loaded.problems.front().text.find("Модуль sample: собран не с этой платформой: "),
               std::string::npos)
-        << loaded.problems.front();
+        << loaded.problems.front().text;
     const auto schema = client::schemaFrom(client::loadClientModules(folder.path()));
     EXPECT_NE(schema({"platform", "sample"}).find("sample_product"), nullptr);
 

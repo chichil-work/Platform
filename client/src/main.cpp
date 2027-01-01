@@ -1,7 +1,7 @@
-#include "CommandAddress.hpp"
 #include "Console.hpp"
 #include "Terminal.hpp"
 #include <platform/client/ClientModules.hpp>
+#include <platform/client/CommandAddress.hpp>
 #include <platform/client/ServerConnection.hpp>
 #include <platform/client/UserFiles.hpp>
 #include <platform/kernel/Version.hpp>

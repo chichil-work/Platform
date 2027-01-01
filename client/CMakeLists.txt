@@ -4,7 +4,10 @@ add_library(platform_client_core STATIC
     include/platform/client/AsyncConnection.hpp
     include/platform/client/Catalog.hpp
     include/platform/client/ClientModules.hpp
+    include/platform/client/ClientSession.hpp
+    include/platform/client/CommandAddress.hpp
     include/platform/client/ConnectionTypes.hpp
+    include/platform/client/RestartCode.hpp
     include/platform/client/ServerConnection.hpp
     include/platform/client/TaskQueue.hpp
     include/platform/client/UserFiles.hpp
@@ -12,8 +15,8 @@ add_library(platform_client_core STATIC
     src/AsyncConnection.cpp
     src/Catalog.cpp
     src/ClientModules.cpp
+    src/ClientSession.cpp
     src/CommandAddress.cpp
-    src/CommandAddress.hpp
     src/Connect.cpp
     src/Connect.hpp
     src/ConnectionTypes.cpp
@@ -65,7 +68,6 @@ add_library(platform_client_console STATIC
     src/ConsoleInput.hpp
     src/RecordText.cpp
     src/RecordText.hpp
-    src/RestartCode.hpp
 )
 add_library(platform::client_console ALIAS platform_client_console)
 
@@ -88,7 +90,6 @@ platform_enable_sanitizers(platform_client)
 # Загрузчик (D-121, D-140). Из библиотеки берёт только то, чему не нужна platform_kernel: рядом с ним
 # на компьютере пользователя её нет. Проверяет это тест Package.BuildsModule.
 add_executable(platform_loader
-    src/RestartCode.hpp
     src/loader.cpp
     src/Terminal.hpp
     src/Terminal${CMAKE_SYSTEM_NAME}.cpp

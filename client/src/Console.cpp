@@ -2,7 +2,8 @@
 
 #include "ConsoleInput.hpp"
 #include "RecordText.hpp"
-#include "RestartCode.hpp"
+#include <platform/client/ClientSession.hpp>
+#include <platform/client/RestartCode.hpp>
 #include <platform/kernel/Error.hpp>
 #include <platform/kernel/Record.hpp>
 #include <platform/kernel/RecordDescriptor.hpp>
@@ -153,8 +154,7 @@ Console::Console(const ConsoleOptions& options, const std::string& password, std
                },
            .refused =
                [this](const ServerError& error) {
-                   restart_ = error.code() == protocol::ErrorCode::VersionMismatch ||
-                              error.code() == protocol::ErrorCode::SchemaMismatch;
+                   restart_ = needsNewClient(error.code(), true);
                    refused_ = error.what();
                    if (error.code() == protocol::ErrorCode::VersionMismatch) {
                        refused_ = "Сервер обновили. " + *refused_;
@@ -1092,7 +1092,7 @@ int runConsole(const ConsoleOptions& options, std::string password, std::istream
     } catch (const ServerError& error) {
         // Сервер обновили, пока вводили пароль.
         errors << error.what() << '\n';
-        return error.code() == protocol::ErrorCode::VersionMismatch ? restart : 1;
+        return needsNewClient(error.code(), false) ? restart : 1;
     } catch (const std::exception& error) {
         errors << error.what() << '\n';
         return 1;

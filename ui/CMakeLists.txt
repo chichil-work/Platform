@@ -23,12 +23,16 @@ platform_set_warnings(platform_ui)
 platform_enable_sanitizers(platform_ui)
 
 add_library(platform_desktop_core STATIC
+    src/Desktop.cpp
+    src/Desktop.hpp
     src/FormModules.cpp
     src/FormModules.hpp
     src/MainWindow.cpp
     src/MainWindow.hpp
     src/QtExecutor.cpp
     src/QtExecutor.hpp
+    src/SessionDialog.cpp
+    src/SessionDialog.hpp
     src/Translations.cpp
     src/Translations.hpp
 )

@@ -21,7 +21,9 @@ MainWindow::MainWindow(std::string_view version) {
     content_->addWidget(label);
     setCentralWidget(central);
     // Сразу, чтобы первое сообщение модуля не сдвигало окно.
-    statusBar();
+    link_ = new QLabel;
+    link_->setObjectName(QStringLiteral("link"));
+    statusBar()->addPermanentWidget(link_);
     // Помещается на экране 1366×768.
     resize(960, 600);
 }
@@ -47,6 +49,18 @@ void MainWindow::addModuleElement(const std::string& module, const ModuleForms& 
         return;
     }
     content_->addWidget(holder.release());
+}
+
+void MainWindow::addNote(const QString& text) {
+    auto* label = new QLabel(text);
+    label->setObjectName(QStringLiteral("note"));
+    label->setTextFormat(Qt::PlainText);
+    label->setWordWrap(true);
+    content_->addWidget(label);
+}
+
+void MainWindow::showLink(const QString& text) {
+    link_->setText(text);
 }
 
 void MainWindow::addWarning(const std::string& text) {

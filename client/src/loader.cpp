@@ -1,9 +1,9 @@
-#include "CommandAddress.hpp"
 #include "DeliveryConnection.hpp"
 #include "InstallClient.hpp"
-#include "RestartCode.hpp"
 #include "RunProgram.hpp"
 #include "Terminal.hpp"
+#include <platform/client/CommandAddress.hpp>
+#include <platform/client/RestartCode.hpp>
 #include <platform/client/UserFiles.hpp>
 
 #include <exception>

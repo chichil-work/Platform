@@ -17,20 +17,46 @@ platform_add_test(
         MainWindowTest.cpp
         ModuleFormsTest.cpp
         QtExecutorTest.cpp
+        SessionDialogTest.cpp
         TestMain.cpp
     LIBS
         platform_desktop_core
+        OpenSSL::SSL
+        OpenSSL::Crypto
 )
-platform_test_modules(platform_ui_tests)
-# TestFolder.hpp.
-target_include_directories(platform_ui_tests PRIVATE "${PROJECT_SOURCE_DIR}/client/tests")
+set(testPrograms platform_ui_tests)
+
+# Окна вместе с работающим сервером.
+if(PLATFORM_BUILD_SERVER)
+    platform_add_test(
+        NAME platform_desktop_tests
+        SOURCES
+            DesktopTest.cpp
+            TestMain.cpp
+        LIBS
+            platform_desktop_core
+            platform::server_core
+            platform::transport
+    )
+    platform_asio_sources(DesktopTest.cpp)
+    target_include_directories(platform_desktop_tests PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/tests"
+        "${PROJECT_SOURCE_DIR}/storage/tests"
+    )
+    list(APPEND testPrograms platform_desktop_tests)
+endif()
 
 # Qt без экрана в Windows сам шрифтов не находит и рисует вместо букв квадраты.
 set(testFonts "")
 if(WIN32)
     file(TO_CMAKE_PATH "$ENV{SystemRoot}/Fonts" testFonts)
 endif()
-target_compile_definitions(platform_ui_tests PRIVATE
-    PLATFORM_TEST_FONTS="${testFonts}"
-    PLATFORM_TEST_SCREENSHOTS="${CMAKE_BINARY_DIR}/screenshots"
-)
+foreach(program IN LISTS testPrograms)
+    platform_test_modules(${program})
+    # TestFolder.hpp и TestCertificate.hpp.
+    target_include_directories(${program} PRIVATE "${PROJECT_SOURCE_DIR}/client/tests")
+    target_compile_definitions(${program} PRIVATE
+        PLATFORM_TEST_FONTS="${testFonts}"
+        PLATFORM_TEST_SCREENSHOTS="${CMAKE_BINARY_DIR}/screenshots"
+    )
+endforeach()
