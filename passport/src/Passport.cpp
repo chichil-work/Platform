@@ -201,6 +201,9 @@ Passport parsePassport(std::istream& text, const std::string& path) {
     if (reader.has("server_library") || reader.has("server_key")) {
         passport.server = reader.library("server");
     }
+    if (reader.has("client_library") || reader.has("client_key")) {
+        passport.client = reader.library("client");
+    }
     reader.finish();
     return passport;
 }

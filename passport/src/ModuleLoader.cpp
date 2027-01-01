@@ -50,6 +50,16 @@ std::string load(const CatalogModule& found, const CatalogReport& loaded, const 
     }
 }
 
+// Возвращает, почему клиентская часть не загружена. Пусто - загружена.
+std::string loadClient(const CatalogModule& found, const TakeClientPart& take) {
+    try {
+        take(found, openLibrary(found, found.passport.value().client.value()));
+        return {};
+    } catch (const std::exception& error) {
+        return error.what();
+    }
+}
+
 } // namespace
 
 const ModuleReport* CatalogReport::find(const std::string& name) const {
@@ -68,7 +78,7 @@ std::filesystem::path defaultModulesFolder() {
 }
 
 CatalogReport loadCatalog(const std::filesystem::path& folder, const Host& host,
-                          const TakeModule& take) {
+                          const TakeModule& take, const TakeClientPart& takeClient) {
     CatalogReport report{.folder = folder};
     std::vector<CatalogModule> catalog;
     try {
@@ -77,13 +87,20 @@ CatalogReport loadCatalog(const std::filesystem::path& folder, const Host& host,
         report.error = error.what();
     }
     for (const CatalogModule& found : catalog) {
-        ModuleReport module{.name = found.name, .problems = found.problems};
+        ModuleReport module{
+            .name = found.name, .problems = found.problems, .clientProblems = found.clientProblems};
         if (found.passport) {
             module.version = found.passport->version.toString();
         }
         if (module.problems.empty()) {
             if (std::string problem = load(found, report, take); !problem.empty()) {
                 module.problems.push_back(std::move(problem));
+            }
+        }
+        if (takeClient && module.problems.empty() && module.clientProblems.empty() &&
+            host.clientKey && found.passport.value().client) {
+            if (std::string problem = loadClient(found, takeClient); !problem.empty()) {
+                module.clientProblems.push_back(std::move(problem));
             }
         }
         report.modules.push_back(std::move(module));

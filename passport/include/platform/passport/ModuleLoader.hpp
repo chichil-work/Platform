@@ -17,6 +17,8 @@ struct ModuleReport {
     std::string version = {};
     // Почему модуль не загружен. Пусто - загружен.
     std::vector<std::string> problems = {};
+    // Почему не загружена клиентская часть. Модуль при этом может быть загружен.
+    std::vector<std::string> clientProblems = {};
 };
 
 // Каталог модулей после загрузки.
@@ -41,11 +43,16 @@ std::filesystem::path defaultModulesFolder();
 // что модуль не подошёл: причина - его текст.
 using TakeModule = std::function<void(const CatalogModule& module, const kernel::Module& shared)>;
 
+// Берёт клиентскую часть модуля из её загруженной библиотеки. Исключение значит, что она не
+// подошла: причина - его текст.
+using TakeClientPart =
+    std::function<void(const CatalogModule& module, const kernel::DynamicLibrary& library)>;
+
 // Загружает модули из каталога. Сначала сверяются все паспорта, и только потом выполняется код
 // подошедших (D-088): для каждого загружается общая часть и вызывается take, зависимости раньше
 // зависящих. Негодный модуль, а с ним и те, что от него зависят, остаётся незагруженным, остальные
-// работают.
+// работают. Клиентская часть, если она есть и подходит, отдаётся takeClient после общей.
 CatalogReport loadCatalog(const std::filesystem::path& folder, const Host& host,
-                          const TakeModule& take);
+                          const TakeModule& take, const TakeClientPart& takeClient = {});
 
 } // namespace platform::passport

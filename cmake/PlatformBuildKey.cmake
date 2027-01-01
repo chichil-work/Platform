@@ -58,9 +58,10 @@ endfunction()
 
 # Создаёт <platform/name/BuildKey.hpp> с макросом PLATFORM_<NAME>_BUILD_KEY и запоминает ключ для
 # паспортов. target - цель с открытыми заголовками библиотеки в каталоге include и созданными
-# platform_export_header, поэтому вызывать после неё. BASE - библиотека, чей ключ входит в этот.
+# platform_export_header, поэтому вызывать после неё. BASE - библиотека, чей ключ входит в этот,
+# EXTRA - ещё пары "имя:значение" в конец ключа.
 function(platform_build_key target name)
-    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "BASE" "")
+    cmake_parse_arguments(PARSE_ARGV 2 ARG "" "BASE;EXTRA" "")
     set(root "${CMAKE_CURRENT_BINARY_DIR}/generated")
     platform_hash_headers(hash "${CMAKE_CURRENT_SOURCE_DIR}/include" "${root}")
     if(ARG_BASE)
@@ -69,6 +70,9 @@ function(platform_build_key target name)
         platform_toolchain_key(rest)
     endif()
     set(key "${name}:${hash} ${rest}")
+    if(ARG_EXTRA)
+        string(APPEND key " ${ARG_EXTRA}")
+    endif()
     set_property(GLOBAL PROPERTY PLATFORM_BUILD_KEY_${name} "${key}")
 
     string(TOUPPER "PLATFORM_${name}_BUILD_KEY" macro)

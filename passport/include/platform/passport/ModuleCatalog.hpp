@@ -21,6 +21,8 @@ struct Host {
     std::string sharedKey;
     // nullopt - серверные части ей не нужны.
     std::optional<std::string> serverKey = {};
+    // nullopt - окон у неё нет, клиентские части не нужны.
+    std::optional<std::string> clientKey = {};
 };
 
 // Один подкаталог каталога модулей.
@@ -32,6 +34,8 @@ struct CatalogModule {
     std::optional<Passport> passport = {};
     // Почему модуль загружать нельзя. Пусто - можно.
     std::vector<std::string> problems = {};
+    // Почему нельзя загружать клиентскую часть. Остальному модулю это не мешает.
+    std::vector<std::string> clientProblems = {};
 };
 
 // Читает паспорта всех модулей и сверяет их с программой, друг с другом и с файлами библиотек. Код

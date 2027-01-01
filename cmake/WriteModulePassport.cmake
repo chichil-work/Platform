@@ -1,7 +1,7 @@
 # Дописывает в паспорт модуля имена и хеши его библиотек. Запускается при сборке, когда они готовы:
-#   cmake -DTEMPLATE=... -DOUTPUT=... -DSHARED=... [-DSERVER=...] -P WriteModulePassport.cmake
+#   cmake -DTEMPLATE=... -DOUTPUT=... -DSHARED=... [-DSERVER=...] [-DCLIENT=...] -P WriteModulePassport.cmake
 file(READ "${TEMPLATE}" text)
-foreach(part IN ITEMS SHARED SERVER)
+foreach(part IN ITEMS SHARED SERVER CLIENT)
     if("${${part}}" STREQUAL "")
         continue()
     endif()

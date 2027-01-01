@@ -22,11 +22,15 @@ std::string problemOf(const passport::CatalogReport& catalog, const std::string&
 
 } // namespace
 
-ClientModules loadClientModules(const std::filesystem::path& folder) {
+ClientModules loadClientModules(const std::filesystem::path& folder,
+                                const std::optional<ClientParts>& parts) {
     static const kernel::PlatformModule platformModule{};
     std::vector<const kernel::Module*> modules = {&platformModule};
-    const passport::Host client{.version = passport::Version::parse(kernel::version()).value(),
-                                .sharedKey = PLATFORM_KERNEL_BUILD_KEY};
+    passport::Host client{.version = passport::Version::parse(kernel::version()).value(),
+                          .sharedKey = PLATFORM_KERNEL_BUILD_KEY};
+    if (parts) {
+        client.clientKey = parts->buildKey;
+    }
     const auto take = [&modules](const passport::CatalogModule&, const kernel::Module& shared) {
         std::vector<const kernel::Module*> extended = modules;
         extended.push_back(&shared);
@@ -34,7 +38,8 @@ ClientModules loadClientModules(const std::filesystem::path& folder) {
         kernel::buildSchema(extended);
         modules = std::move(extended);
     };
-    passport::CatalogReport catalog = passport::loadCatalog(folder, client, take);
+    passport::CatalogReport catalog = passport::loadCatalog(
+        folder, client, take, parts ? parts->take : passport::TakeClientPart{});
     return {.catalog = std::move(catalog), .modules = std::move(modules)};
 }
 

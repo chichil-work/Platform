@@ -1,6 +1,30 @@
 # Окна клиента на Qt Widgets (D-142, D-144, D-145). AUTOMOC - только здесь: остальному проекту Qt не
-# нужен.
-add_library(platform_ui STATIC
+# нужен. Библиотек две: platform_ui - открытая граница с модулями (D-149), platform_desktop_core -
+# сами окна. Код сети и Protobuf в разделяемую библиотеку не попадает (D-118).
+add_library(platform_ui SHARED
+    include/platform/ui/ModuleElement.hpp
+    include/platform/ui/ModuleEntry.hpp
+    include/platform/ui/ModuleForms.hpp
+    src/ModuleElement.cpp
+)
+add_library(platform::ui ALIAS platform_ui)
+
+set_target_properties(platform_ui PROPERTIES AUTOMOC ON)
+# signals, slots и emit не должны стать макросами рядом с Boost и Protobuf.
+target_compile_definitions(platform_ui PUBLIC QT_NO_KEYWORDS)
+target_include_directories(platform_ui PUBLIC
+    "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+target_link_libraries(platform_ui PUBLIC platform::kernel Qt6::Widgets)
+platform_export_header(platform_ui ui)
+platform_build_key(platform_ui ui BASE kernel
+    EXTRA "qt:${Qt6_VERSION_MAJOR}.${Qt6_VERSION_MINOR}")
+platform_hide_symbols(platform_ui)
+platform_set_warnings(platform_ui)
+platform_enable_sanitizers(platform_ui)
+
+add_library(platform_desktop_core STATIC
+    src/FormModules.cpp
+    src/FormModules.hpp
     src/MainWindow.cpp
     src/MainWindow.hpp
     src/QtExecutor.cpp
@@ -8,21 +32,17 @@ add_library(platform_ui STATIC
     src/Translations.cpp
     src/Translations.hpp
 )
-add_library(platform::ui ALIAS platform_ui)
-
-set_target_properties(platform_ui PROPERTIES AUTOMOC ON)
-# signals, slots и emit не должны стать макросами рядом с Boost и Protobuf.
-target_compile_definitions(platform_ui PUBLIC QT_NO_KEYWORDS)
-target_include_directories(platform_ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(platform_ui PUBLIC platform::client_core Qt6::Widgets)
-platform_set_warnings(platform_ui)
-platform_enable_sanitizers(platform_ui)
+set_target_properties(platform_desktop_core PROPERTIES AUTOMOC ON)
+target_include_directories(platform_desktop_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(platform_desktop_core PUBLIC platform::ui platform::client_core)
+platform_set_warnings(platform_desktop_core)
+platform_enable_sanitizers(platform_desktop_core)
 
 # WIN32: под Windows рядом с окном не появляется окно консоли.
 add_executable(platform_desktop WIN32
     src/main.cpp
 )
-target_link_libraries(platform_desktop PRIVATE platform::ui)
+target_link_libraries(platform_desktop PRIVATE platform_desktop_core)
 platform_use_utf8(platform_desktop)
 platform_set_warnings(platform_desktop)
 platform_enable_sanitizers(platform_desktop)

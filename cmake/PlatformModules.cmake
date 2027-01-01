@@ -9,8 +9,10 @@
 #     platform_add_server_module(trade platform_trade_server)
 # endif()
 #
-# SHARED_TARGET - общая часть модуля. Клиент получает только её. Серверная часть есть, только когда
-# собирается сервер (D-108). Обе цели - SHARED: каждая часть - своя .so или .dll (D-118).
+# SHARED_TARGET - общая часть модуля. Серверная часть есть, только когда собирается сервер (D-108).
+# Клиентская, с формами, необязательна и есть, только когда собираются окна (D-149):
+# platform_add_client_module(trade platform_trade_client). Все цели - SHARED: каждая часть - своя .so
+# или .dll (D-118).
 #
 # VERSION - версия вида 2.3.0. REQUIRES - по строке на платформу и на каждый модуль, от которого он
 # зависит, с допустимыми версиями: >= и <, вместе или по одному. PROVIDES - интерфейсы ядра, которые
@@ -25,6 +27,7 @@
 # Точка входа - один раз в исходниках своей цели, вне пространств имён:
 #   PLATFORM_SHARED_MODULE(trade, platform::trade::TradeModule)
 #   PLATFORM_SERVER_MODULE(trade, platform::trade::TradeServerModule)
+#   PLATFORM_CLIENT_MODULE(trade, platform::trade::TradeForms)
 function(platform_add_module name)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "FOR_TESTS" "VERSION;SHARED_TARGET" "REQUIRES;PROVIDES")
     string(LENGTH "${name}" length)
@@ -111,6 +114,27 @@ function(platform_add_server_module name target)
     set_property(GLOBAL PROPERTY PLATFORM_MODULE_${name}_SERVER_TARGET "${target}")
 endfunction()
 
+# Клиентская часть модуля (D-149). Вызывать после его platform_add_module.
+function(platform_add_client_module name target)
+    get_property(names GLOBAL PROPERTY PLATFORM_MODULE_NAMES)
+    if(NOT name IN_LIST names)
+        message(FATAL_ERROR "Модуль ${name}: сначала platform_add_module, "
+                            "потом platform_add_client_module")
+    endif()
+    get_property(key GLOBAL PROPERTY PLATFORM_BUILD_KEY_ui)
+    if(NOT key)
+        message(FATAL_ERROR "Модуль ${name}: клиентской части нужна platform_ui. Её нет в сборке с "
+                            "PLATFORM_BUILD_DESKTOP=OFF и пока нет в пакете платформы")
+    endif()
+    get_property(folder GLOBAL PROPERTY PLATFORM_MODULE_${name}_FOLDER)
+    platform_check_module_target("${name}" "${target}" "${folder}")
+    get_property(added GLOBAL PROPERTY PLATFORM_MODULE_${name}_CLIENT_TARGET SET)
+    if(added)
+        message(FATAL_ERROR "Модуль ${name}: клиентская часть добавлена дважды")
+    endif()
+    set_property(GLOBAL PROPERTY PLATFORM_MODULE_${name}_CLIENT_TARGET "${target}")
+endfunction()
+
 # Модуль, от которого зависит этот, собран отдельно (D-132): он поставлен к платформе или в каталог
 # из CMAKE_PREFIX_PATH. Вызывать после find_package(Platform):
 #   platform_find_module(trade)
@@ -183,6 +207,7 @@ function(platform_write_passports)
     foreach(name IN LISTS names)
         get_property(target GLOBAL PROPERTY PLATFORM_MODULE_${name}_SHARED_TARGET)
         get_property(serverTarget GLOBAL PROPERTY PLATFORM_MODULE_${name}_SERVER_TARGET)
+        get_property(clientTarget GLOBAL PROPERTY PLATFORM_MODULE_${name}_CLIENT_TARGET)
         get_property(folder GLOBAL PROPERTY PLATFORM_MODULE_${name}_FOLDER)
         get_property(version GLOBAL PROPERTY PLATFORM_MODULE_${name}_VERSION)
         get_property(requires GLOBAL PROPERTY PLATFORM_MODULE_${name}_REQUIRES)
@@ -228,6 +253,12 @@ function(platform_write_passports)
             string(APPEND text "server_key = ${serverKey}\n")
             set(serverArgument "-DSERVER=$<TARGET_FILE:${serverTarget}>")
         endif()
+        set(clientArgument "")
+        if(clientTarget)
+            get_property(clientKey GLOBAL PROPERTY PLATFORM_BUILD_KEY_ui)
+            string(APPEND text "client_key = ${clientKey}\n")
+            set(clientArgument "-DCLIENT=$<TARGET_FILE:${clientTarget}>")
+        endif()
         set(template "${CMAKE_CURRENT_BINARY_DIR}/passports/${name}.conf")
         file(CONFIGURE OUTPUT "${template}" CONTENT "${text}" @ONLY)
 
@@ -239,8 +270,9 @@ function(platform_write_passports)
                 "-DOUTPUT=${passport}"
                 "-DSHARED=$<TARGET_FILE:${target}>"
                 ${serverArgument}
+                ${clientArgument}
                 -P "${script}"
-            DEPENDS "${target}" ${serverTarget} "${template}" "${script}"
+            DEPENDS "${target}" ${serverTarget} ${clientTarget} "${template}" "${script}"
             COMMENT "Writing passport of module ${name}"
             VERBATIM
         )
@@ -261,6 +293,10 @@ function(platform_install_modules)
         set(files "$<TARGET_FILE:${target}>")
         if(serverTarget)
             list(APPEND files "$<TARGET_FILE:${serverTarget}>")
+        endif()
+        get_property(clientTarget GLOBAL PROPERTY PLATFORM_MODULE_${name}_CLIENT_TARGET)
+        if(clientTarget)
+            list(APPEND files "$<TARGET_FILE:${clientTarget}>")
         endif()
         install(FILES ${files} "${folder}/module.conf" DESTINATION "lib/modules/${name}")
 

@@ -118,11 +118,12 @@ private:
             module.problems.push_back("в паспорте модуль " + passport.name +
                                       ", каталог должен называться так же");
         }
-        checkFile(module, passport.shared);
+        checkFile(module, passport.shared, module.problems);
+        checkClient(module);
         std::string difference = keyDifference(passport.shared.buildKey, host_.sharedKey);
         if (host_.serverKey) {
             if (passport.server) {
-                checkFile(module, *passport.server);
+                checkFile(module, *passport.server, module.problems);
                 // В ключ серверной части входит и ключ общей: дважды одно и то же не говорится.
                 if (difference.empty()) {
                     difference = keyDifference(passport.server->buildKey, *host_.serverKey);
@@ -136,13 +137,26 @@ private:
         }
     }
 
-    static void checkFile(CatalogModule& module, const ModuleLibrary& library) {
+    void checkClient(CatalogModule& module) const {
+        const std::optional<ModuleLibrary>& client = module.passport->client;
+        if (!host_.clientKey || !client) {
+            return;
+        }
+        checkFile(module, *client, module.clientProblems);
+        if (std::string difference = keyDifference(client->buildKey, *host_.clientKey);
+            !difference.empty()) {
+            module.clientProblems.push_back(std::move(difference));
+        }
+    }
+
+    static void checkFile(const CatalogModule& module, const ModuleLibrary& library,
+                          std::vector<std::string>& problems) {
         const std::optional<std::string> hash = fileSha256(module.folder / library.file);
         if (!hash) {
-            module.problems.push_back("файл " + library.file + " не прочитан");
+            problems.push_back("файл " + library.file + " не прочитан");
         } else if (*hash != library.sha256) {
-            module.problems.push_back("файл " + library.file +
-                                      " не тот, что в паспорте: повреждён или заменён");
+            problems.push_back("файл " + library.file +
+                               " не тот, что в паспорте: повреждён или заменён");
         }
     }
 

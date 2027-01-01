@@ -159,6 +159,19 @@ git clone АДРЕС_РЕПОЗИТОРИЯ_МОДУЛЕЙ platform-modules</pre
   <p>Без Qt платформа собирается с <code>-DPLATFORM_BUILD_DESKTOP=OFF</code>. Окно клиента пока показывает только версию, запускается из каталога платформы:</p>
   <pre>cmake --preset release &amp;&amp; cmake --build --preset release
 ./build/release/bin/platform_desktop</pre>
+  <h3 id="qt-sample">Элемент окна из модуля</h3>
+  <p>Свои элементы окна даёт клиентская часть модуля. Пока она есть только у тестового модуля <code>sample</code>, а программы его не видят. Чтобы посмотреть, после сборки скопируйте его в каталог модулей программы:</p>
+  <pre>mkdir -p build/release/lib/modules
+cp -r build/release/test-modules/sample build/release/lib/modules/
+./build/release/bin/platform_desktop</pre>
+  <p>Под версией клиента появятся поле и кнопка «Сообщить платформе», по нажатию текст поля виден внизу окна. Потом копию удалите, иначе тестовый модуль увидят и сервер, и консоль этой сборки:</p>
+  <pre>rm -r build/release/lib/modules/sample</pre>
+  <p>В Windows то же в PowerShell:</p>
+  <pre>New-Item -ItemType Directory -Force C:\platform-build\windows-debug\lib\modules
+Copy-Item -Recurse C:\platform-build\windows-debug\test-modules\sample C:\platform-build\windows-debug\lib\modules\
+C:\platform-build\windows-debug\bin\platform_desktop.exe</pre>
+  <p>После просмотра:</p>
+  <pre>Remove-Item -Recurse C:\platform-build\windows-debug\lib\modules\sample</pre>
 </section>
 <!-- END:setup -->
 
@@ -287,6 +300,7 @@ Invoke-WebRequest https://github.com/miurahr/aqtinstall/releases/download/v3.3.0
   <pre>C:\Qt\6.10.3\msvc2022_64\bin\qmake.exe -query QT_VERSION</pre>
   <p>Окно клиента пока показывает только версию. После сборки <code>windows-debug</code> (<a href="#windows-build">раздел 4</a>) запускается прямо из неё, консоль рядом не появляется:</p>
   <pre>C:\platform-build\windows-debug\bin\platform_desktop.exe</pre>
+  <p>Как увидеть <a href="#qt-sample">элемент окна из модуля</a>.</p>
 </section>
 <!-- END:windows-setup -->
 

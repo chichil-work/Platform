@@ -63,6 +63,15 @@ TEST(Passport, ReadsTextAndExplainsErrors) {
     EXPECT_EQ(passport.shared.file, "libacme.so");
     EXPECT_EQ(passport.shared.buildKey, "kernel:89ab compiler:gnu-13");
     EXPECT_FALSE(passport.server);
+    EXPECT_FALSE(passport.client);
+
+    std::istringstream withForms(kText + "client_key = ui:12 kernel:89ab\n"
+                                         "client_library = libacme_client.so\n"
+                                         "client_sha256 = ef01\n");
+    const Passport forms = parsePassport(withForms, "module.conf");
+    ASSERT_TRUE(forms.client);
+    EXPECT_EQ(forms.client->file, "libacme_client.so");
+    EXPECT_EQ(forms.client->buildKey, "ui:12 kernel:89ab");
 
     const std::vector<std::pair<std::string, std::string>> wrong = {
         {replaced("format = 1", "format = 2\nnew = 1"), "формат паспорта 2"},

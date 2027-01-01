@@ -71,6 +71,8 @@ struct Passport {
     ModuleLibrary shared;
     // nullopt - модуль собран без сервера.
     std::optional<ModuleLibrary> server;
+    // nullopt - у модуля нет своих форм (D-149).
+    std::optional<ModuleLibrary> client = {};
 };
 
 // path - только для текста ошибок. PassportError, если паспорт неполный, повреждён или написан в

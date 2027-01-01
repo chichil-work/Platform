@@ -130,6 +130,22 @@ TEST(ModuleCatalog, ExplainsWhatDoesNotFit) {
     EXPECT_THROW(readCatalog(folder.path() / "nothing", kHost), PassportError);
 }
 
+// Клиентскую часть проверяет только программа с окнами, и общей части её негодность не мешает.
+TEST(ModuleCatalog, ChecksClientPartSeparately) {
+    const TestFolder folder;
+    write(folder, "acme",
+          {.extra = "client_key = ui:bb\nclient_library = library.bin\nclient_sha256 = " +
+                    kLibraryHash + "\n"});
+    EXPECT_TRUE(readCatalog(folder.path(), kHost).front().clientProblems.empty());
+
+    Host desktop = kHost;
+    desktop.clientKey = "ui:aa";
+    const CatalogModule module = readCatalog(folder.path(), desktop).front();
+    EXPECT_TRUE(module.problems.empty());
+    EXPECT_EQ(module.clientProblems,
+              std::vector<std::string>{"собран не с этой платформой: ui - bb, у платформы aa"});
+}
+
 // Паспорт, который создала сборка, сходится с программой, а ключ - с тем, что внутри библиотеки.
 TEST(ModuleCatalog, OpensBuiltModule) {
     const Host host{.version = Version::parse(platform::kernel::version()).value(),
