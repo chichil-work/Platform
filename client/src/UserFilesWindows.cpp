@@ -56,6 +56,10 @@ std::filesystem::path userDraftsFolder() {
     return userFolder(L"drafts");
 }
 
+std::filesystem::path userConnectionsFolder() {
+    return userFolder(L"connections");
+}
+
 std::filesystem::path userVersionsFolder() {
     return userFolder(L"versions");
 }

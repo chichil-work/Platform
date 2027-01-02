@@ -14,6 +14,7 @@ platform_add_client_module(sample platform_sample_module_client)
 platform_add_test(
     NAME platform_ui_tests
     SOURCES
+        ConnectionListWindowTest.cpp
         MainWindowTest.cpp
         ModuleFormsTest.cpp
         QtExecutorTest.cpp
@@ -21,9 +22,11 @@ platform_add_test(
         TestMain.cpp
     LIBS
         platform_desktop_core
+        platform::transport
         OpenSSL::SSL
         OpenSSL::Crypto
 )
+platform_asio_sources(ConnectionListWindowTest.cpp)
 set(testPrograms platform_ui_tests)
 
 # Окна вместе с работающим сервером.

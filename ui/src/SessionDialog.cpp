@@ -1,11 +1,13 @@
 #include "SessionDialog.hpp"
 
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QVBoxLayout>
 
 namespace platform::ui {
@@ -13,7 +15,9 @@ namespace platform::ui {
 using client::SessionState;
 
 SessionDialog::SessionDialog(QWidget* parent)
-    : QDialog(parent), message_(new QLabel), loginLabel_(new QLabel(tr("Логин"))),
+    : QDialog(parent), message_(new QLabel), connectionRow_(new QWidget),
+      connections_(new QComboBox), edit_(new QPushButton(tr("Изменить"))),
+      remove_(new QPushButton(tr("Удалить"))), loginLabel_(new QLabel(tr("Логин"))),
       login_(new QLineEdit), passwordLabel_(new QLabel(tr("Пароль"))), password_(new QLineEdit),
       primary_(new QPushButton), exit_(new QPushButton(tr("Выйти"))) {
     setModal(true);
@@ -31,6 +35,29 @@ SessionDialog::SessionDialog(QWidget* parent)
 
     auto* layout = new QVBoxLayout(this);
     layout->addWidget(message_);
+    connections_->setObjectName(QStringLiteral("connections"));
+    // Название видно целиком, а не по ширине пустого списка.
+    connections_->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    connections_->setMinimumContentsLength(24);
+    auto* add = new QPushButton(tr("Добавить"));
+    add->setObjectName(QStringLiteral("add"));
+    edit_->setObjectName(QStringLiteral("edit"));
+    remove_->setObjectName(QStringLiteral("remove"));
+    auto* row = new QHBoxLayout(connectionRow_);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->addWidget(new QLabel(tr("Подключение")));
+    row->addWidget(connections_, 1);
+    for (QPushButton* button : {add, edit_, remove_}) {
+        button->setAutoDefault(false);
+        row->addWidget(button);
+    }
+    connectionRow_->setVisible(false);
+    layout->addWidget(connectionRow_);
+    connect(connections_, &QComboBox::currentIndexChanged, this,
+            [this](int index) { Q_EMIT connectionChosen(index); });
+    connect(add, &QPushButton::clicked, this, [this] { Q_EMIT addRequested(); });
+    connect(edit_, &QPushButton::clicked, this, [this] { Q_EMIT editRequested(); });
+    connect(remove_, &QPushButton::clicked, this, [this] { Q_EMIT removeRequested(); });
     auto* fields = new QFormLayout;
     fields->addRow(loginLabel_, login_);
     fields->addRow(passwordLabel_, password_);
@@ -96,13 +123,37 @@ void SessionDialog::showState(SessionState state, bool wasSignedIn, const QStrin
     password_->setReadOnly(busy);
     primary_->setVisible(!action.isEmpty());
     primary_->setText(action);
-    primary_->setEnabled(!busy);
+    updateConnections();
     adjustSize();
     show();
     if (asks && !busy) {
         (login_->text().isEmpty() ? login_ : password_)->setFocus();
         password_->selectAll();
     }
+}
+
+void SessionDialog::clearPassword() {
+    password_->clear();
+}
+
+void SessionDialog::showConnections(const QStringList& names, int current) {
+    listed_ = true;
+    const QSignalBlocker quiet(connections_);
+    connections_->clear();
+    connections_->addItems(names);
+    connections_->setCurrentIndex(current);
+    updateConnections();
+}
+
+void SessionDialog::updateConnections() {
+    const bool shown = listed_ && !wasSignedIn_ &&
+                       (state_ == SessionState::SignedOut || state_ == SessionState::SigningIn);
+    connectionRow_->setVisible(shown);
+    connectionRow_->setEnabled(state_ == SessionState::SignedOut);
+    const bool chosen = connections_->currentIndex() >= 0;
+    edit_->setEnabled(chosen);
+    remove_->setEnabled(chosen);
+    primary_->setEnabled(state_ != SessionState::SigningIn && (!shown || chosen));
 }
 
 void SessionDialog::setLogin(const QString& login) {
@@ -116,9 +167,9 @@ void SessionDialog::reject() {
 }
 
 void SessionDialog::closeEvent(QCloseEvent* event) {
-    // QDialog после reject() оставил бы окно открытым или закрыл его: решает только reject().
+    // Окно не закрывается само: его прячет конец программы. Несохранённое остаётся в черновиках.
     event->ignore();
-    reject();
+    Q_EMIT exitRequested();
 }
 
 void SessionDialog::submit() {

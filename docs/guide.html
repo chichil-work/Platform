@@ -404,12 +404,17 @@ admin|scrypt$15$8$1$</pre>
       <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf set-password demo admin</pre>
       Запустите сервер:
       <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
-    <li>Запустите окно:
-      <pre>./build/release/bin/platform_desktop connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre>
-      Введите неверный пароль — причина видна в окне входа. Введите верный — открывается главное окно с заголовком «Platform — demo — Администратор», внизу справа «Связь есть».</li>
+    <li>Запустите окно без аргументов:
+      <pre>./build/release/bin/platform_desktop</pre>
+      Нажмите «Добавить»: название любое, адрес <code>127.0.0.1</code>, порт <code>7430</code>, база <code>demo</code>. Сертификат выберите кнопкой «Обзор…»: <code>server.crt</code> в каталоге <code>platform-dev</code> домашнего каталога. Если вводите путь руками, пишите его полностью, <code>~</code> поле не раскрывает.<br>
+      В поле «Логин» введите <code>admin</code> и неверный пароль — причина видна в окне входа. Введите верный — открывается главное окно с заголовком «Platform — demo — Администратор», внизу справа «Связь есть».<br>
+      Закройте окно и запустите снова той же командой: подключение и логин уже выбраны.<br>
+      Список и копии сертификатов лежат в <code>~/.config/platform/connections</code>, под Windows — в <code>%LOCALAPPDATA%\platform\connections</code>; паролей там нет. Сертификат копируется: если его перевыпустили, выберите новый кнопкой «Изменить».<br>
+      Запуск с аргументами работает как раньше и список не меняет:
+      <pre>./build/release/bin/platform_desktop connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
     <li>В другом терминале остановите сервер:
       <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf stop</pre>
-      Поверх главного окна появляется «Нет связи с сервером», внизу «Нет связи». Запустите сервер снова:
+      Поверх главного окна появляется «Нет связи с сервером», внизу «Нет связи». Крестик этого окна завершает программу, Esc ничего не делает. Запустите сервер снова:
       <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre>
       Окно связи закрывается само, не позже чем через полминуты.</li>
     <li>Снова остановите сервер:
@@ -428,7 +433,8 @@ admin|scrypt$15$8$1$</pre>
   <p>В Windows окно собирается пресетом <code>windows-release</code>. Сервер доступен так же, как для <a href="#windows-client">консольного клиента</a>, модули берутся из <a href="#windows-install">поставленных</a>. В PowerShell:</p>
   <pre>New-Item -ItemType Directory -Force C:\platform-build\windows-release\lib\modules
 Copy-Item -Recurse C:\platform-dev\platform\lib\modules\trade C:\platform-build\windows-release\lib\modules\
-C:\platform-build\windows-release\bin\platform_desktop.exe connect 127.0.0.1 7430 "$env:USERPROFILE\server.crt" demo admin</pre>
+C:\platform-build\windows-release\bin\platform_desktop.exe</pre>
+  <p>Подключение добавьте так же: адрес и сертификат — те, с которыми работает консольный клиент, сертификат выбирается кнопкой «Обзор…». Запуск с <code>connect</code> тоже работает.</p>
   <p>После проверки:</p>
   <pre>Remove-Item -Recurse C:\platform-build\windows-release\lib\modules\trade</pre>
   <h3 id="console-check">Проверить два клиента: конфликт, уведомление, права</h3>

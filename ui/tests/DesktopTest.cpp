@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -200,6 +201,50 @@ TEST_F(DesktopTest, AsksPasswordAgainAndRestartsForUpdatedServer) {
     ASSERT_TRUE(reaches(*next, SessionState::Online));
     // Название Record из модуля.
     EXPECT_EQ(notes(*next), "Осталось с прошлого запуска несохранённым: Единицы");
+}
+
+TEST_F(DesktopTest, RemembersConnectionAndLogin) {
+    startServer();
+    const client::test::TestFolder settings;
+    const client::ServerAddress address = proxy_->address(server_->address());
+    {
+        client::ConnectionList list(settings.path());
+        list.save({.name = "Б", .host = address.host, .port = address.port, .infobase = name_},
+                  address.trustedCertificates);
+        list.save({.name = "А", .host = address.host, .port = kNobody, .infobase = name_},
+                  address.trustedCertificates);
+    }
+    const DesktopOptions options{.drafts = drafts_.path(), .connections = settings.path()};
+    const auto run = [&] {
+        auto result =
+            std::make_unique<Desktop>(options, loadForms(PLATFORM_TEST_MODULES), [](int) {});
+        result->start();
+        return result;
+    };
+    {
+        const std::unique_ptr<Desktop> app = run();
+        auto* connections = app->dialog().findChild<QComboBox*>(QStringLiteral("connections"));
+        app->dialog().findChild<QLineEdit*>(QStringLiteral("login"))->setText("admin");
+        type(*app, QStringLiteral("секрет"));
+        ASSERT_TRUE(waitFor([&] {
+            return app->state() == SessionState::SignedOut && !app->session().message().empty();
+        }));
+        connections->setCurrentIndex(1);
+        app->dialog().findChild<QLineEdit*>(QStringLiteral("login"))->setText("admin");
+        type(*app, QStringLiteral("секрет"));
+        ASSERT_TRUE(reaches(*app, SessionState::Online));
+        EXPECT_FALSE(connections->isVisible());
+    }
+    const std::unique_ptr<Desktop> next = run();
+    EXPECT_EQ(next->dialog()
+                  .findChild<QComboBox*>(QStringLiteral("connections"))
+                  ->currentText()
+                  .toStdString(),
+              "Б");
+    EXPECT_EQ(next->dialog().findChild<QLineEdit*>(QStringLiteral("login"))->text().toStdString(),
+              "admin");
+    type(*next, QStringLiteral("секрет"));
+    EXPECT_TRUE(reaches(*next, SessionState::Online));
 }
 
 } // namespace

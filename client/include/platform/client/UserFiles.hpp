@@ -11,6 +11,8 @@ namespace platform::client {
 // Каталог черновиков пользователя ОС (D-092). Его может ещё не быть. Пусто - домашний каталог
 // неизвестен.
 std::filesystem::path userDraftsFolder();
+// Каталог сохранённых подключений (D-155). О нём - то же самое.
+std::filesystem::path userConnectionsFolder();
 // Каталог, где загрузчик держит версии клиента (D-121). О нём - то же самое.
 std::filesystem::path userVersionsFolder();
 

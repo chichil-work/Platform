@@ -23,6 +23,8 @@ platform_set_warnings(platform_ui)
 platform_enable_sanitizers(platform_ui)
 
 add_library(platform_desktop_core STATIC
+    src/ConnectionForm.cpp
+    src/ConnectionForm.hpp
     src/Desktop.cpp
     src/Desktop.hpp
     src/FormModules.cpp

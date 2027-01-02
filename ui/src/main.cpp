@@ -11,6 +11,7 @@
 #include <QStringList>
 #include <QtGlobal>
 #include <exception>
+#include <filesystem>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -22,9 +23,18 @@ platform::ui::DesktopOptions readOptions(const QStringList& arguments) {
     for (qsizetype i = 1; i < arguments.size(); ++i) {
         words.push_back(arguments[i].toStdString());
     }
+    const std::string usage = "Запуск без аргументов открывает список подключений, иначе:\n"
+                              "platform_desktop connect АДРЕС ПОРТ СЕРТИФИКАТ БАЗА [ЛОГИН]";
+    if (words.empty()) {
+        const std::filesystem::path connections = platform::client::userConnectionsFolder();
+        if (connections.empty()) {
+            throw std::invalid_argument(
+                "Домашний каталог неизвестен, список подключений хранить негде. " + usage);
+        }
+        return {.drafts = platform::client::userDraftsFolder(), .connections = connections};
+    }
     if ((words.size() != 5 && words.size() != 6) || words[0] != "connect") {
-        throw std::invalid_argument(
-            "Запуск: platform_desktop connect АДРЕС ПОРТ СЕРТИФИКАТ БАЗА [ЛОГИН]");
+        throw std::invalid_argument(usage);
     }
     return {.address = platform::client::commandAddress(words),
             .infobase = words[4],

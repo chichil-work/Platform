@@ -6,6 +6,7 @@ add_library(platform_client_core STATIC
     include/platform/client/ClientModules.hpp
     include/platform/client/ClientSession.hpp
     include/platform/client/CommandAddress.hpp
+    include/platform/client/ConnectionList.hpp
     include/platform/client/ConnectionTypes.hpp
     include/platform/client/RestartCode.hpp
     include/platform/client/ServerConnection.hpp
@@ -17,6 +18,7 @@ add_library(platform_client_core STATIC
     src/ClientModules.cpp
     src/ClientSession.cpp
     src/CommandAddress.cpp
+    src/ConnectionList.cpp
     src/Connect.cpp
     src/Connect.hpp
     src/ConnectionTypes.cpp

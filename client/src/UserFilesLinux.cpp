@@ -73,6 +73,10 @@ std::filesystem::path userDraftsFolder() {
     return userFolder("XDG_STATE_HOME", ".local/state", "drafts");
 }
 
+std::filesystem::path userConnectionsFolder() {
+    return userFolder("XDG_CONFIG_HOME", ".config", "connections");
+}
+
 std::filesystem::path userVersionsFolder() {
     return userFolder("XDG_DATA_HOME", ".local/share", "versions");
 }

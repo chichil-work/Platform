@@ -78,11 +78,12 @@ TEST(SessionDialog, ShowsWhatStateNeeds) {
               "Обрыв\nПодключаемся заново. Правки сохранены на этом компьютере.");
     EXPECT_FALSE(primary->isVisible());
     EXPECT_FALSE(password->isVisible());
-    // Esc и крестик не открывают главное окно без связи.
+    // Esc не делает ничего, крестик - выход. Главное окно без связи не открывается.
     dialog.reject();
-    dialog.close();
-    EXPECT_TRUE(dialog.isVisible());
     EXPECT_EQ(exits, 0);
+    dialog.close();
+    EXPECT_EQ(exits, 1);
+    EXPECT_TRUE(dialog.isVisible());
     save(dialog, QStringLiteral("lost"));
     dialog.showState(SessionState::Reconnecting, true, QStringLiteral("Обрыв"), false);
     EXPECT_EQ(messageOf(dialog), "Обрыв\nПодключаемся заново.");

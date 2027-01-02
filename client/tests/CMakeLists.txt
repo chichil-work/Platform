@@ -6,6 +6,7 @@ platform_add_test(
         AsyncConnectionTest.cpp
         CatalogTest.cpp
         ClientModulesTest.cpp
+        ConnectionListTest.cpp
         ConsoleInputTest.cpp
         DraftsTest.cpp
         InstallClientTest.cpp
@@ -20,6 +21,6 @@ platform_add_test(
         platform::transport
 )
 
-platform_asio_sources(AsyncConnectionTest.cpp)
+platform_asio_sources(AsyncConnectionTest.cpp ConnectionListTest.cpp)
 platform_test_modules(platform_client_tests)
 target_compile_definitions(platform_client_tests PRIVATE PLATFORM_TEST_CMAKE="${CMAKE_COMMAND}")
