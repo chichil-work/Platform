@@ -543,6 +543,13 @@ Workspace::Request Workspace::prepareCommit(const Entry& sent,
             });
             writeDraft(saved);
             settle(saved);
+            if (!answer.failure()) {
+                announce([key](const WorkspaceEvents& events) {
+                    if (events.saved) {
+                        events.saved(key);
+                    }
+                });
+            }
             // Новую запись до первого сохранения другим устройствам не показать.
             if (!answer.failure() && saved.form == Entry::Form::Local) {
                 shareForms();

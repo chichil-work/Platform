@@ -4,7 +4,9 @@
 
 #include <filesystem>
 #include <functional>
+#include <set>
 #include <string>
+#include <utility>
 
 // Вход и связь (D-093, D-141), без окон и без Qt (D-145).
 namespace platform::client {
@@ -41,6 +43,18 @@ public:
     // остальных состояниях.
     void signIn(const std::string& login, const std::string& password);
 
+    // changed зовётся, когда открытое изменилось не здесь (D-090): другое устройство открыло или
+    // закрыло запись или список, запись изменили на сервере. Задаётся до входа.
+    void watchForms(std::function<void()> changed) { formsChanged_ = std::move(changed); }
+    // changed зовётся, когда изменились записи, на Record которых подписаны, - с именами этих
+    // Record, а после своего сохранения - с пустым набором: устареть мог любой список. Задаётся
+    // до входа.
+    void watchRecords(std::function<void(const std::set<std::string>&)> changed) {
+        recordsChanged_ = std::move(changed);
+    }
+    // Что сказать о том, что сервер не принял часть открытого (D-135), и забыть. Пусто - нечего.
+    std::string takeFormsNotice() { return std::exchange(formsNotice_, {}); }
+
     SessionState state() const noexcept { return state_; }
     // Вход уже был.
     bool wasSignedIn() const noexcept { return wasSignedIn_; }
@@ -58,6 +72,7 @@ private:
     // Отказ сервера после входа или на вход.
     void refused(const ServerError& error);
     void move(SessionState state, std::string message);
+    void formsChanged();
 
     const std::function<void()> changed_;
     SessionState state_ = SessionState::SignedOut;
@@ -65,6 +80,9 @@ private:
     std::string message_;
     std::string userName_;
     std::string draftsProblem_;
+    std::string formsNotice_;
+    std::function<void()> formsChanged_;
+    std::function<void(const std::set<std::string>&)> recordsChanged_;
     // Последним: ответы приходят, пока он жив, а остальное ещё цело.
     Workspace workspace_;
 };

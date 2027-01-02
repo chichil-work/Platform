@@ -14,6 +14,7 @@ platform_add_client_module(sample platform_sample_module_client)
 platform_add_test(
     NAME platform_ui_tests
     SOURCES
+        CatalogMenuTest.cpp
         ConnectionListWindowTest.cpp
         MainWindowTest.cpp
         ModuleFormsTest.cpp
@@ -35,13 +36,14 @@ if(PLATFORM_BUILD_SERVER)
         NAME platform_desktop_tests
         SOURCES
             DesktopTest.cpp
+            WorkAreaTest.cpp
             TestMain.cpp
         LIBS
             platform_desktop_core
             platform::server_core
             platform::transport
     )
-    platform_asio_sources(DesktopTest.cpp)
+    platform_asio_sources(DesktopTest.cpp WorkAreaTest.cpp)
     target_include_directories(platform_desktop_tests PRIVATE
         "${PROJECT_SOURCE_DIR}/server/tests"
         "${PROJECT_SOURCE_DIR}/storage/tests"

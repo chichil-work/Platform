@@ -5,6 +5,8 @@ platform_add_test(
     SOURCES
         AsyncConnectionTest.cpp
         CatalogTest.cpp
+        TabsTest.cpp
+        PagedListTest.cpp
         ClientModulesTest.cpp
         ConnectionListTest.cpp
         ConsoleInputTest.cpp

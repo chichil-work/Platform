@@ -23,6 +23,14 @@ platform_set_warnings(platform_ui)
 platform_enable_sanitizers(platform_ui)
 
 add_library(platform_desktop_core STATIC
+    src/CatalogMenu.cpp
+    src/CatalogMenu.hpp
+    src/FilterDialog.cpp
+    src/FilterDialog.hpp
+    src/ListView.cpp
+    src/ListView.hpp
+    src/ValueFormat.cpp
+    src/ValueFormat.hpp
     src/ConnectionForm.cpp
     src/ConnectionForm.hpp
     src/Desktop.cpp
@@ -37,6 +45,8 @@ add_library(platform_desktop_core STATIC
     src/SessionDialog.hpp
     src/Translations.cpp
     src/Translations.hpp
+    src/WorkArea.cpp
+    src/WorkArea.hpp
 )
 set_target_properties(platform_desktop_core PROPERTIES AUTOMOC ON)
 target_include_directories(platform_desktop_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")

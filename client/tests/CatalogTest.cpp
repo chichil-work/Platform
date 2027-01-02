@@ -64,7 +64,7 @@ TEST(Catalog, ShowsReadableRecords) {
     // Названий нет - видны имена.
     EXPECT_EQ(all[3].section, "extra");
     EXPECT_EQ(all[3].title, "extra_note");
-    EXPECT_EQ(recordsOf(buildCatalog(schema, {.records = {"trade_unit"}})), Names{"trade_unit"});
+    EXPECT_EQ(recordsOf(buildCatalog(schema, {.records = {{"trade_unit"}}})), Names{"trade_unit"});
     EXPECT_TRUE(buildCatalog(schema, {}).empty());
 
     EXPECT_EQ(recordsOf(findInCatalog(all, "тОВ")), Names{"trade_product"});

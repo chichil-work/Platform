@@ -30,7 +30,8 @@ protocol::Catalog readableRecords(ConnectionPool& pool, const kernel::Schema& sc
     if (!catalog.all) {
         for (const auto& record : schema.records()) {
             if (rights.canRead(record->name)) {
-                catalog.records.push_back(record->name);
+                catalog.records.push_back({record->name, rights.canChange(record->name),
+                                           rights.canMarkDeleted(record->name)});
             }
         }
     }

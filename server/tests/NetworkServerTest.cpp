@@ -62,6 +62,7 @@ using platform::kernel::Row;
 using platform::kernel::Schema;
 using platform::kernel::Uuid;
 using platform::kernel::Value;
+using platform::protocol::CatalogRecord;
 using platform::protocol::ChangedRecord;
 using platform::protocol::ErrorCode;
 using platform::protocol::FetchItem;
@@ -396,7 +397,7 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     save(*admin, regular);
 
     // Только чтение. Каталог показывает право сразу (D-133).
-    EXPECT_EQ(user->fetchCatalog().records, std::vector<std::string>{"trade_product"});
+    EXPECT_EQ(user->fetchCatalog().records, std::vector<CatalogRecord>{{"trade_product"}});
     EXPECT_EQ(user->fetch({item}).at(0).status, FetchStatus::Changed);
     EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
     Record heardProduct = Record::create(schema.get("trade_product"));
@@ -422,6 +423,22 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     roles.set(PlatformRole::kRead, true);
     roles.set(PlatformRole::kChange, true);
     save(*admin, role);
+    // Что клиент узнаёт о правах на товары (D-146).
+    const auto rightsOfProducts = [&user] {
+        for (const CatalogRecord& known : user->fetchCatalog().records) {
+            if (known.record == "trade_product") {
+                return known;
+            }
+        }
+        return CatalogRecord{};
+    };
+    EXPECT_EQ(rightsOfProducts(), (CatalogRecord{"trade_product", true, false}));
+    // Роли и с правом в роли меняет только администратор.
+    for (const CatalogRecord& known : user->fetchCatalog().records) {
+        if (known.record == PlatformRole::kRecordName) {
+            EXPECT_FALSE(known.change);
+        }
+    }
     EXPECT_EQ(save(*user, product), 2);
     // История частями, с именами авторов: читать пользователей для этого не нужно (D-138).
     const History latest = user->fetchHistory({"trade_product", product.id(), 0, 1});
@@ -445,6 +462,11 @@ TEST_F(InfobaseTest, ClientRespectsRights) {
     EXPECT_EQ(commitRefusal(*user, product), ErrorCode::AccessDenied);
     role.set(PlatformRole::kName, std::string("Главный кладовщик"));
     EXPECT_EQ(commitRefusal(*user, role), ErrorCode::AccessDenied);
+    Row& marking = *role.tablePart(PlatformRole::kRights).findRow(productRights);
+    marking.set(PlatformRole::kChange, false);
+    marking.set(PlatformRole::kMarkDeleted, true);
+    save(*admin, role);
+    EXPECT_EQ(rightsOfProducts(), (CatalogRecord{"trade_product", false, true}));
 
     // Встроенный администратор не теряет доступ.
     const auto invalidPath = [](ServerConnection& connection, const Record& record) {

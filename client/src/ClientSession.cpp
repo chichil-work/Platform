@@ -17,7 +17,32 @@ ClientSession::ClientSession(ServerAddress address, const std::string& infobase,
                                                drafts, std::move(executor), events(), timeouts) {}
 
 WorkspaceEvents ClientSession::events() {
-    return {.lost = [this](const std::string& reason) { move(SessionState::Reconnecting, reason); },
+    return {.changed =
+                [this](const std::vector<protocol::ChangedRecord>& changes) {
+                    std::set<std::string> records;
+                    for (const protocol::ChangedRecord& change : changes) {
+                        records.insert(change.record);
+                    }
+                    if (recordsChanged_) {
+                        recordsChanged_(records);
+                    }
+                },
+            .updated = [this](const RecordKey&, RecordUpdate) { formsChanged(); },
+            .saved =
+                [this](const RecordKey&) {
+                    if (recordsChanged_) {
+                        recordsChanged_({});
+                    }
+                },
+            .formUpdated = [this](const RecordKey&, FormUpdate) { formsChanged(); },
+            .formsLimited =
+                [this](std::size_t count) {
+                    formsNotice_ = "Открыто слишком много: " + std::to_string(count) +
+                                   " только на этом компьютере, на других устройствах их не будет";
+                    formsChanged();
+                },
+            .listsChanged = [this] { formsChanged(); },
+            .lost = [this](const std::string& reason) { move(SessionState::Reconnecting, reason); },
             .restored = [this] { move(SessionState::Online, {}); },
             .refused = [this](const ServerError& error) { refused(error); },
             .draftsFailed =
@@ -62,6 +87,12 @@ void ClientSession::move(SessionState state, std::string message) {
     state_ = state;
     message_ = std::move(message);
     changed_();
+}
+
+void ClientSession::formsChanged() {
+    if (formsChanged_) {
+        formsChanged_();
+    }
 }
 
 } // namespace platform::client

@@ -1,5 +1,6 @@
 #include "MainWindow.hpp"
 
+#include <QEvent>
 #include <QLabel>
 #include <QStatusBar>
 #include <QString>
@@ -19,6 +20,8 @@ MainWindow::MainWindow(std::string_view version) {
     auto* label = new QLabel(text);
     label->setAlignment(Qt::AlignCenter);
     content_->addWidget(label);
+    // Пока рабочей области нет, всё прижато кверху.
+    content_->addStretch();
     setCentralWidget(central);
     // Сразу, чтобы первое сообщение модуля не сдвигало окно.
     link_ = new QLabel;
@@ -48,7 +51,7 @@ void MainWindow::addModuleElement(const std::string& module, const ModuleForms& 
                        .toStdString());
         return;
     }
-    content_->addWidget(holder.release());
+    content_->insertWidget(content_->count() - 1, holder.release());
 }
 
 void MainWindow::addNote(const QString& text) {
@@ -56,7 +59,24 @@ void MainWindow::addNote(const QString& text) {
     label->setObjectName(QStringLiteral("note"));
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
-    content_->addWidget(label);
+    content_->insertWidget(content_->count() - 1, label);
+}
+
+void MainWindow::setWorkArea(QWidget* area) {
+    // Растяжка в конце больше не нужна: место занимает область.
+    delete content_->takeAt(content_->count() - 1);
+    content_->addWidget(area, 1);
+}
+
+void MainWindow::showMessage(const QString& text) {
+    statusBar()->showMessage(text);
+}
+
+bool MainWindow::event(QEvent* event) {
+    if (event->type() == QEvent::WindowActivate) {
+        Q_EMIT activated();
+    }
+    return QMainWindow::event(event);
 }
 
 void MainWindow::showLink(const QString& text) {
@@ -68,7 +88,7 @@ void MainWindow::addWarning(const std::string& text) {
     label->setObjectName(QStringLiteral("warning"));
     label->setTextFormat(Qt::PlainText);
     label->setWordWrap(true);
-    content_->addWidget(label);
+    content_->insertWidget(content_->count() - 1, label);
 }
 
 } // namespace platform::ui

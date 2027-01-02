@@ -16,7 +16,7 @@
 namespace platform::protocol {
 
 // Растёт, когда старый клиент перестаёт понимать сервер.
-inline constexpr std::uint32_t kProtocolVersion = 5;
+inline constexpr std::uint32_t kProtocolVersion = 6;
 
 inline constexpr std::uint16_t kDefaultPort = 7430;
 
@@ -181,11 +181,20 @@ struct ChangedRecord {
     std::int64_t version = 0;
 };
 
+// Record, который можно читать, и что ещё с ним можно (D-146).
+struct CatalogRecord {
+    std::string record = {};
+    bool change = false;
+    bool markDeleted = false;
+
+    friend bool operator==(const CatalogRecord&, const CatalogRecord&) = default;
+};
+
 // Какие Record пользователь вправе читать (D-133).
 struct Catalog {
-    // Все Record базы, records тогда пуст.
+    // Все Record базы со всеми правами, records тогда пуст.
     bool all = false;
-    std::vector<std::string> records = {};
+    std::vector<CatalogRecord> records = {};
 };
 
 // Вид открытой формы (D-095).

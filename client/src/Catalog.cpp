@@ -5,7 +5,6 @@
 #include <cstddef>
 #include <iterator>
 #include <map>
-#include <set>
 #include <utility>
 
 namespace platform::client {
@@ -41,14 +40,21 @@ std::string lowered(std::string text) {
 
 std::vector<CatalogItem> buildCatalog(const kernel::Schema& schema,
                                       const protocol::Catalog& readable) {
-    const std::set<std::string> allowed(readable.records.begin(), readable.records.end());
+    std::map<std::string, protocol::CatalogRecord> allowed;
+    for (const protocol::CatalogRecord& record : readable.records) {
+        allowed.emplace(record.record, record);
+    }
     std::map<std::string, std::vector<CatalogItem>> sections;
     for (const kernel::ModuleDescriptor& module : schema.modules()) {
         sections[module.name];
     }
     for (const auto& record : schema.records()) {
-        if (readable.all || allowed.contains(record->name)) {
-            sections[record->module].push_back({{}, kernel::displayTitle(*record), record->name});
+        const auto found = allowed.find(record->name);
+        if (readable.all || found != allowed.end()) {
+            const bool change = readable.all || found->second.change;
+            const bool markDeleted = readable.all || found->second.markDeleted;
+            sections[record->module].push_back(
+                {{}, kernel::displayTitle(*record), record->name, change, markDeleted});
         }
     }
     std::vector<CatalogItem> catalog;

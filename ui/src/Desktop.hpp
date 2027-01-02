@@ -3,6 +3,7 @@
 #include "FormModules.hpp"
 #include "MainWindow.hpp"
 #include "SessionDialog.hpp"
+#include "WorkArea.hpp"
 #include <platform/client/ClientSession.hpp>
 #include <platform/client/ConnectionList.hpp>
 
@@ -78,6 +79,9 @@ private:
     SessionDialog dialog_;
     bool filled_ = false;
     bool draftsWarned_ = false;
+    // Меню и вкладки, есть после первого входа. Владеет window_, но ссылается на session_.
+    WorkArea* area_ = nullptr;
+    client::SessionState shownState_ = client::SessionState::SignedOut;
     // Получатель ответов сети одного рабочего места: вместе с ним пропадают и задачи в очереди.
     std::unique_ptr<QObject> context_;
     // Последним: уничтожается первым.

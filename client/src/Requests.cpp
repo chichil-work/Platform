@@ -316,7 +316,11 @@ v1::Envelope fetchCatalogRequest() {
 protocol::Catalog readCatalog(const v1::Envelope& reply) {
     require(reply.has_catalog());
     const v1::Catalog& catalog = reply.catalog();
-    return {catalog.all(), {catalog.records().begin(), catalog.records().end()}};
+    protocol::Catalog result{.all = catalog.all()};
+    for (const v1::CatalogRecord& item : catalog.records()) {
+        result.records.push_back({item.record(), item.change(), item.mark_deleted()});
+    }
+    return result;
 }
 
 v1::Envelope presentationsRequest(const std::vector<protocol::RecordRef>& records) {

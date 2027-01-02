@@ -13,6 +13,8 @@
 #include <cstddef>
 #include <exception>
 #include <memory>
+#include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -54,7 +56,10 @@ Desktop::Desktop(const DesktopOptions& options, LoadedForms loaded, std::functio
     connect(&dialog_, &SessionDialog::removeRequested, this, &Desktop::confirmRemoval);
 }
 
-Desktop::~Desktop() = default;
+Desktop::~Desktop() {
+    // Раньше session_, на которое она ссылается.
+    delete area_;
+}
 
 void Desktop::start() {
     if (list_) {
@@ -86,6 +91,20 @@ void Desktop::createSession(const client::ServerAddress& address, const std::str
         address, infobase, client::schemaFrom(loaded_.modules), options_.drafts,
         qtExecutor(*context_, [this](const std::string& error) { window_.addWarning(error); }),
         [this] { update(); }, options_.timeouts);
+    session_->watchRecords([this](const std::set<std::string>& records) {
+        if (area_ != nullptr) {
+            area_->recordsChanged(records);
+        }
+    });
+    session_->watchForms([this] {
+        if (area_ != nullptr) {
+            area_->refresh();
+            const std::string notice = session_->takeFormsNotice();
+            if (!notice.empty()) {
+                window_.showMessage(QString::fromStdString(notice));
+            }
+        }
+    });
 }
 
 void Desktop::reload(std::optional<kernel::Uuid> chosen) {
@@ -197,7 +216,11 @@ void Desktop::update() {
             remember();
         }
         window_.show();
+        if (state == SessionState::Online && shownState_ != SessionState::Online) {
+            area_->online();
+        }
     }
+    shownState_ = state;
     QString message = QString::fromStdString(session_->message());
     if (state == SessionState::RestartNeeded && session_->wasSignedIn()) {
         message = tr("Сервер обновили или изменили модули базы. %1").arg(message);
@@ -240,6 +263,13 @@ void Desktop::fill() {
     for (const std::string& problem : recovered.problems) {
         window_.addWarning(problem);
     }
+    area_ = new WorkArea(*session_);
+    connect(area_, &WorkArea::message, &window_, &MainWindow::showMessage);
+    // Пока окно было не активно, права могли измениться (D-156).
+    connect(&window_, &MainWindow::activated, area_, &WorkArea::refreshCatalog);
+    window_.setWorkArea(area_);
+    // Только что созданная уже всё прочитала.
+    shownState_ = client::SessionState::Online;
 }
 
 } // namespace platform::ui

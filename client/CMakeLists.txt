@@ -15,6 +15,12 @@ add_library(platform_client_core STATIC
     include/platform/client/Workspace.hpp
     src/AsyncConnection.cpp
     src/Catalog.cpp
+    include/platform/client/Tabs.hpp
+    src/Tabs.cpp
+    include/platform/client/PagedList.hpp
+    src/PagedList.cpp
+    include/platform/client/ListFilter.hpp
+    src/ListFilter.cpp
     src/ClientModules.cpp
     src/ClientSession.cpp
     src/CommandAddress.cpp

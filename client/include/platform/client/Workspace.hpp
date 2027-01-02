@@ -112,6 +112,9 @@ struct WorkspaceEvents {
     std::function<void(const std::vector<protocol::ChangedRecord>&)> changed = {};
     // Открытую запись изменили на сервере.
     std::function<void(const RecordKey&, RecordUpdate)> updated = {};
+    // Своё сохранение прошло. Сервер о нём не сообщает, а списки от него меняются, в том числе
+    // от записей, которые тем же пакетом изменил модуль.
+    std::function<void(const RecordKey&)> saved = {};
     // Открытое изменили на другом устройстве. После Opened и Closed запись здесь не открыта, даже
     // если была открыта раньше. То, что изменилось до ответа на login, - уже в opened и elsewhere.
     std::function<void(const RecordKey&, FormUpdate)> formUpdated = {};

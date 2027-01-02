@@ -15,6 +15,11 @@ struct CatalogItem {
     std::string section;
     std::string title;
     std::string record;
+    // Можно ли менять и помечать на удаление (D-146). Решает всё равно сервер.
+    bool change = false;
+    bool markDeleted = false;
+
+    friend bool operator==(const CatalogItem&, const CatalogItem&) = default;
 };
 
 // Картотеки по разделам в порядке модулей, служебный модуль platform - последним. Внутри раздела -

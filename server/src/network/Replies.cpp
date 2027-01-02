@@ -329,7 +329,12 @@ void setListed(v1::Envelope& reply, const kernel::ListPage& page) {
 void setCatalog(v1::Envelope& reply, const protocol::Catalog& catalog) {
     v1::Catalog& message = *reply.mutable_catalog();
     message.set_all(catalog.all);
-    message.mutable_records()->Add(catalog.records.begin(), catalog.records.end());
+    for (const protocol::CatalogRecord& item : catalog.records) {
+        v1::CatalogRecord& record = *message.add_records();
+        record.set_record(item.record);
+        record.set_change(item.change);
+        record.set_mark_deleted(item.markDeleted);
+    }
     if (reply.ByteSizeLong() > protocol::kMaxMessageBytes) {
         reply.clear_catalog();
         setError(reply, ErrorCode::ResponseTooLarge,
