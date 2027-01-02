@@ -11,7 +11,6 @@
 
 #include <algorithm>
 #include <exception>
-#include <iostream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -82,7 +81,7 @@ protected:
             }
             server()->dropDatabase(catalog_);
         } catch (const std::exception& error) {
-            std::cerr << error.what() << '\n';
+            ADD_FAILURE() << "базы теста не удалены: " << error.what();
         }
     }
 

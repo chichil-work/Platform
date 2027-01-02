@@ -12,7 +12,6 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QString>
-#include <filesystem>
 #include <string>
 
 namespace platform::ui {
@@ -132,19 +131,6 @@ TEST(ConnectionListWindow, AddsChoosesAndRemoves) {
     EXPECT_EQ(connections->count(), 1);
     EXPECT_EQ(connections->currentText().toStdString(), "Б: старый");
     EXPECT_EQ(finished, -1);
-}
-
-// Подключение из аргументов в список не попадает и в окне не меняется.
-TEST(ConnectionListWindow, ArgumentsHideList) {
-    const TestFolder folder;
-    const StubServer server(StubReply::Refuse);
-    Desktop desktop({.address = server.address(), .infobase = "demo", .login = "admin"},
-                    loadForms(PLATFORM_TEST_MODULES), [](int) {});
-    desktop.start();
-    EXPECT_FALSE(
-        desktop.dialog().findChild<QComboBox*>(QStringLiteral("connections"))->isVisible());
-    ASSERT_TRUE(refused(desktop));
-    EXPECT_TRUE(std::filesystem::is_empty(folder.path()));
 }
 
 } // namespace

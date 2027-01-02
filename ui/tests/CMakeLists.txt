@@ -16,11 +16,14 @@ platform_add_test(
     SOURCES
         CatalogMenuTest.cpp
         ConnectionListWindowTest.cpp
+        ListViewTest.cpp
         MainWindowTest.cpp
         ModuleFormsTest.cpp
         QtExecutorTest.cpp
         SessionDialogTest.cpp
         TestMain.cpp
+        ValueFormatTest.cpp
+        Waiting.hpp
     LIBS
         platform_desktop_core
         platform::transport
@@ -38,6 +41,7 @@ if(PLATFORM_BUILD_SERVER)
             DesktopTest.cpp
             WorkAreaTest.cpp
             TestMain.cpp
+            WindowTest.hpp
         LIBS
             platform_desktop_core
             platform::server_core
@@ -58,7 +62,7 @@ if(WIN32)
 endif()
 foreach(program IN LISTS testPrograms)
     platform_test_modules(${program})
-    # TestFolder.hpp и TestCertificate.hpp.
+    # ListSource.hpp, StubServer.hpp, TestCertificate.hpp, TestFolder.hpp.
     target_include_directories(${program} PRIVATE "${PROJECT_SOURCE_DIR}/client/tests")
     target_compile_definitions(${program} PRIVATE
         PLATFORM_TEST_FONTS="${testFonts}"

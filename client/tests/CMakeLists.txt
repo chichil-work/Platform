@@ -12,6 +12,7 @@ platform_add_test(
         ConsoleInputTest.cpp
         DraftsTest.cpp
         InstallClientTest.cpp
+        ListSource.hpp
         OwnFilesTest.cpp
         SameSchema.hpp
         StubServer.hpp

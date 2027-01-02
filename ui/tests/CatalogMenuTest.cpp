@@ -21,7 +21,7 @@ std::vector<client::CatalogItem> catalog() {
     return items;
 }
 
-// Тысячи картотек не перечисляются все сразу (D-133, D-156).
+// Тысячи картотек не перечисляются все сразу, сколько бы ни было разделов (D-133, D-156).
 TEST(CatalogMenu, CreatesRowsByPartsAndFinds) {
     CatalogMenu menu;
     menu.setCatalog(catalog());
@@ -50,10 +50,8 @@ TEST(CatalogMenu, CreatesRowsByPartsAndFinds) {
     find->setText(QStringLiteral("такой нет"));
     ASSERT_EQ(tree->topLevelItemCount(), 1);
     EXPECT_EQ(tree->topLevelItem(0)->text(0).toStdString(), "Ничего не найдено");
-}
 
-// Много разделов тоже не раскрываются все сразу.
-TEST(CatalogMenu, KeepsRowsFewOverManySections) {
+    SCOPED_TRACE("много разделов");
     std::vector<client::CatalogItem> items;
     for (int section = 0; section < 30; ++section) {
         for (int i = 0; i < 100; ++i) {
@@ -62,9 +60,8 @@ TEST(CatalogMenu, KeepsRowsFewOverManySections) {
                 {"Раздел " + std::to_string(section), "Картотека " + number, "trade_" + number});
         }
     }
-    CatalogMenu menu;
+    find->clear();
     menu.setCatalog(items);
-    const auto* tree = menu.findChild<QTreeWidget*>(QStringLiteral("catalog"));
     const auto rows = [tree] {
         int count = 0;
         for (int i = 0; i < tree->topLevelItemCount(); ++i) {
@@ -74,7 +71,7 @@ TEST(CatalogMenu, KeepsRowsFewOverManySections) {
     };
     EXPECT_EQ(tree->topLevelItemCount(), 30);
     EXPECT_EQ(rows(), CatalogMenu::kShown);
-    menu.findChild<QLineEdit*>(QStringLiteral("find"))->setText(QStringLiteral("картотека"));
+    find->setText(QStringLiteral("картотека"));
     EXPECT_EQ(tree->topLevelItemCount(), 30);
     EXPECT_EQ(rows(), CatalogMenu::kShown);
 }

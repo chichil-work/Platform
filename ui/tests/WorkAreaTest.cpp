@@ -1,30 +1,18 @@
-#include "Desktop.hpp"
-#include "FilterDialog.hpp"
-#include "InfobaseTest.hpp"
-#include "RunningServer.hpp"
-#include "SampleModules.hpp"
 #include "TestFolder.hpp"
 #include "TestProxy.hpp"
-#include "ValueFormat.hpp"
-#include "Waiting.hpp"
+#include "WindowTest.hpp"
 #include <platform/kernel/PlatformRole.hpp>
 #include <platform/kernel/PlatformUser.hpp>
-#include <platform/kernel/Record.hpp>
-#include <platform/kernel/Value.hpp>
 
 #include <gtest/gtest.h>
 
 #include <QApplication>
-#include <QCheckBox>
-#include <QComboBox>
-#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEvent>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
-#include <QPushButton>
 #include <QScrollBar>
 #include <QStatusBar>
 #include <QString>
@@ -44,32 +32,17 @@ namespace {
 
 using client::RecordKey;
 using client::SessionState;
-using server::configurationOf;
-using server::InfobaseManager;
-using server::test::InfobaseTest;
-using server::test::RunningServer;
-using server::test::sampleModules;
 using server::test::TestProxy;
 using test::waitFor;
 
 // Меню и вкладки вместе с сервером. Два окна одного пользователя - два его устройства.
-class WorkAreaTest : public InfobaseTest {
+class WorkAreaTest : public test::WindowTest {
 protected:
     void SetUp() override {
-        InfobaseTest::SetUp();
-        databases_ =
-            std::make_unique<InfobaseManager>(manager(configurationOf(sampleModules().modules)));
-        databases_->create(name_);
-        databases_->setPassword(name_, "admin", "секрет");
-        databases_->setPassword(name_, "user", "пароль");
-        server_ = std::make_unique<RunningServer>(manager(configurationOf(sampleModules().modules)),
-                                                  databases_->openAll(1));
-    }
-
-    void TearDown() override {
-        // Пока сервер подключён к базе, её не удалить.
-        server_.reset();
-        InfobaseTest::TearDown();
+        WindowTest::SetUp();
+        if (!IsSkipped()) {
+            databases_->setPassword(name_, "user", "пароль");
+        }
     }
 
     std::unique_ptr<Desktop> signIn(const std::string& login, const QString& password,
@@ -82,13 +55,10 @@ protected:
                            .drafts = drafts.path()},
             loadForms(PLATFORM_TEST_MODULES), [](int) {});
         desktop->start();
-        desktop->dialog().findChild<QLineEdit*>(QStringLiteral("password"))->setText(password);
-        desktop->dialog().findChild<QPushButton*>(QStringLiteral("primary"))->click();
-        EXPECT_TRUE(waitFor([&] { return desktop->state() == SessionState::Online; }));
+        enter(*desktop, password);
+        EXPECT_TRUE(reaches(*desktop, SessionState::Online));
         return desktop;
     }
-
-    static client::Workspace& workspace(Desktop& desktop) { return desktop.session().workspace(); }
 
     static QTabWidget* tabs(Desktop& desktop) {
         return desktop.window().findChild<QTabWidget*>(QStringLiteral("tabs"));
@@ -122,20 +92,6 @@ protected:
         Q_EMIT menu(desktop)->itemClicked(row(desktop, record), 0);
     }
 
-    static void save(Desktop& desktop, const RecordKey& key) {
-        bool saved = false;
-        workspace(desktop).save(key, [&saved](client::Result<protocol::SavedRecord> answer) {
-            EXPECT_NO_THROW(answer.get());
-            saved = true;
-        });
-        ASSERT_TRUE(waitFor([&saved] { return saved; }));
-    }
-
-    static void rename(Desktop& desktop, const RecordKey& key, const std::string& title) {
-        workspace(desktop).edit(
-            key, [&title](kernel::Record& record) { record.set("title", kernel::Value(title)); });
-    }
-
     static QTableView* rows(Desktop& desktop) {
         return desktop.window().findChild<QTableView*>(QStringLiteral("rows"));
     }
@@ -164,8 +120,6 @@ protected:
 
     client::test::TestFolder drafts_;
     client::test::TestFolder otherDrafts_;
-    std::unique_ptr<InfobaseManager> databases_;
-    std::unique_ptr<RunningServer> server_;
 };
 
 // Открытое на другом устройстве появляется в фоне и загружается, когда его выберут (D-150).
@@ -277,7 +231,7 @@ TEST_F(WorkAreaTest, ShowsNewRoleWithoutSigningInAgain) {
 }
 
 // Список читается, когда его вкладку выбрали, и сам видит чужие и свои сохранения (D-147).
-TEST_F(WorkAreaTest, KeepsListFreshAndSelectionById) {
+TEST_F(WorkAreaTest, KeepsListFreshAndOpensRecord) {
     TestProxy proxy(server_->port());
     const std::unique_ptr<Desktop> here =
         signIn("admin", QStringLiteral("секрет"), drafts_, proxy.address(server_->address()));
@@ -307,7 +261,7 @@ TEST_F(WorkAreaTest, KeepsListFreshAndSelectionById) {
         SCOPED_TRACE("изменили, пока связи не было");
         proxy.connectTo(1);
         proxy.cut();
-        ASSERT_TRUE(waitFor([&] { return here->session().state() == SessionState::Reconnecting; }));
+        ASSERT_TRUE(reaches(*here, SessionState::Reconnecting));
         newUnit(*there, "т");
         proxy.connectTo(server_->port());
         ASSERT_TRUE(shows(*here, {"т", "м", "л", "шт", "кг"}));
@@ -318,28 +272,6 @@ TEST_F(WorkAreaTest, KeepsListFreshAndSelectionById) {
     ASSERT_TRUE(QDir().mkpath(folder));
     EXPECT_TRUE(here->window().grab().save(folder + QStringLiteral("/list.png")));
 
-    // Щелчок по заголовку сортирует, поиск и отбор сужают.
-    Q_EMIT rows(*here)->horizontalHeader()->sectionClicked(0);
-    ASSERT_TRUE(shows(*here, {"кг", "л", "м", "т", "шт"}));
-    auto* search = here->window().findChild<QLineEdit*>(QStringLiteral("search"));
-    search->setText(QStringLiteral("Ш"));
-    ASSERT_TRUE(shows(*here, {"шт"}));
-    search->clear();
-    ASSERT_TRUE(shows(*here, {"кг", "л", "м", "т", "шт"}));
-
-    here->window().findChild<QPushButton*>(QStringLiteral("filter"))->click();
-    auto* dialog = here->window().findChild<FilterDialog*>();
-    ASSERT_NE(dialog, nullptr);
-    auto* field = dialog->findChild<QComboBox*>(QStringLiteral("field"));
-    field->setCurrentIndex(field->findData(QStringLiteral("title")));
-    auto* comparison = dialog->findChild<QComboBox*>(QStringLiteral("comparison"));
-    comparison->setCurrentIndex(
-        comparison->findData(static_cast<int>(kernel::Comparison::NotEqual)));
-    dialog->findChild<QLineEdit*>(QStringLiteral("value"))->setText(QStringLiteral("л"));
-    EXPECT_TRUE(dialog->grab().save(folder + QStringLiteral("/list-filter.png")));
-    dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
-    ASSERT_TRUE(shows(*here, {"кг", "м", "т", "шт"}));
-
     // Enter открывает запись: вкладка появляется и выбрана.
     rows(*here)->setCurrentIndex(rows(*here)->model()->index(3, 0));
     ASSERT_EQ(rows(*here)->currentIndex().data().toString().toStdString(), "шт");
@@ -348,62 +280,6 @@ TEST_F(WorkAreaTest, KeepsListFreshAndSelectionById) {
     ASSERT_TRUE(waitFor([&] { return tabs(*here)->count() == count + 1; }));
     ASSERT_TRUE(waitFor([&] { return tabText(*here, tabs(*here)->currentIndex()) == "шт"; }));
     EXPECT_TRUE(workspace(*here).record(piece).id() == piece.id);
-}
-
-// Выделение и место в списке из нескольких частей (D-147).
-TEST_F(WorkAreaTest, KeepsPlaceInLongList) {
-    execute(name_, "INSERT INTO sample_unit (id, version, deleted, created_by, created_at, "
-                   "updated_by, updated_at, title) SELECT "
-                   "('00000000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid, 1, false, "
-                   "'00000000-0000-8000-8000-000000000003', "
-                   "now() - n * interval '1 second', '00000000-0000-8000-8000-000000000003', "
-                   "now(), 'Единица ' || n FROM generate_series(1, 250) AS n");
-    const std::unique_ptr<Desktop> here = signIn("admin", QStringLiteral("секрет"), drafts_);
-    const std::unique_ptr<Desktop> there = signIn("admin", QStringLiteral("секрет"), otherDrafts_);
-    click(*here, "sample_unit");
-    const auto loaded = [&] { return rows(*here)->model()->rowCount(); };
-    const auto nameAt = [&](int row) {
-        return rows(*here)->model()->index(row, 0).data().toString().toStdString();
-    };
-    const auto current = [&] {
-        return rows(*here)->currentIndex().siblingAtColumn(0).data().toString().toStdString();
-    };
-    ASSERT_TRUE(waitFor([&] { return loaded() == 100; }));
-    {
-        SCOPED_TRACE("выделенная строка переехала в следующую часть");
-        rows(*here)->setCurrentIndex(rows(*here)->model()->index(99, 0));
-        ASSERT_TRUE(waitFor([&] { return loaded() == 200; }));
-        ASSERT_EQ(current(), "Единица 100");
-        newUnit(*there, "новая");
-        ASSERT_TRUE(waitFor([&] { return nameAt(0) == "новая" && current() == "Единица 100"; }));
-    }
-    {
-        SCOPED_TRACE("выделенную строку пометили на удаление");
-        while (loaded() < 251) {
-            const int before = loaded();
-            rows(*here)->scrollToBottom();
-            ASSERT_TRUE(waitFor([&] { return loaded() > before; }));
-        }
-        rows(*here)->setCurrentIndex(rows(*here)->model()->index(153, 0));
-        rows(*here)->scrollTo(rows(*here)->model()->index(150, 0),
-                              QAbstractItemView::PositionAtTop);
-        const std::string top = nameAt(rows(*here)->rowAt(0));
-        const std::string chosen = current();
-        const RecordKey unit{"sample_unit",
-                             kernel::Uuid::parse("00000000-0000-7000-8000-000000000099").value()};
-        ASSERT_EQ(chosen, "Единица 153");
-        bool opened = false;
-        workspace(*there).open(unit, [&opened](client::Result<void> answer) {
-            EXPECT_NO_THROW(answer.get());
-            opened = true;
-        });
-        ASSERT_TRUE(waitFor([&] { return opened; }));
-        workspace(*there).edit(unit, [](kernel::Record& record) { record.setDeleted(true); });
-        save(*there, unit);
-        ASSERT_TRUE(waitFor([&] { return loaded() == 250; }));
-        EXPECT_FALSE(rows(*here)->currentIndex().isValid());
-        EXPECT_EQ(nameAt(rows(*here)->rowAt(0)), top);
-    }
 }
 
 // Замер на 100 000 записей, в обычный прогон не входит:
@@ -484,17 +360,6 @@ TEST_F(WorkAreaTest, DISABLED_MeasuresHundredThousandRecords) {
     measure(
         "contains, found nothing", [&] { search->setText(QStringLiteral("нет такого")); },
         [&] { return loaded() == 0; });
-}
-
-// Человеку значения показываются не так, как в консоли.
-TEST(ValueFormat, ShowsAndReadsAsPeopleWrite) {
-    EXPECT_EQ(shownValue(kernel::Value(true)).toStdString(), "Да");
-    EXPECT_EQ(shownValue(kernel::Value(kernel::Decimal(150, 2))).toStdString(), "1,50");
-    EXPECT_EQ(shownValue(kernel::Value()).toStdString(), "");
-    const std::optional<kernel::Value> moment = parseLocalTime(QStringLiteral("29.12.2026 10:14"));
-    ASSERT_TRUE(moment.has_value());
-    EXPECT_EQ(shownValue(*moment).toStdString(), "29.12.2026 10:14");
-    EXPECT_FALSE(parseLocalTime(QStringLiteral("вчера")).has_value());
 }
 
 } // namespace

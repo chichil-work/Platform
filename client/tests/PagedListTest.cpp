@@ -1,120 +1,18 @@
+#include "ListSource.hpp"
 #include <platform/client/ListFilter.hpp>
 #include <platform/client/PagedList.hpp>
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
-#include <exception>
-#include <memory>
-#include <optional>
-#include <stdexcept>
+#include <cstddef>
 #include <string>
 #include <vector>
 
 namespace {
 
-using platform::client::Callback;
 using platform::client::PagedList;
-using platform::client::Result;
-using platform::kernel::ListPage;
-using platform::kernel::ListPosition;
-using platform::kernel::ListQuery;
+using platform::client::test::ListSource;
 using platform::kernel::ListRow;
-using platform::kernel::Uuid;
-
-// Сервер из одного списка: строки по возрастанию числа, ответы - по команде.
-class Source {
-public:
-    Source() {
-        for (int i = 0; i < 350; ++i) {
-            add(i * 10);
-        }
-    }
-
-    Uuid add(int number) {
-        const Uuid id = Uuid::generateV7();
-        items_.push_back({number, id});
-        sort();
-        return id;
-    }
-    void remove(int number) {
-        std::erase_if(items_, [number](const Item& item) { return item.number == number; });
-    }
-    void move(int from, int to) {
-        for (Item& item : items_) {
-            if (item.number == from) {
-                item.number = to;
-            }
-        }
-        sort();
-    }
-
-    PagedList::Fetch fetch() {
-        return [this](const ListQuery& query, Callback<ListPage> done) {
-            ++requests;
-            waiting_ =
-                std::make_unique<std::pair<ListQuery, Callback<ListPage>>>(query, std::move(done));
-        };
-    }
-
-    bool isAsked() const { return waiting_ != nullptr; }
-
-    void answer() {
-        const auto asked = std::move(waiting_);
-        const ListQuery& query = asked->first;
-        std::size_t from = 0;
-        if (query.after) {
-            const auto number = std::get<std::int64_t>(query.after->value);
-            while (from < items_.size() && items_[from].number <= number) {
-                ++from;
-            }
-        }
-        ListPage page;
-        for (std::size_t i = from; i < items_.size() && page.rows.size() < query.limit; ++i) {
-            platform::kernel::ListRow row;
-            row.id = items_[i].id;
-            row.version = items_[i].number;
-            page.rows.push_back(std::move(row));
-        }
-        if (from + page.rows.size() < items_.size()) {
-            page.next = ListPosition{std::int64_t{page.rows.back().version}, page.rows.back().id};
-        }
-        asked->second(Result<ListPage>(std::move(page)));
-    }
-
-    void answerAll() {
-        while (isAsked()) {
-            answer();
-        }
-    }
-
-    void refuse() {
-        const auto asked = std::move(waiting_);
-        asked->second(Result<ListPage>(std::make_exception_ptr(std::runtime_error("отказ"))));
-    }
-
-    std::vector<int> numbers(std::size_t count) const {
-        std::vector<int> result;
-        for (std::size_t i = 0; i < std::min(count, items_.size()); ++i) {
-            result.push_back(items_[i].number);
-        }
-        return result;
-    }
-
-    int requests = 0;
-
-private:
-    struct Item {
-        int number;
-        Uuid id;
-    };
-    void sort() {
-        std::sort(items_.begin(), items_.end(),
-                  [](const Item& a, const Item& b) { return a.number < b.number; });
-    }
-    std::vector<Item> items_;
-    std::unique_ptr<std::pair<ListQuery, Callback<ListPage>>> waiting_;
-};
 
 std::vector<int> numbers(const PagedList& list) {
     std::vector<int> result;
@@ -125,7 +23,7 @@ std::vector<int> numbers(const PagedList& list) {
 }
 
 // Прокручивает до конца: всё, что есть на сервере, по одному разу и по порядку.
-void expectWhole(PagedList& list, Source& source) {
+void expectWhole(PagedList& list, ListSource& source) {
     list.show(0, 19);
     source.answerAll();
     for (int i = 0; i < 100; ++i) {
@@ -138,11 +36,11 @@ void expectWhole(PagedList& list, Source& source) {
             break;
         }
     }
-    EXPECT_EQ(numbers(list), source.numbers(1000));
+    EXPECT_EQ(numbers(list), source.numbers());
 }
 
 TEST(PagedList, LoadsByPartsAheadOfView) {
-    Source source;
+    ListSource source;
     PagedList list({.record = "x"}, source.fetch(), [] {});
     EXPECT_FALSE(source.isAsked());
     list.show(0, 19);
@@ -160,7 +58,7 @@ TEST(PagedList, LoadsByPartsAheadOfView) {
 }
 
 TEST(PagedList, RereadsVisibleWithoutRepeatsAndGaps) {
-    Source source;
+    ListSource source;
     PagedList list({.record = "x"}, source.fetch(), [] {});
     expectWhole(list, source);
     const auto changed = [&](std::size_t top) {
@@ -216,7 +114,7 @@ TEST(PagedList, RereadsVisibleWithoutRepeatsAndGaps) {
 }
 
 TEST(PagedList, ForgetsLateRepliesAndStopsOnRefusal) {
-    Source source;
+    ListSource source;
     int changes = 0;
     PagedList list({.record = "x"}, source.fetch(), [&changes] { ++changes; });
     {

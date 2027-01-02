@@ -171,11 +171,12 @@ git clone АДРЕС_РЕПОЗИТОРИЯ_МОДУЛЕЙ platform-modules</pre
     <li>Исходники стенд читает из общей папки VirtualBox: диск <code>Z:</code>, имя <code>Z</code>, обязательно с отметкой «Только для чтения». На стенде она подключается в <code>/mnt/shared</code> строкой в <code>/etc/fstab</code>: <code>Z /mnt/shared vboxsf defaults,auto 0 0</code>. Нужны дополнения гостевой ОС. Пока идёт прогон, настройки папки не меняйте: сборка оборвётся.</li>
   </ul>
   <h3>2. Пакеты и пользователь на стенде</h3>
-  <p>Под своей учётной записью с sudo. GCC 15 и PostgreSQL 18 — обычные для 26.04, <code>clang-format</code> 18 — как в CI. <code>podman</code> нужен для <a href="#stand-24">проверки на Ubuntu 24.04</a>.</p>
+  <p>Под своей учётной записью с sudo. GCC 15, PostgreSQL 18 и Qt 6.10 — обычные для 26.04, <code>clang-format</code> 18 — как в CI. Экран стенду не нужен: тесты рисуют окна в памяти, для этого нужен шрифт с русскими буквами. <code>podman</code> — для <a href="#stand-24">проверки на Ubuntu 24.04</a>.</p>
   <pre>sudo apt update
 sudo apt install openssh-server g++ make cmake git pkg-config clang-format-18 clang-tidy-18 \
   libgtest-dev libgmock-dev protobuf-compiler libprotobuf-dev \
-  libboost-dev libssl-dev postgresql libpqxx-dev podman
+  libboost-dev libssl-dev postgresql libpqxx-dev podman \
+  qt6-base-dev qt6-translations-l10n fonts-dejavu-core
 sudo adduser --disabled-password --gecos "" cl
 sudo -u postgres createuser --createdb cl</pre>
   <p>Если пользователь <code>cl</code> уже есть, строку с <code>adduser</code> пропустите. Прав sudo у него быть не должно. Узнайте адрес стенда и отпечаток его ключа, они понадобятся дальше:</p>
@@ -199,10 +200,7 @@ sudo chmod 600 /home/cl/.ssh/authorized_keys</pre>
   <pre>ssh platform-stand "whoami; nproc; g++ --version | head -1; cmake --version | head -1; podman --version; psql -d postgres -Atc 'show server_version'"</pre>
   <p>Должны напечататься <code>cl</code>, число ядер, GCC 15, версии CMake и podman и PostgreSQL 18, без запроса пароля.</p>
   <h3 id="stand-24">Проверка на Ubuntu 24.04</h3>
-  <p>На этом же стенде архитектор собирает проект и в Ubuntu 24.04: GCC 13.3, libpqxx 7.8 и PostgreSQL 16, как у вас и в CI. Это контейнер <code>podman</code>, он работает под пользователем <code>cl</code>, без root. От вас нужен только пакет <code>podman</code>. Образ занимает около 2 ГБ, исходники видит только для чтения, базы держит в памяти.</p>
-  <h3 id="stand-qt">Qt на стенде</h3>
-  <p>Под своей учётной записью с sudo. Экран стенду не нужен: тесты рисуют окна в памяти. Для этого, кроме Qt, понадобится шрифт с русскими буквами. В образ Ubuntu 24.04 архитектор добавит то же самое сам.</p>
-  <pre>sudo apt install qt6-base-dev qt6-translations-l10n fonts-dejavu-core</pre>
+  <p>На этом же стенде архитектор собирает проект и в Ubuntu 24.04: GCC 13.3, libpqxx 7.8, PostgreSQL 16 и Qt 6.4, как в CI. Это контейнер <code>podman</code>, он работает под пользователем <code>cl</code>, без root. От вас нужен только пакет <code>podman</code>. Образ занимает около 2 ГБ, исходники видит только для чтения, базы держит в памяти.</p>
   <h3>Закрыть доступ</h3>
   <p>На стенде удалите ключ, вход прекратится сразу. Или просто выключите машину.</p>
   <pre>sudo rm /home/cl/.ssh/authorized_keys</pre>
@@ -348,15 +346,6 @@ echo 'modules = trade' &gt; ~/platform-dev/infobases/demo.conf</pre>
   <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf stop</pre>
   <p>Сервер завис и не остановился за 30 секунд — <code>stop --force</code>. Его сообщения — в файле из строки «Журнал». Оставить сервер в терминале, до Ctrl+C, — <code>run --foreground</code>; так же он запускается под отладчиком. Подробнее — в <a href="admin.html#run">руководстве администратора</a>.</p>
   <p>Таблицы сервер не меняет (D-072): после сборки с новыми Record базу обновляют командой <code>update-infobase demo</code> или <code>update-infobase --all</code>. Клиентов по сети сервер принимает, если в настройках есть сертификат, см. <a href="#network-check">проверку</a>. Файл настроек, все команды, состояния баз, копии и ошибки описаны в <a href="admin.html">руководстве администратора</a>.</p>
-  <h3 id="run-check">Проверить блокировку открытых баз</h3>
-  <p>Запустите сервер:</p>
-  <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre>
-  <p>В том же терминале попробуйте изменить базу — команда должна отказать с кодом 1:</p>
-  <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf update-infobase demo; echo "код $?"</pre>
-  <pre class="out">demo: занята работающим сервером (platform_server run), база не изменена
-код 1</pre>
-  <p>Второй <code>run</code> в это время должен напечатать «Сервер уже запущен», номер его процесса и завершиться с кодом 1.</p>
-  <p>Закройте терминал, откройте новый и выполните <code>status</code>: сервер работает, номер процесса прежний. Остановите его командой <code>stop</code> и повторите <code>update-infobase</code>: теперь «demo: готова», код 0.</p>
   <h3 id="network-check">Проверить подключение по сети</h3>
   <p>Нужны <a href="#dev-settings">настройки с сертификатом</a>. Запустите сервер:</p>
   <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre>
@@ -387,12 +376,6 @@ Platform server 0.0.1</pre>
   </ol>
   <p>Клиент пишет, что хост неизвестен, — имя не нашлось. Имена <code>.local</code> видны только внутри одной сети, не через маршрутизатор или VPN, а клиенту на Linux тоже нужен <code>libnss-mdns</code>. Другой способ — закрепить за сервером постоянный IP в настройках DHCP на маршрутизаторе и добавить его в сертификат: <code>IP:192.168.3.3</code> через запятую.</p>
   <p>Черновики привязаны к адресу, который набран в команде: сделанные при подключении к <code>127.0.0.1</code> по имени не откроются, но и не пропадут. Если подключаться по имени, смена IP на них не влияет.</p>
-  <h3 id="password-check">Проверить пароль</h3>
-  <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf set-password demo admin
-psql -d infobase_demo -Atc 'SELECT u.login, left(p.hash, 14) FROM platform__password p JOIN platform_user u ON u.id = p.user_id'</pre>
-  <pre class="out">demo: пароль пользователя «Администратор» задан
-admin|scrypt$15$8$1$</pre>
-  <p>Войти по сети с этим паролем — в следующей проверке.</p>
   <h3 id="desktop-check">Проверить вход и связь в окне</h3>
   <p>Нужны <a href="#qt-linux">Qt</a>, <a href="#dev-settings">настройки с сертификатом</a>, <a href="#install">поставленные платформа и модули</a> из этой же сборки и база <code>demo</code>. Окно клиента пока не входит в пакет и запускается из сборки, поэтому модуль <code>trade</code> нужно скопировать к нему. Из каталога платформы:</p>
   <pre>mkdir -p build/release/lib/modules &amp;&amp; cp -r ~/platform-dev/platform/lib/modules/trade build/release/lib/modules/</pre>
@@ -407,7 +390,7 @@ admin|scrypt$15$8$1$</pre>
     <li>Запустите окно без аргументов:
       <pre>./build/release/bin/platform_desktop</pre>
       Нажмите «Добавить»: название любое, адрес <code>127.0.0.1</code>, порт <code>7430</code>, база <code>demo</code>. Сертификат выберите кнопкой «Обзор…»: <code>server.crt</code> в каталоге <code>platform-dev</code> домашнего каталога. Если вводите путь руками, пишите его полностью, <code>~</code> поле не раскрывает.<br>
-      В поле «Логин» введите <code>admin</code> и неверный пароль — причина видна в окне входа. Введите верный — открывается главное окно с заголовком «Platform — demo — Администратор», внизу справа «Связь есть».<br>
+      В поле «Логин» введите <code>admin</code> и неверный пароль — причина видна в окне входа. Введите верный — открывается главное окно с именем базы и пользователя в заголовке, внизу справа «Связь есть».<br>
       Закройте окно и запустите снова той же командой: подключение и логин уже выбраны.<br>
       Список и копии сертификатов лежат в <code>~/.config/platform/connections</code>, под Windows — в <code>%LOCALAPPDATA%\platform\connections</code>; паролей там нет. Сертификат копируется: если его перевыпустили, выберите новый кнопкой «Изменить».<br>
       Запуск с аргументами работает как раньше и список не меняет:
@@ -438,7 +421,7 @@ C:\platform-build\windows-release\bin\platform_desktop.exe</pre>
   <p>После проверки:</p>
   <pre>Remove-Item -Recurse C:\platform-build\windows-release\lib\modules\trade</pre>
   <h3 id="menu-check">Проверить меню и вкладки</h3>
-  <p>Сервер и все клиенты нужны одной сборки: с протоколом 6 прежний клиент к новому серверу не подключится, хотя номер версии тот же. Остановите сервер, заново поставьте платформу и модули (<a href="#install">как в первый раз</a>) и пересоберите окно на Linux и в Windows. Копию модуля <code>trade</code> из <a href="#desktop-check">проверки входа</a> положите к окну заново: она должна быть из той же сборки.</p>
+  <p>Сервер, клиенты и модуль рядом с окном нужны из одной сборки. Собрали новую — остановите сервер, <a href="#install">поставьте</a> платформу и модули заново, пересоберите окно и снова скопируйте к нему <code>trade</code>, как в <a href="#desktop-check">проверке входа</a>.</p>
   <ol>
     <li>Войдите в окно под <code>admin</code>. Слева меню картотек по разделам, служебный раздел «Администрирование» свёрнут. Наберите часть названия в «Найти картотеку…».</li>
     <li>Щёлкните картотеку — открывается вкладка списка. Как проверить сами строки — <a href="#list-check">ниже</a>.</li>
@@ -461,126 +444,19 @@ C:\platform-build\windows-release\bin\platform_desktop.exe</pre>
     <li>Выделите строку и сохраните новый товар консольным клиентом или из другого окна: он появляется вверху, выделение остаётся на прежней строке.</li>
     <li>Enter или двойной щелчок открывает вкладку записи. Поля в ней появятся в подзадаче 7.6.</li>
   </ol>
-  <h3 id="console-check">Проверить два клиента: конфликт, уведомление, права</h3>
-  <p>Нужны <a href="#dev-settings">настройки с сертификатом</a> и база <code>demo</code>, обновлённая под эту сборку. Команды — из корня проекта. Пока сервер остановлен, добавьте демо-данные и задайте два пароля:</p>
-  <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf update-infobase demo
-~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf add-demo-data demo
-~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf set-password demo admin
-~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf set-password demo user</pre>
+  <h3 id="console-check">Проверить двух консольных клиентов</h3>
+  <p>Конфликты, обрыв связи, черновики, общие вкладки, «Отложить», копии и удаление базы проверяют автоматические тесты. Этот короткий сценарий — чтобы увидеть главное своими глазами, в том числе с клиентом в Windows. Нужны база <code>demo</code> и пароль <code>admin</code> из <a href="#desktop-check">проверки входа</a>. Демо-данные добавьте, пока сервер остановлен:</p>
+  <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf add-demo-data demo</pre>
   <ol>
-    <li>Первый терминал — сервер. Он уйдёт в фон, а терминал понадобится, чтобы его остановить:
-      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
-    <li>Второй и третий — два клиента администратора:
+    <li>Запустите сервер и два клиента в разных терминалах. Второй можно запустить <a href="#windows-client">в Windows</a>:
       <pre>~/platform-dev/platform/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
-    <li>В обоих откройте один демо-товар:
+    <li>В обоих откройте один товар:
       <pre>open trade_product 00000000-0000-7000-8000-00de00000201</pre></li>
-    <li>В третьем терминале: <code>set title "Болт второй"</code>, без <code>save</code>. Во втором: <code>set title "Болт первый"</code>, затем <code>save</code> — «Сохранено, версия N». Третий сам печатает «Запись изменили на сервере, ваши изменения на месте…», а <code>save</code> в нём — «Не сохранено: запись уже изменили…».</li>
-    <li>В третьем: <code>carry</code> — «Наименование: у вас Болт второй, на сервере Болт первый». Затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N».</li>
-    <li>Второй сам печатает «Обновлено с сервера…», <code>show</code> в нём показывает «Болт второй». Затем <code>new trade_unit</code>, <code>opened</code> — две записи, <code>use 1</code> — снова товар.</li>
-    <li>В третьем: <code>watch 60 trade_product</code>. Пока он ждёт, во втором: <code>set title "Болт третий"</code> и <code>save</code>. Третий должен напечатать «Изменена trade_product … : версия N».</li>
-    <li>Обрыв связи. Когда <code>watch</code> закончится, в третьем: <code>set title "Болт четвёртый"</code>, без <code>save</code>. В первом остановите сервер — оба клиента печатают «Нет связи с сервером… Подключаюсь снова» и не завершаются:
-      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf stop</pre>
-      В третьем наберите <code>save</code>: команда ждёт. Запустите сервер командой из шага 1 — не позже чем через полминуты «Связь восстановлена» и «Сохранено, версия N».</li>
-    <li>Сбой клиента. В третьем: <code>set title "Болт пятый"</code>, без <code>save</code>, подождите две секунды. В четвёртом терминале убейте третий клиент — последний из запущенных:
-      <pre>pkill -9 -n -x platform_client</pre>
-      Там же найдите введённое в черновиках — команда ничего не выводит, а файл с расширением <code>.draft</code> есть:
-      <pre>grep -r "Болт пятый" ~/.local/state/platform/drafts
-find ~/.local/state/platform/drafts -name '*.draft'</pre>
-      В третьем повторите <code>connect</code> под <code>admin</code>: «Осталось с прошлого запуска: trade_product …», <code>show</code> показывает «Болт пятый». После <code>save</code> команда <code>find</code> ничего не выводит. Подробнее — в <a href="admin.html#drafts">руководстве администратора</a>.</li>
-    <li>Одно рабочее место. Во втором: <code>use</code> с номером товара и <code>close</code> — третий печатает «Закрыта на другом устройстве: trade_product …». Во втором снова откройте товар командой из шага 3 — третий печатает «Открыта на другом устройстве…», а <code>opened</code> в нём показывает товар с пометкой «здесь не загружена». Выйдите из обоих клиентов (<code>quit</code>), перезапустите сервер и подключитесь в третьем: «Открыто в прошлый раз или на другом устройстве: 1», в <code>opened</code> — тот же товар. Подробнее — в <a href="admin.html#shared">руководстве администратора</a>.</li>
-    <li>«Отложить». Во втором снова подключитесь под <code>admin</code>. В третьем: <code>use 1</code>, <code>set title "Болт шестой"</code>, <code>postpone</code> — «Отложено…», а второй печатает «Отложенное изменилось на другом устройстве». Во втором: <code>postponed</code> — в списке товар и время, <code>resume 1</code> — «Наименование (title) = Болт шестой», <code>save</code> — «Сохранено, версия N». Третий сообщает, что отложенное изменилось, и <code>postponed</code> в нём отвечает «Отложенного нет». Подробнее — в <a href="admin.html#postponed">руководстве администратора</a>.</li>
-    <li>Четвёртый терминал — тот же <code>connect</code>, но логин <code>user</code>. Команда <code>open</code> того же товара отвечает «Не открыто: записи нет»: ролей у пользователя нет. Если роль ему уже выдавали, запись откроется; как выдать и отнять роль — в <a href="admin.html#grant">руководстве администратора</a>.</li>
+    <li>Конфликт. Во втором: <code>set title "Болт второй"</code>, без <code>save</code>. В первом: <code>set title "Болт первый"</code>, <code>save</code>. Второй сам печатает «Запись изменили на сервере, ваши изменения на месте…». В нём <code>carry</code>, <code>mine 1</code> и <code>save</code> — «Сохранено, версия N».</li>
+    <li>Обрыв связи. Во втором: <code>set title "Болт третий"</code>. Остановите сервер, наберите <code>save</code> — команда ждёт. Запустите сервер: не позже чем через полминуты «Связь восстановлена» и «Сохранено, версия N».</li>
+    <li>«Отложить». Во втором: <code>set title "Болт четвёртый"</code>, <code>postpone</code>. В первом: <code>postponed</code>, <code>resume 1</code>, <code>save</code> — правка закончена на другом устройстве.</li>
   </ol>
-  <p>Клиент не должен зависеть от PostgreSQL — эта команда ничего не выводит:</p>
-  <pre>ldd build/release/bin/platform_client | grep pq</pre>
-  <h3 id="link-check">Проверить обрыв связи во время сохранения</h3>
-  <p>Сквозной сценарий этапа 4. Сервер работает всё время, рвётся только связь одного клиента: он подключён через посредника <code>socat</code>. Нужны база <code>demo</code> с демо-данными и паролем <code>admin</code> из предыдущей проверки. Установите посредника:</p>
-  <pre>sudo apt install socat</pre>
-  <ol>
-    <li>Первый терминал — сервер:
-      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre></li>
-    <li>Второй — посредник, порт 7431:
-      <pre>socat TCP-LISTEN:7431,bind=127.0.0.1,fork,reuseaddr TCP:127.0.0.1:7430</pre></li>
-    <li>Третий — клиент А, через посредника:
-      <pre>~/platform-dev/platform/bin/platform_client connect 127.0.0.1 7431 ~/platform-dev/server.crt demo admin</pre></li>
-    <li>Четвёртый — клиент Б, напрямую:
-      <pre>~/platform-dev/platform/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
-    <li>В А наберите <code>list trade_product</code>: товары, новые сверху, вместо id единицы измерения — её название. Затем <code>open 1</code>, <code>open 2</code> и <code>opened</code>: обе записи и строка «Список trade_product». Б сам печатает, что открылось на другом устройстве.</li>
-    <li>В А: <code>use</code> с номером первой записи из <code>opened</code>, <code>set title "Из клиента А"</code> и <code>traffic</code> — сколько байт отправлено и принято.</li>
-    <li>Во втором терминале нажмите Ctrl+Z: посредник замер. Сразу в А наберите <code>save</code> — команда ждёт.</li>
-    <li>В Б: <code>list trade_product</code>, <code>open 1</code>, <code>set title "Из клиента Б"</code>, <code>save</code> — «Сохранено, версия N». Затем <code>open 2</code>, <code>set title "Соседняя запись"</code>, <code>save</code>.</li>
-    <li>Во втором терминале оборвите связь — А печатает «Нет связи с сервером… Подключаюсь снова»:
-      <pre>kill -9 %1</pre>
-      и запустите посредника той же командой, что в шаге 2.</li>
-    <li>Не позже чем через полминуты А печатает «Связь восстановлена», «Не сохранено: запись уже изменили…» и «Обновлено с сервера…» о соседней записи. Порядок сообщений может быть другим.</li>
-    <li>В А: <code>traffic</code> — с прошлой команды несколько тысяч байт, большая часть — новое подключение. <code>carry</code> — «у вас Из клиента А, на сервере Из клиента Б». Затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N», а Б печатает «Обновлено с сервера…».</li>
-    <li>В А: <code>close trade_product</code> — «Список закрыт», Б сообщает, что открытые списки изменились. Все списки сразу закрывает <code>close lists</code>, все записи — <code>close records</code>, всё вместе — <code>close all</code>.</li>
-  </ol>
-  <p>Если между шагами 7 и 9 прошло больше полминуты, А заметит обрыв раньше и напечатает «Нет связи…» сам: это правильно. Команды списка — в <a href="admin.html#list">руководстве администратора</a>.</p>
-  <h3 id="cross-check">Проверить клиентов на Linux и Windows вместе</h3>
-  <p>Сквозной сценарий этапа 5: один пользователь работает с одной базой с двух компьютеров с разными ОС. Нужны база <code>demo</code> с демо-данными и паролем <code>admin</code> из <a href="#console-check">проверки двух клиентов</a>, свежие клиент и модули в Windows (<a href="#windows-install">как поставить</a>) и связь Windows с сервером, как в разделе <a href="#windows-client">«Запустить клиент»</a>.</p>
-  <ol>
-    <li>На Linux запустите сервер, затем клиент Л:
-      <pre>~/platform-dev/platform/bin/platform_server --config ~/platform-dev/server.conf run</pre>
-      <pre>~/platform-dev/platform/bin/platform_client connect 127.0.0.1 7430 ~/platform-dev/server.crt demo admin</pre></li>
-    <li>В Windows запустите клиент В. Если порт не проброшен, вместо <code>127.0.0.1</code> — имя сервера:
-      <pre>C:\platform-dev\platform\bin\platform_client.exe connect 127.0.0.1 7430 "$env:USERPROFILE\server.crt" demo admin</pre></li>
-    <li>Русский текст. В обоих откройте один товар:
-      <pre>open trade_product 00000000-0000-7000-8000-00de00000201</pre>
-      В В: <code>set title "Болт из Windows ёжик"</code>, <code>save</code>. Л сам печатает «Обновлено с сервера…», <code>show</code> в нём показывает то же название. Повторите в другую сторону: в Л <code>set title "Болт из Linux ёжик"</code>, <code>save</code>, в В — <code>show</code>.</li>
-    <li>Конфликт. В В: <code>set title "Правка Windows"</code>, без <code>save</code>. В Л: <code>set title "Правка Linux"</code>, <code>save</code>. В печатает «Запись изменили на сервере, ваши изменения на месте…», а <code>save</code> в нём — «Не сохранено: запись уже изменили…». Там же <code>carry</code> — «Наименование: у вас Правка Windows, на сервере Правка Linux», затем <code>mine 1</code> и <code>save</code> — «Сохранено, версия N». Л печатает «Обновлено с сервера…».</li>
-    <li>То же, поменяв клиенты местами: в Л <code>set title "Вторая правка Linux"</code>, в В <code>set title "Вторая правка Windows"</code> и <code>save</code>, дальше <code>save</code>, <code>carry</code>, <code>mine 1</code>, <code>save</code> в Л. Сообщения те же.</li>
-    <li>Открытое — общее. В Л: <code>list trade_unit</code>, <code>open 1</code>. В печатает «Открытые списки изменились на другом устройстве…» и «Открыта на другом устройстве: trade_unit …», в <code>opened</code> она с пометкой «здесь не загружена». В В: <code>use</code> с её номером показывает единицу измерения, <code>close</code> закрывает — Л печатает «Закрыта на другом устройстве: trade_unit …». Затем <code>close lists</code> в В — «Закрыты списки…», Л сообщает, что открытых списков нет.</li>
-    <li>Отложенное — общее. В В снова откройте товар командой из шага 3, <code>set title "Отложено в Windows"</code>, <code>postpone</code> — «Отложено…». Л печатает «Отложенное изменилось на другом устройстве». В Л: <code>postponed</code>, <code>resume 1</code> — «Наименование (title) = Отложено в Windows», <code>save</code>. В В <code>postponed</code> отвечает «Отложенного нет».</li>
-    <li>Закрытое окно в Windows. В В откройте товар, <code>set title "Черновик Windows"</code>, без <code>save</code>, подождите две секунды и закройте окно крестиком. В Л <code>show</code> показывает прежнее название: черновик остался на своём компьютере. В новом окне Windows повторите команду из шага 2 — «Осталось с прошлого запуска: trade_product …», <code>show</code> — «Черновик Windows». После <code>save</code> Л печатает «Обновлено с сервера…».</li>
-    <li>Закрытый терминал в Linux. То же для Л: <code>set title "Черновик Linux"</code>, две секунды, закрыть окно терминала, снова <code>connect</code>, <code>show</code>, <code>save</code>.</li>
-  </ol>
-  <p>Шаг 2 отвечает «Нет связи» — проверьте, что окно с <code>ssh -N -L</code> открыто, а <code>server.crt</code> в Windows не старше сертификата сервера.</p>
-  <h3 id="drop-check">Удалить и снова создать базу</h3>
-  <p>Проверяет <code>drop-infobase</code> (D-074) и работу сервера без баз. Все команды — из корня проекта, <code>S="$HOME/platform-dev/platform/bin/platform_server --config $HOME/platform-dev/server.conf"</code>.</p>
-  <ol>
-    <li>Запустите сервер: <code>$S run</code> — «demo: готова», «открыто баз: 1».</li>
-    <li>Попробуйте удалить базу — отказ, база на месте:
-      <pre>$S drop-infobase demo --allow-data-loss; echo "код $?"
-$S list-infobases</pre>
-      <pre class="out">Информационная база "demo" занята работающим сервером (platform_server run). Остановите его и повторите команду
-код 1
-demo (…)</pre></li>
-    <li>Остановите сервер: <code>$S stop</code>. Посмотрите, что будет удалено, и удалите:
-      <pre>$S drop-infobase demo
-$S drop-infobase demo --allow-data-loss
-$S list-infobases</pre>
-      Первая команда печатает «будет удалена безвозвратно» и размер, вторая — «Информационная база demo удалена», список пуст.</li>
-    <li>Сервер без баз: <code>$S run</code> — «Информационных баз нет», «открыто баз: 0». Остановите его. <code>$S update-infobase --all; echo "код $?"</code> — «Информационных баз нет», код 0.</li>
-    <li>Создайте базу заново и запустите сервер:
-      <pre>$S create-infobase demo
-$S list-infobases
-$S run</pre>
-      Ожидается «создана, язык ru-RU», <code>demo (ru-RU)</code>, затем «demo: готова», «открыто баз: 1». Демо-данные при остановленном сервере: <code>$S add-demo-data demo</code>.</li>
-  </ol>
-  <h3 id="backup-check">Проверить копию и восстановление</h3>
-  <p>Проверяет <code>backup-infobase</code> и <code>restore-infobase</code> (D-075) на базе <code>demo</code> с демо-данными. <code>S="$HOME/platform-dev/platform/bin/platform_server --config $HOME/platform-dev/server.conf"</code>, сервер остановлен.</p>
-  <ol>
-    <li>Сделайте копию и восстановите её рядом под другим именем:
-      <pre>$S backup-infobase demo /tmp/demo.backup
-$S restore-infobase demo_copy /tmp/demo.backup
-$S list-infobases</pre>
-      Ожидается «записана в /tmp/demo.backup» с числом таблиц и строк, затем «восстановлена из», «demo_copy: готова», в списке обе базы.</li>
-    <li>Сравните данные:
-      <pre>psql -d infobase_demo -Atc 'SELECT title FROM trade_product ORDER BY 1'
-psql -d infobase_demo_copy -Atc 'SELECT title FROM trade_product ORDER BY 1'</pre>
-      Списки совпадают.</li>
-    <li>Замена: без флага команда только показывает, что будет заменено; с флагом заменяет.
-      <pre>$S restore-infobase demo_copy /tmp/demo.backup
-$S restore-infobase demo_copy /tmp/demo.backup --allow-data-loss
-psql -d postgres -Atc "SELECT datname FROM pg_database WHERE datname LIKE 'infobase_restore_%'"</pre>
-      Первая печатает «данные будут заменены», вторая — «заменена копией», последняя — ничего: временных баз не осталось.</li>
-    <li>Испорченная копия ничего не меняет:
-      <pre>head -c 1000 /tmp/demo.backup &gt; /tmp/broken.backup
-$S restore-infobase demo_copy /tmp/broken.backup --allow-data-loss; echo "код $?"</pre>
-      Ожидается «повреждена или не дописана», код 1, <code>demo_copy</code> на месте.</li>
-    <li>Уберите лишнее: <code>$S drop-infobase demo_copy --allow-data-loss</code>, <code>rm /tmp/demo.backup /tmp/broken.backup</code>.</li>
-  </ol>
+  <p>Все команды клиента — в <a href="admin.html#client">руководстве администратора</a>, там же <a href="admin.html#backup">копии</a> и удаление базы.</p>
 </section>
 <!-- END:run -->
 
@@ -955,7 +831,7 @@ git push origin trade-v2.0.0</pre></li>
     <li>Коммит с этим номером отправьте в <code>dev</code> и дождитесь зелёного CI.</li>
     <li>Поставьте на него метку с тем же номером:
       <pre>git tag v1.4.2
-git push or v1.4.2</pre></li>
+git push origin v1.4.2</pre></li>
   </ol>
   <p>CI соберёт всё заново, сверит метку с номером и заголовки с прошлым исправлением и создаст релиз. Выпущенный релиз не заменяется: нашлась ошибка — выпустите следующий номер.</p>
   <p><b>Самый первый выпуск.</b> Репозиторий релизов открытый, а выпущенное не заменяется, поэтому до метки решите:</p>
@@ -972,8 +848,8 @@ git push or v1.4.2</pre></li>
 <section id="commit">
   <h2>Перед коммитом</h2>
   <p>Отформатировать код, проверить формат так же, как CI, и посмотреть, что изменилось. Вторая команда не должна ничего вывести:</p>
-  <pre>find kernel passport protocol storage server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
-find kernel passport protocol storage server client package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
+  <pre>find kernel passport protocol storage server client ui package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format -i
+find kernel passport protocol storage server client ui package \( -name '*.cpp' -o -name '*.hpp' \) -print0 | xargs -0 clang-format --dry-run --Werror
 git status --short</pre>
   <p>В <code>git status</code>: <code>M</code> — файл изменён, <code>??</code> — новый файл, git его ещё не отслеживает.</p>
   <p>Закоммитить и отправить:</p>

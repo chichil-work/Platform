@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QComboBox>
 #include <QDir>
 #include <QLabel>
 #include <QLineEdit>
@@ -28,7 +29,8 @@ void save(SessionDialog& dialog, const QString& name) {
     EXPECT_TRUE(dialog.grab().save(folder + QLatin1Char('/') + name + QStringLiteral(".png")));
 }
 
-// Сервера нет: причина в окне входа, окно не ждёт сеть, вход можно повторить.
+// Сервера нет: причина в окне входа, окно не ждёт сеть, вход можно повторить. Подключение - из
+// аргументов, поэтому списка подключений в окне нет.
 TEST(SessionDialog, SignInWithoutServerCanBeRepeated) {
     const client::test::TestCertificate certificate;
     int finished = -1;
@@ -42,6 +44,7 @@ TEST(SessionDialog, SignInWithoutServerCanBeRepeated) {
     auto* primary = dialog.findChild<QPushButton*>(QStringLiteral("primary"));
     EXPECT_TRUE(dialog.isVisible());
     EXPECT_FALSE(desktop.window().isVisible());
+    EXPECT_FALSE(dialog.findChild<QComboBox*>(QStringLiteral("connections"))->isVisible());
     for (int attempt = 0; attempt < 2; ++attempt) {
         SCOPED_TRACE(attempt);
         primary->click();
